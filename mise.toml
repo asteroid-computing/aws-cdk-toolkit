@@ -1,0 +1,7 @@
+# The toolchain for this repository, managed by mise (https://mise.jdx.dev).
+#
+# `mise install` from the repository root provisions everything below.
+# Go is pinned to the minor version both go.mod files require: 1.27 enables encoding/json/v2 by default, and the library depends on it.
+# Node and the CDK CLI join this file when the synthesis and TypeScript-interop work needs them.
+[tools]
+go = "1.27"

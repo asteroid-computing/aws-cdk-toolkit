@@ -1,0 +1,152 @@
+package upstream
+
+import (
+	"archive/tar"
+	"bytes"
+	"compress/gzip"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+// entry is one member of a test tarball; a name ending in "/" is a directory.
+type entry struct {
+	name     string
+	body     string
+	typeflag byte
+}
+
+// tarball builds a gzipped tarball shaped like GitHub's: every entry under one top-level directory.
+func tarball(t *testing.T, entries ...entry) *bytes.Buffer {
+	t.Helper()
+	var buf bytes.Buffer
+	gz := gzip.NewWriter(&buf)
+	tw := tar.NewWriter(gz)
+	for _, e := range entries {
+		hdr := &tar.Header{Name: "aws-cdk-cli-" + Commit + "/" + e.name, Mode: 0o644, Typeflag: e.typeflag}
+		switch {
+		case e.typeflag == tar.TypeSymlink:
+			hdr.Linkname = "elsewhere"
+		case strings.HasSuffix(e.name, "/"):
+			hdr.Typeflag, hdr.Mode = tar.TypeDir, 0o755
+		default:
+			hdr.Typeflag, hdr.Size = tar.TypeReg, int64(len(e.body))
+		}
+		if err := tw.WriteHeader(hdr); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := tw.Write([]byte(e.body)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := tw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := gz.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return &buf
+}
+
+func openRoot(t *testing.T) (*os.Root, string) {
+	t.Helper()
+	dir := t.TempDir()
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { root.Close() })
+	return root, dir
+}
+
+func TestExtract(t *testing.T) {
+	const f = fixturesDir + "/"
+	buf := tarball(t,
+		entry{name: f},
+		entry{name: f + "two-stacks/"},
+		entry{name: f + "two-stacks/cdk.out/"},
+		entry{name: f + "two-stacks/cdk.out/manifest.json", body: `{"version":"53.0.0"}`},
+		entry{name: f + "two-stacks/cdk.out/asset.abc/index.js", body: "exports.handler = 1"},
+		entry{name: f + "two-stacks/index.ts", body: "new App()"},
+		entry{name: f + "cloud-assembly-trees/v1/tree.json", body: `{"tree":{}}`},
+		entry{name: f + "nested-stack-templates/one.template.json", body: `{}`},
+		entry{name: "packages/@aws-cdk/toolkit-lib/lib/index.ts", body: "export {}"},
+	)
+	root, dir := openRoot(t)
+
+	n, err := Extract(buf, root)
+	if err != nil {
+		t.Fatalf("Extract: %v", err)
+	}
+
+	want := map[string]string{
+		"two-stacks/cdk.out/manifest.json":         `{"version":"53.0.0"}`,
+		"two-stacks/cdk.out/asset.abc/index.js":    "exports.handler = 1",
+		"cloud-assembly-trees/v1/tree.json":        `{"tree":{}}`,
+		"nested-stack-templates/one.template.json": `{}`,
+	}
+	if n != len(want) {
+		t.Errorf("Extract wrote %d files, want %d", n, len(want))
+	}
+	for name, body := range want {
+		got, err := os.ReadFile(filepath.Join(dir, filepath.FromSlash(name)))
+		if err != nil {
+			t.Errorf("reading %s: %v", name, err)
+			continue
+		}
+		if string(got) != body {
+			t.Errorf("%s = %q, want %q", name, got, body)
+		}
+	}
+	for _, name := range []string{"two-stacks/index.ts", "lib"} {
+		if _, err := os.Stat(filepath.Join(dir, filepath.FromSlash(name))); !os.IsNotExist(err) {
+			t.Errorf("%s: extracted, want it left out (stat error %v)", name, err)
+		}
+	}
+}
+
+func TestExtractErrors(t *testing.T) {
+	const f = fixturesDir + "/"
+	tests := []struct {
+		name    string
+		entries []entry
+		wantErr string
+	}{
+		{
+			name:    "no fixtures",
+			entries: []entry{{name: "README.md", body: "hi"}},
+			wantErr: "no fixtures",
+		},
+		{
+			name: "no JSON sets",
+			entries: []entry{
+				{name: f + "a/cdk.out/manifest.json", body: "{}"},
+			},
+			wantErr: "no fixtures",
+		},
+		{
+			name: "symlink in corpus",
+			entries: []entry{
+				{name: f + "a/cdk.out/link", typeflag: tar.TypeSymlink},
+			},
+			wantErr: "unsupported tar entry type",
+		},
+		{
+			name: "escaping path",
+			entries: []entry{
+				{name: f + "a/cdk.out/../../../../../../../../escape", body: "x"},
+			},
+			wantErr: "not a local path",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			root, _ := openRoot(t)
+			_, err := Extract(tarball(t, tt.entries...), root)
+			if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
+				t.Errorf("Extract error = %v, want one containing %q", err, tt.wantErr)
+			}
+		})
+	}
+}

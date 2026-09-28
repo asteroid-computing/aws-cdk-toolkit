@@ -1,0 +1,5 @@
+# Anchored to the repository root: an unanchored pattern matches at any depth.
+/bin/
+.DS_Store
+.claude/
+# cdk.out is deliberately NOT ignored: the fixture corpus under internal/fixtures/testdata is made of cdk.out directories.
