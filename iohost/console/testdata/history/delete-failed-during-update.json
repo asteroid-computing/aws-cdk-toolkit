@@ -1,0 +1,11 @@
+{
+  "Start": {"Deployment": "test", "StackName": "stack-name", "IsStackUpdate": true},
+  "Activities": [
+    {
+      "Deployment": "test",
+      "Event": {"LogicalResourceId": "MyResource", "ResourceStatus": "DELETE_FAILED", "ResourceStatusReason": "Resource cannot be deleted", "Timestamp": "2026-09-28T14:02:11Z", "ResourceType": "AWS::S3::Bucket", "StackId": "stack-id", "EventId": "", "StackName": "stack-name"},
+      "Metadata": {"ConstructPath": "MyConstruct/MyResource", "Trace": ["line1", "line2"]},
+      "Progress": {"Completed": 1, "Total": 2, "Formatted": "1/2"}
+    }
+  ]
+}

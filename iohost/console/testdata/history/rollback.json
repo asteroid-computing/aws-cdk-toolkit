@@ -1,0 +1,43 @@
+{
+  "Start": {"Deployment": "d-1", "StackName": "MyStack", "ResourcesTotal": 3, "IsStackUpdate": true},
+  "Activities": [
+    {
+      "Deployment": "d-1",
+      "Event": {"LogicalResourceId": "MyStack", "PhysicalResourceId": "arn:aws:cloudformation:eu-west-2:123456789012:stack/MyStack/1", "StackId": "arn:aws:cloudformation:eu-west-2:123456789012:stack/MyStack/1", "ResourceStatus": "UPDATE_IN_PROGRESS", "Timestamp": "2026-09-28T14:02:11Z", "ResourceType": "AWS::CloudFormation::Stack", "StackName": "MyStack", "ResourceStatusReason": "User Initiated"},
+      "Progress": {"Completed": 0, "Total": 3, "Formatted": "0/3"}
+    },
+    {
+      "Deployment": "d-1",
+      "Event": {"LogicalResourceId": "BucketA1B2C3", "PhysicalResourceId": "my-bucket", "StackId": "arn:aws:cloudformation:eu-west-2:123456789012:stack/MyStack/1", "ResourceStatus": "UPDATE_IN_PROGRESS", "Timestamp": "2026-09-28T14:02:14Z", "ResourceType": "AWS::S3::Bucket", "StackName": "MyStack"},
+      "Metadata": {"ConstructPath": "MyStack/Bucket/Resource", "Trace": ["new Bucket (app.go:12)", "main (app.go:30)"]},
+      "Progress": {"Completed": 0, "Total": 3, "Formatted": "0/3"}
+    },
+    {
+      "Deployment": "d-1",
+      "Event": {"LogicalResourceId": "QueueD4E5F6", "PhysicalResourceId": "my-queue", "StackId": "arn:aws:cloudformation:eu-west-2:123456789012:stack/MyStack/1", "ResourceStatus": "UPDATE_IN_PROGRESS", "Timestamp": "2026-09-28T14:02:14Z", "ResourceType": "AWS::SQS::Queue", "StackName": "MyStack"},
+      "Progress": {"Completed": 0, "Total": 3, "Formatted": "0/3"}
+    },
+    {
+      "Deployment": "d-1",
+      "Event": {"LogicalResourceId": "TopicG7H8I9", "PhysicalResourceId": "my-topic", "StackId": "arn:aws:cloudformation:eu-west-2:123456789012:stack/MyStack/1", "ResourceStatus": "UPDATE_IN_PROGRESS", "Timestamp": "2026-09-28T14:02:15Z", "ResourceType": "AWS::SNS::Topic", "StackName": "MyStack"},
+      "Progress": {"Completed": 0, "Total": 3, "Formatted": "0/3"}
+    },
+    {
+      "Deployment": "d-1",
+      "Event": {"LogicalResourceId": "BucketA1B2C3", "PhysicalResourceId": "my-bucket", "StackId": "arn:aws:cloudformation:eu-west-2:123456789012:stack/MyStack/1", "ResourceStatus": "UPDATE_FAILED", "Timestamp": "2026-09-28T14:02:20Z", "ResourceType": "AWS::S3::Bucket", "StackName": "MyStack", "ResourceStatusReason": "Resource handler returned message: \"Access Denied\" (HandlerErrorCode: AccessDenied)"},
+      "Metadata": {"ConstructPath": "MyStack/Bucket/Resource", "Trace": ["new Bucket (app.go:12)", "main (app.go:30)"]},
+      "Progress": {"Completed": 1, "Total": 3, "Formatted": "1/3"}
+    },
+    {
+      "Deployment": "d-1",
+      "Event": {"LogicalResourceId": "QueueD4E5F6", "PhysicalResourceId": "my-queue", "StackId": "arn:aws:cloudformation:eu-west-2:123456789012:stack/MyStack/1", "ResourceStatus": "UPDATE_FAILED", "Timestamp": "2026-09-28T14:02:21Z", "ResourceType": "AWS::SQS::Queue", "StackName": "MyStack", "ResourceStatusReason": "Resource update cancelled"},
+      "Progress": {"Completed": 2, "Total": 3, "Formatted": "2/3"}
+    },
+    {
+      "Deployment": "d-1",
+      "Event": {"LogicalResourceId": "MyStack", "PhysicalResourceId": "arn:aws:cloudformation:eu-west-2:123456789012:stack/MyStack/1", "StackId": "arn:aws:cloudformation:eu-west-2:123456789012:stack/MyStack/1", "ResourceStatus": "UPDATE_ROLLBACK_IN_PROGRESS", "Timestamp": "2026-09-28T14:02:22Z", "ResourceType": "AWS::CloudFormation::Stack", "StackName": "MyStack", "ResourceStatusReason": "The following resource(s) failed to update: [BucketA1B2C3]."},
+      "Progress": {"Completed": 2, "Total": 3, "Formatted": "2/3"}
+    }
+  ],
+  "QuietSecondsBeforeStop": 45
+}

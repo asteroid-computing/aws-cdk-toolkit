@@ -1,0 +1,4 @@
+stack-name | 1/2 | 14:02:11 | [33mDELETE_FAILED (skipped)[39m | AWS::S3::Bucket            | [33m[1mMyConstruct/MyResource[22m[39m (MyResource) (this will take a few minutes to recover)
+[33m[39m
+[33m ⚠️  Some resources failed to delete but were skipped. These resources may still exist and could incur charges. Clean them up manually.[39m
+[33m[39m

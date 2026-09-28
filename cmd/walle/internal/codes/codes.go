@@ -33,8 +33,10 @@ const (
 // A payload missing from this table is not ported yet, and its code is generated with an untyped payload.
 // Porting a payload means adding its row here and running `./walle upstream codes`.
 var payloads = map[string]string{
-	"Duration":  "SpanEnd",
-	"Operation": "Operation",
+	"Duration":                    "SpanEnd",
+	"Operation":                   "Operation",
+	"StackActivity":               "StackActivity",
+	"StackMonitoringControlEvent": "StackMonitoringControlEvent",
 }
 
 // Entry is one code in upstream's registry.

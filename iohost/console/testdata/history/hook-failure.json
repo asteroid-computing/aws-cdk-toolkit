@@ -1,0 +1,15 @@
+{
+  "Start": {"Deployment": "test", "StackName": "stack-name"},
+  "Activities": [
+    {
+      "Deployment": "test",
+      "Event": {"LogicalResourceId": "stack1", "ResourceStatus": "UPDATE_IN_PROGRESS", "Timestamp": "2026-09-28T14:02:11Z", "ResourceType": "AWS::CloudFormation::Stack", "StackId": "", "EventId": "", "StackName": "stack-name", "HookStatus": "HOOK_COMPLETE_FAILED", "HookType": "hook1", "HookStatusReason": "stack1 must obey certain rules"},
+      "Progress": {"Completed": 0, "Total": 2, "Formatted": "0/2"}
+    },
+    {
+      "Deployment": "test",
+      "Event": {"LogicalResourceId": "stack1", "ResourceStatus": "UPDATE_FAILED", "Timestamp": "2026-09-28T14:02:11Z", "ResourceType": "AWS::CloudFormation::Stack", "StackId": "", "EventId": "", "StackName": "stack-name", "ResourceStatusReason": "The following hook(s) failed: hook1"},
+      "Progress": {"Completed": 0, "Total": 2, "Formatted": "0/2"}
+    }
+  ]
+}

@@ -1,0 +1,5 @@
+stack-name | 0/2 | 14:02:11 | UPDATE_IN_PROGRESS      | AWS::CloudFormation::Stack | [1mstack1[22m 
+stack-name | 0/2 | 14:02:11 | [31mUPDATE_FAILED          [39m | AWS::CloudFormation::Stack | [31m[1mstack1[22m[39m 
+
+Failed resources:
+stack-name | 14:02:11 | [31mUPDATE_FAILED          [39m | AWS::CloudFormation::Stack | [31m[1mstack1[22m[39m 
