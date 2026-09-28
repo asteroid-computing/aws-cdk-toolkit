@@ -59,8 +59,16 @@ func isFile(path string) bool {
 // run executes name with args in dir, streaming stdout and stderr to walle's own.
 // The child inherits walle's environment.
 func run(dir, name string, args ...string) error {
+	return runEnv(dir, nil, name, args...)
+}
+
+// runEnv is run with env, a list of "KEY=value" entries, added to the environment the child inherits.
+func runEnv(dir string, env []string, name string, args ...string) error {
 	cmd := exec.Command(name, args...)
 	cmd.Dir = dir
+	if env != nil {
+		cmd.Env = append(os.Environ(), env...)
+	}
 	cmd.Stdout = os.Stdout
 	cmd.Stderr = os.Stderr
 	if err := cmd.Run(); err != nil {
