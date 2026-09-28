@@ -7,17 +7,23 @@
 
 ## Decision
 
-We will build a full native Go port of the AWS CDK Toolkit Library (`@aws-cdk/toolkit-lib`) as an idiomatic Go module, following the Google Go Style Guide rather than mirroring the TypeScript structure. Every upstream feature is in scope. We build the deploy core first (the MVP), and the remaining features follow in priority order. The backlog lives in [project 2](https://github.com/orgs/asteroid-computing/projects/2), one epic issue per area with a sub-issue per item.
+We will build a full native Go port of the AWS CDK Toolkit Library (`@aws-cdk/toolkit-lib`) as an idiomatic Go module, following the Google Go Style Guide rather than mirroring the TypeScript structure.
+Every upstream feature is in scope.
+We build the deploy core first (the MVP), and the remaining features follow in priority order.
+The backlog lives in [project 2](https://github.com/orgs/asteroid-computing/projects/2), one epic issue per area with a sub-issue per item.
 
 The rest of this record summarises the assessment behind the decision: what the port covers, what does not translate directly, how the Go design differs, and what it costs.
 
 ## Context
 
-All of our CDK applications are written in Go, using `aws-cdk-go` through jsii. The programmatic toolkit AWS publishes for driving synth, diff, deploy and destroy is TypeScript only. AWS has no Go option and none planned: the jsii toolkit promised in [RFC 300](https://github.com/aws/aws-cdk-rfcs/blob/main/text/0300-programmatic-toolkit.md) never shipped, the jsii-published `cli-lib-alpha` was removed in [aws/aws-cdk-cli#905](https://github.com/aws/aws-cdk-cli/pull/905), and the request for a jsii build ([aws/aws-cdk-cli#957](https://github.com/aws/aws-cdk-cli/issues/957)) is p2 with no votes.
+All of our CDK applications are written in Go, using `aws-cdk-go` through jsii.
+The programmatic toolkit AWS publishes for driving synth, diff, deploy and destroy is TypeScript only.
+AWS has no Go option and none planned: the jsii toolkit promised in [RFC 300](https://github.com/aws/aws-cdk-rfcs/blob/main/text/0300-programmatic-toolkit.md) never shipped, the jsii-published `cli-lib-alpha` was removed in [aws/aws-cdk-cli#905](https://github.com/aws/aws-cdk-cli/pull/905), and the request for a jsii build ([aws/aws-cdk-cli#957](https://github.com/aws/aws-cdk-cli/issues/957)) is p2 with no votes.
 
 ### What the port covers
 
-toolkit-lib is a thin public facade (`Toolkit`, 14 actions) over a large engine, and the `cdk` CLI is now mostly a front end on top of it. A faithful port also brings in five sibling packages.
+toolkit-lib is a thin public facade (`Toolkit`, 14 actions) over a large engine, and the `cdk` CLI is now mostly a front end on top of it.
+A faithful port also brings in five sibling packages.
 
 | Package                 | Lib LOC | Test LOC | Role                                                    |
 | ----------------------- | ------: | -------: | ------------------------------------------------------- |
@@ -28,20 +34,30 @@ toolkit-lib is a thin public facade (`Toolkit`, 14 actions) over a large engine,
 | `cloud-assembly-api`    |   2,515 |    1,235 | Assembly loading, artifacts, nested assemblies          |
 | `cli-plugin-contract`   |     222 |      — | Plugin types                                            |
 
-About 3k lines disappear in Go (SDK client wrappers and hand-copied SDK types). Every AWS API toolkit-lib calls exists in aws-sdk-go-v2.
+About 3k lines disappear in Go (SDK client wrappers and hand-copied SDK types).
+Every AWS API toolkit-lib calls exists in aws-sdk-go-v2.
 
 ### Upstream activity
 
-In the twelve months to the baseline, toolkit-lib had 258 commits and 67 releases, accelerating to about 30 commits a month. The churn concentrates in deployments, the toolkit facade, cloud-assembly loading and AWS auth, which are the parts a port must contain. The public API has been additive only since 1.0, and the IO message registry has a written compatibility contract (only a message's `code` and `data` are stable), so mirroring the upstream API release by release is practical.
+In the twelve months to the baseline, toolkit-lib had 258 commits and 67 releases, accelerating to about 30 commits a month.
+The churn concentrates in deployments, the toolkit facade, cloud-assembly loading and AWS auth, which are the parts a port must contain.
+The public API has been additive only since 1.0, and the IO message registry has a written compatibility contract (only a message's `code` and `data` are stable), so mirroring the upstream API release by release is practical.
 
 ### What does not translate directly
 
-- **Synthesis still needs Node.** Go CDK apps run aws-cdk-lib through jsii, which starts a Node child process. A Go toolkit removes Node from the toolkit, not from synthesis. Deploying from an existing `cdk.out` is fully Node-free.
-- **Credential plugins** are npm modules loaded with `require()` at runtime. They become a Go interface, with `credential_process` as the migration path.
+- **Synthesis still needs Node.**
+  Go CDK apps run aws-cdk-lib through jsii, which starts a Node child process.
+  A Go toolkit removes Node from the toolkit, not from synthesis.
+  Deploying from an existing `cdk.out` is fully Node-free.
+- **Credential plugins** are npm modules loaded with `require()` at runtime.
+  They become a Go interface, with `credential_process` as the migration path.
 - **File watching.** chokidar watches recursively and reports readiness; fsnotify does neither, and needs a file descriptor per watched path on macOS.
-- **Diff output** depends on JavaScript key order, `JSON.stringify`, jsdiff hunk boundaries and chalk escape codes. We port the diff semantics and define our own golden output rather than chase byte parity.
-- **The resource spec database** the diff loads is 15 MB of JSON with no Go package. A generator extracts the replacement and scrutiny flags the diff uses, about 33 KB gzipped, embedded with `go:embed`.
-- **The manifest schema version** increments on every schema change, and the loader rejects newer majors. A nightly canary synthesizes with the latest aws-cdk-go so we find out before anyone upgrades.
+- **Diff output** depends on JavaScript key order, `JSON.stringify`, jsdiff hunk boundaries and chalk escape codes.
+  We port the diff semantics and define our own golden output rather than chase byte parity.
+- **The resource spec database** the diff loads is 15 MB of JSON with no Go package.
+  A generator extracts the replacement and scrutiny flags the diff uses, about 33 KB gzipped, embedded with `go:embed`.
+- **The manifest schema version** increments on every schema change, and the loader rejects newer majors.
+  A nightly canary synthesizes with the latest aws-cdk-go so we find out before anyone upgrades.
 - **Previously deployed templates** can be YAML with CloudFormation short-form tags, so the port needs a YAML reader that understands them.
 
 Asset hashes are computed by aws-cdk-lib at synth time and read from the asset manifest, so asset zips only need to be deterministic within Go, not byte-identical to the TypeScript output.
@@ -79,16 +95,28 @@ During migration the `cdk` CLI and this toolkit will act on the same accounts an
 
 ## Upstream defects
 
-The assessment found defects in the baseline that the port must decide to fix or mirror, one by one, as their epics are built. Those verified against the source include: `synth`'s `validateStacks` defaulting to false despite documenting true; placeholder detection using `indexOf(...) > 1`, which turns a value starting with `${AWS::Region}` into `WONTHAPPEN`; the message registry key `CDK_TOOLKIT_I4509` emitting code `I4592`; the drift span starting with the diff code; and Cloud Control hotswap never waiting for its asynchronous update. The default is to fix and document the divergence.
+The assessment found defects in the baseline that the port must decide to fix or mirror, one by one, as their epics are built.
+Those verified against the source include: `synth`'s `validateStacks` defaulting to false despite documenting true; placeholder detection using `indexOf(...) > 1`, which turns a value starting with `${AWS::Region}` into `WONTHAPPEN`; the message registry key `CDK_TOOLKIT_I4509` emitting code `I4592`; the drift span starting with the diff code; and Cloud Control hotswap never waiting for its asynchronous update.
+The default is to fix and document the divergence.
 
 ## Consequences
 
-- **Effort.** The MVP (synth, list, diff, deploy, destroy, rollback, bootstrap, file and container assets) is estimated at 55–80 engineer-weeks, about 5–7 months with three engineers, ±40%. The remaining features add about 25–35 engineer-weeks.
-- **Ongoing cost.** Tracking upstream is estimated at 0.5–1 FTE: reviewing each release for fixes in ported areas, new message codes and schema bumps. AJ Beck owns it. The weekly upstream-diff job that supports this is a later effort; until then the baseline is pinned ([upstream baseline](upstream-baseline.md)) and reviewed by hand.
+- **Effort.**
+  The MVP (synth, list, diff, deploy, destroy, rollback, bootstrap, file and container assets) is estimated at 55–80 engineer-weeks, about 5–7 months with three engineers, ±40%.
+  The remaining features add about 25–35 engineer-weeks.
+- **Ongoing cost.**
+  Tracking upstream is estimated at 0.5–1 FTE: reviewing each release for fixes in ported areas, new message codes and schema bumps.
+  AJ Beck owns it.
+  The weekly upstream-diff job that supports this is a later effort; until then the baseline is pinned ([upstream baseline](upstream-baseline.md)) and reviewed by hand.
 - **Node** remains a requirement for synthesizing Go CDK apps, but not for deploying an existing `cdk.out`.
-- **Licensing.** The port is a derivative of Apache-2.0 code. Choosing this repository's licence, and how files derived from upstream are attributed, is deferred to a separate decision before the first release. Until then, copied upstream material records its source and licence beside it, as the fixture corpus does.
+- **Licensing.**
+  The port is a derivative of Apache-2.0 code.
+  Choosing this repository's licence, and how files derived from upstream are attributed, is deferred to a separate decision before the first release.
+  Until then, copied upstream material records its source and licence beside it, as the fixture corpus does.
 
 ## Alternatives considered
 
-- **A scoped native port** of only the deploy core. Cheaper to track, but leaves the remaining features to a later decision; the full port builds that core first anyway.
-- **A Go facade over a Node sidecar** running the TypeScript library (5–8 engineer-weeks, near-zero upstream tracking). It keeps full parity from day one, but keeps Node in the deploy path and gives a Go API only at the surface, with payloads crossing a process boundary.
+- **A scoped native port** of only the deploy core.
+  Cheaper to track, but leaves the remaining features to a later decision; the full port builds that core first anyway.
+- **A Go facade over a Node sidecar** running the TypeScript library (5–8 engineer-weeks, near-zero upstream tracking).
+  It keeps full parity from day one, but keeps Node in the deploy path and gives a Go API only at the surface, with payloads crossing a process boundary.
