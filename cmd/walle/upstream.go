@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 
+	"github.com/asteroid-computing/aws-cdk-toolkit/cmd/walle/internal/codes"
 	"github.com/asteroid-computing/aws-cdk-toolkit/cmd/walle/internal/upstream"
 )
 
@@ -17,6 +18,7 @@ const fixturesDir = "internal/fixtures/testdata"
 // upstreamCmd groups the commands that work with the pinned upstream commit.
 type upstreamCmd struct {
 	Fixtures upstreamFixturesCmd `cmd:"" help:"Replace internal/fixtures/testdata with toolkit-lib's fixtures at the pinned commit."`
+	Codes    upstreamCodesCmd    `cmd:"" help:"Refresh the copy of toolkit-lib's message registry at the pinned commit and regenerate iohost/codes_gen.go."`
 }
 
 // upstreamFixturesCmd refreshes the fixture corpus from the pinned upstream commit.
@@ -64,5 +66,34 @@ func (c *upstreamFixturesCmd) Run(ctx context.Context, r *repo) error {
 		return err
 	}
 	fmt.Fprintf(os.Stderr, "walle: wrote %d fixture files from %s@%s to %s\n", n, upstream.Repository, upstream.Commit[:12], fixturesDir)
+	return nil
+}
+
+// upstreamCodesCmd refreshes the registry snapshot from the pinned upstream commit and regenerates the message codes from it.
+type upstreamCodesCmd struct{}
+
+func (c *upstreamCodesCmd) Run(ctx context.Context, r *repo) error {
+	fmt.Fprintf(os.Stderr, "==> downloading %s\n", upstream.TarballURL())
+	body, err := upstream.Download(ctx, http.DefaultClient)
+	if err != nil {
+		return err
+	}
+	defer body.Close()
+
+	src, err := upstream.ReadFile(body, codes.UpstreamPath)
+	if err != nil {
+		return err
+	}
+	if err := os.WriteFile(filepath.Join(r.root, filepath.FromSlash(codes.SnapshotPath)), src, 0o644); err != nil {
+		return err
+	}
+	out, err := codes.Generate(src, upstream.Repository, upstream.Commit)
+	if err != nil {
+		return fmt.Errorf("generating %s: %w", codes.OutputPath, err)
+	}
+	if err := os.WriteFile(filepath.Join(r.root, filepath.FromSlash(codes.OutputPath)), out, 0o644); err != nil {
+		return err
+	}
+	fmt.Fprintf(os.Stderr, "walle: wrote %s and %s from %s@%s\n", codes.SnapshotPath, codes.OutputPath, upstream.Repository, upstream.Commit[:12])
 	return nil
 }

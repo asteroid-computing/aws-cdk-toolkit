@@ -39,12 +39,22 @@ Refresh it with:
 ./walle upstream fixtures
 ```
 
+## Message codes
+
+`iohost/codes_gen.go` is generated from toolkit-lib's message registry at the baseline.
+A copy of the registry, `cmd/walle/internal/codes/messages.ts`, is kept in the repository so that `./walle check` can verify the generated file without a network.
+Refresh both with:
+
+```bash
+./walle upstream codes
+```
+
 ## Moving the baseline
 
 Moving the baseline is a deliberate change, made in one pull request:
 
 1. Update `Commit` and `ToolkitLibVersion` in `cmd/walle/internal/upstream/upstream.go`, and the table above.
-2. Run `./walle upstream fixtures` and review the fixture diff.
+2. Run `./walle upstream fixtures` and `./walle upstream codes`, and review the fixture and message-code diffs.
 3. Review the upstream changes between the old and new commits in areas already ported, and record what was carried over or deliberately not.
 
 A weekly job that reports upstream changes against the baseline is planned, but not built yet.

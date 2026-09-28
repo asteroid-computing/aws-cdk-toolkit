@@ -106,6 +106,29 @@ func TestExtract(t *testing.T) {
 	}
 }
 
+func TestReadFile(t *testing.T) {
+	const name = "packages/@aws-cdk/toolkit-lib/lib/api/io/private/messages.ts"
+	tb := func() *bytes.Buffer {
+		return tarball(t,
+			entry{name: "packages/"},
+			entry{name: "README.md", body: "readme"},
+			entry{name: name, body: "export const IO = {};"},
+		)
+	}
+
+	got, err := ReadFile(tb(), name)
+	if err != nil {
+		t.Fatalf("ReadFile: %v", err)
+	}
+	if string(got) != "export const IO = {};" {
+		t.Errorf("ReadFile = %q, want the file's contents", got)
+	}
+
+	if _, err := ReadFile(tb(), "packages/missing.ts"); err == nil || !strings.Contains(err.Error(), "no file packages/missing.ts") {
+		t.Errorf("ReadFile of a missing file: error = %v, want one naming the file", err)
+	}
+}
+
 func TestExtractErrors(t *testing.T) {
 	const f = fixturesDir + "/"
 	tests := []struct {
