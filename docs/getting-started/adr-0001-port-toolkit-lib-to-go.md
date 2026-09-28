@@ -2,6 +2,7 @@
 
 - **Status:** Accepted
 - **Date:** 2026-09-28
+- **Amended:** 2026-09-28, the error type moves from `toolkit` to its own package, `cdkerr` ([A.1](https://github.com/asteroid-computing/aws-cdk-toolkit/issues/7))
 - **Upstream baseline:** `@aws-cdk/toolkit-lib` 1.42.0, [aws/aws-cdk-cli@00fb6f6](https://github.com/aws/aws-cdk-cli/tree/00fb6f633ebd6f4693afd4bc2e1519d6b53e0091)
 - **Tracking:** [Epic 0: Decide and set up](https://github.com/asteroid-computing/aws-cdk-toolkit/issues/1), [0.1](https://github.com/asteroid-computing/aws-cdk-toolkit/issues/2)
 
@@ -67,13 +68,16 @@ Asset hashes are computed by aws-cdk-lib at synth time and read from the asset m
 The public surface stays small and the engine lives in `internal/`.
 
 ```text
-toolkit/          Toolkit, sources, actions, options, results, *Error
+toolkit/          Toolkit, sources, actions, options, results
+cdkerr/           Error, Kind and sentinel errors, shared by every package
 cloudassembly/    manifest and artifact types, loading, stack selection
 iohost/           Host interface, Message, Request, Level, message codes
 cfndiff/          template diff model and rendering
 toolkittest/      recording Host and fixture helpers for tests
 internal/         awsauth, deploy, assets, workgraph, bootstrap, contextprovider, cfntemplate, lock, spec
 ```
+
+The error type has its own leaf package because the engine and `cloudassembly` create toolkit errors, and `toolkit` imports both, so a `toolkit.Error` would be an import cycle ([A.1](https://github.com/asteroid-computing/aws-cdk-toolkit/issues/7)).
 
 Where the TypeScript shape and Go idiom disagree, Go idiom wins:
 
@@ -83,7 +87,7 @@ Where the TypeScript shape and Go idiom disagree, Go idiom wins:
 | Props bags with optional fields, several booleans defaulting to true | One option struct per action whose zero value is the default; default-true flags are inverted (`DisableLookups`) rather than `*bool`. |
 | Discriminated unions (`DeploymentMethod`, `BootstrapSource`)         | Sealed interfaces with an unexported marker method.                                                                                   |
 | async/await, `Promise.all`, `p-limit`, no cancellation               | Synchronous methods taking `ctx` first; concurrency stays inside; cleanup runs under `context.WithoutCancel`.                         |
-| `ToolkitError` subclasses with symbol brands and `isXError()`        | One `*toolkit.Error` with a `Kind`, sentinel values for `errors.Is`, documented per function.                                         |
+| `ToolkitError` subclasses with symbol brands and `isXError()`        | One `*cdkerr.Error` with a `Kind`, sentinel values for `errors.Is`, documented per function.                                          |
 | `IIoHost` with 119 message codes                                     | `iohost.Host` (`Notify`, `Request`), safe for concurrent use; generated typed message codes; an slog adapter.                         |
 | `process.env`, `process.cwd()`, TTY checks inside the library        | Explicit options; the library never reads process globals.                                                                            |
 | Coloured strings inside results                                      | Structured results; rendering is a separate step.                                                                                     |

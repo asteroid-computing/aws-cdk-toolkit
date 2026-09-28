@@ -11,7 +11,7 @@ When asking how something should behave, read the upstream source at that commit
 
 ## Layout
 
-- `toolkit/`, `cloudassembly/`, `iohost/`, `cfndiff/`, `toolkittest/`: the public packages, laid out as ADR 0001 sets out.
+- `toolkit/`, `cdkerr/`, `cloudassembly/`, `iohost/`, `cfndiff/`, `toolkittest/`: the public packages, laid out as ADR 0001 sets out.
   The engine goes under `internal/`.
 - `internal/fixtures/`: the upstream fixture corpus, embedded, with helpers for tests.
   Generated; never edit `testdata` by hand.
@@ -59,7 +59,7 @@ When asking how something should behave, read the upstream source at that commit
 
 ## Commits and pull requests
 
-Commits follow [Conventional Commits](https://www.conventionalcommits.org/en/v1.0.0/), scoped by the area they change: `toolkit`, `cloudassembly`, `iohost`, `cfndiff`, `fixtures`, `walle`, `docs`, `ci`.
+Commits follow [Conventional Commits](https://www.conventionalcommits.org/en/v1.0.0/), scoped by the area they change: `toolkit`, `cdkerr`, `cloudassembly`, `iohost`, `cfndiff`, `fixtures`, `walle`, `docs`, `ci`.
 For example: `feat(cloudassembly): load nested assemblies`.
 
 Work is tracked in the [aws-cdk-toolkit project](https://github.com/orgs/asteroid-computing/projects/2).
