@@ -2,6 +2,7 @@ package iohost
 
 import (
 	"context"
+	"fmt"
 	"time"
 )
 
@@ -58,4 +59,16 @@ type Request struct {
 	// Default is the response the toolkit uses when the Host returns none.
 	// Its dynamic type is the type of response the request expects: bool for a yes/no confirmation, string for a question.
 	Default any
+}
+
+// DefaultNote returns upstream's note for a request a host answers with its default without asking anyone: "(auto-confirmed)" or "(auto-denied)" for a yes/no request, otherwise "(auto-responded with default: <default>)".
+// Non-interactive hosts append it to the request's text when they report the request.
+func (r Request) DefaultNote() string {
+	if b, ok := r.Default.(bool); ok {
+		if b {
+			return "(auto-confirmed)"
+		}
+		return "(auto-denied)"
+	}
+	return fmt.Sprintf("(auto-responded with default: %v)", r.Default)
 }

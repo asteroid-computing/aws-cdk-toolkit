@@ -1,7 +1,6 @@
 package iohelper_test
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"strings"
@@ -11,38 +10,17 @@ import (
 
 	"github.com/asteroid-computing/aws-cdk-toolkit/internal/iohelper"
 	"github.com/asteroid-computing/aws-cdk-toolkit/iohost"
+	"github.com/asteroid-computing/aws-cdk-toolkit/toolkittest"
 )
 
-// host records every message and answers requests with response, or fails with err.
-type host struct {
-	mu       sync.Mutex
-	messages []iohost.Message
-	response any
-	err      error
-}
-
-func (h *host) Notify(_ context.Context, msg iohost.Message) error {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	h.messages = append(h.messages, msg)
-	return h.err
-}
-
-func (h *host) Request(_ context.Context, req iohost.Request) (any, error) {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	h.messages = append(h.messages, req.Message)
-	return h.response, h.err
-}
-
 func TestNotifyStampsActionAndTime(t *testing.T) {
-	h := &host{}
+	h := &toolkittest.Recorder{}
 	before := time.Now()
 	if err := iohelper.New(h, iohost.ActionDeploy).Notify(t.Context(), iohost.Message{Code: "CDK_TOOLKIT_I5000", Text: "deploying"}); err != nil {
 		t.Fatal(err)
 	}
 
-	got := h.messages[0]
+	got := h.Messages()[0]
 	if got.Action != iohost.ActionDeploy {
 		t.Errorf("Action = %q, want %q", got.Action, iohost.ActionDeploy)
 	}
@@ -55,26 +33,26 @@ func TestNotifyStampsActionAndTime(t *testing.T) {
 }
 
 func TestNotifyKeepsAnExplicitTime(t *testing.T) {
-	h := &host{}
+	h := &toolkittest.Recorder{}
 	sent := time.Date(2026, 9, 28, 14, 2, 11, 0, time.UTC)
 	if err := iohelper.New(h, iohost.ActionSynth).Notify(t.Context(), iohost.Message{Time: sent}); err != nil {
 		t.Fatal(err)
 	}
-	if got := h.messages[0].Time; !got.Equal(sent) {
+	if got := h.Messages()[0].Time; !got.Equal(sent) {
 		t.Errorf("Time = %v, want %v", got, sent)
 	}
 }
 
 func TestNotifyReturnsTheHostError(t *testing.T) {
 	failure := errors.New("disk full")
-	err := iohelper.New(&host{err: failure}, iohost.ActionSynth).Infof(t.Context(), "synthesizing")
+	err := iohelper.New(&toolkittest.Recorder{Err: failure}, iohost.ActionSynth).Infof(t.Context(), "synthesizing")
 	if !errors.Is(err, failure) {
 		t.Errorf("Infof error = %v, want %v", err, failure)
 	}
 }
 
 func TestTextHelpers(t *testing.T) {
-	h := &host{}
+	h := &toolkittest.Recorder{}
 	helper := iohelper.New(h, iohost.ActionList)
 	ctx := t.Context()
 	sends := []struct {
@@ -93,7 +71,7 @@ func TestTextHelpers(t *testing.T) {
 		if err := s.send(); err != nil {
 			t.Fatal(err)
 		}
-		got := h.messages[i]
+		got := h.Messages()[i]
 		if got.Level != s.level || got.Text != s.text || got.Code != "" || got.Data != nil {
 			t.Errorf("message %d = %+v, want a generic %v message %q", i, got, s.level, s.text)
 		}
@@ -114,7 +92,10 @@ func TestRequest(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			h := &host{response: tt.response}
+			h := &toolkittest.Recorder{Responses: map[string]any{}}
+			if tt.response != nil {
+				h.Responses[confirm.Code] = tt.response
+			}
 			got, err := iohelper.New(h, iohost.ActionDeploy).Request(t.Context(), confirm)
 			if tt.wantErr != "" {
 				if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
@@ -128,8 +109,8 @@ func TestRequest(t *testing.T) {
 			if got != tt.want {
 				t.Errorf("Request = %v, want %v", got, tt.want)
 			}
-			if h.messages[0].Action != iohost.ActionDeploy {
-				t.Errorf("request Action = %q, want %q", h.messages[0].Action, iohost.ActionDeploy)
+			if h.Messages()[0].Action != iohost.ActionDeploy {
+				t.Errorf("request Action = %q, want %q", h.Messages()[0].Action, iohost.ActionDeploy)
 			}
 		})
 	}
@@ -137,7 +118,7 @@ func TestRequest(t *testing.T) {
 
 func TestRequestReturnsTheHostError(t *testing.T) {
 	failure := errors.New("prompt interrupted")
-	h := &host{response: true, err: failure}
+	h := &toolkittest.Recorder{Err: failure}
 	if _, err := iohelper.New(h, iohost.ActionDestroy).Request(t.Context(), iohost.Request{Default: true}); !errors.Is(err, failure) {
 		t.Errorf("Request error = %v, want %v", err, failure)
 	}
@@ -147,7 +128,7 @@ func TestRequestReturnsTheHostError(t *testing.T) {
 // Run with -race (./walle check does), it shows a Helper adds no data race of its own.
 func TestConcurrentSenders(t *testing.T) {
 	const senders, each = 64, 50
-	h := &host{}
+	h := &toolkittest.Recorder{}
 	helper := iohelper.New(h, iohost.ActionDeploy)
 
 	var wg sync.WaitGroup
@@ -165,7 +146,7 @@ func TestConcurrentSenders(t *testing.T) {
 	}
 	wg.Wait()
 
-	if got, want := len(h.messages), senders*each*2; got != want {
+	if got, want := len(h.Messages()), senders*each*2; got != want {
 		t.Errorf("host received %d messages, want %d", got, want)
 	}
 }
