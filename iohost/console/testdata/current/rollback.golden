@@ -1,0 +1,50 @@
+--- frame 1
+  [··························································] (0/3)
+
+    14:02:11 | UPDATE_IN_PROGRESS      | AWS::CloudFormation::Stack | MyStack
+--- frame 2
+  [··························································] (0/3)
+
+    14:02:11 | UPDATE_IN_PROGRESS      | AWS::CloudFormation::Stack | MyStack
+    14:02:14 | UPDATE_IN_PROGRESS      | AWS::S3::Bucket            | MyStack/Bucket/Resource
+--- frame 3
+  [··························································] (0/3)
+
+    14:02:11 | UPDATE_IN_PROGRESS      | AWS::CloudFormation::Stack | MyStack
+    14:02:14 | UPDATE_IN_PROGRESS      | AWS::S3::Bucket            | MyStack/Bucket/Resource
+    14:02:14 | UPDATE_IN_PROGRESS      | AWS::SQS::Queue            | QueueD4E5F6
+--- frame 4
+  [··························································] (0/3)
+
+    14:02:11 | UPDATE_IN_PROGRESS      | AWS::CloudFormation::Stack | MyStack
+    14:02:14 | UPDATE_IN_PROGRESS      | AWS::S3::Bucket            | MyStack/Bucket/Resource
+    14:02:14 | UPDATE_IN_PROGRESS      | AWS::SQS::Queue            | QueueD4E5F6
+    14:02:15 | UPDATE_IN_PROGRESS      | AWS::SNS::Topic            | TopicG7H8I9
+--- frame 5
+  [███████████████████▎······································] (1/3)
+
+    14:02:11 | UPDATE_IN_PROGRESS      | AWS::CloudFormation::Stack | MyStack
+    14:02:14 | UPDATE_IN_PROGRESS      | AWS::SQS::Queue            | QueueD4E5F6
+    14:02:15 | UPDATE_IN_PROGRESS      | AWS::SNS::Topic            | TopicG7H8I9
+    14:02:20 | UPDATE_FAILED           | AWS::S3::Bucket            | MyStack/Bucket/Resource
+                                         Resource handler returned message: "Access Denied" (Handle
+--- frame 6
+  [██████████████████████████████████████▋···················] (2/3)
+
+    14:02:11 | UPDATE_IN_PROGRESS      | AWS::CloudFormation::Stack | MyStack
+    14:02:15 | UPDATE_IN_PROGRESS      | AWS::SNS::Topic            | TopicG7H8I9
+    14:02:20 | UPDATE_FAILED           | AWS::S3::Bucket            | MyStack/Bucket/Resource
+                                         Resource handler returned message: "Access Denied" (Handle
+--- frame 7
+  [██████████████████████████████████████▋···················] (2/3)
+
+    14:02:15 | UPDATE_IN_PROGRESS      | AWS::SNS::Topic            | TopicG7H8I9
+    14:02:20 | UPDATE_FAILED           | AWS::S3::Bucket            | MyStack/Bucket/Resource
+                                         Resource handler returned message: "Access Denied" (Handle
+    14:02:22 | UPDATE_ROLLBACK_IN_PROG | AWS::CloudFormation::Stack | MyStack
+                                         The following resource(s) failed to update: [BucketA1B2C3]
+--- stop
+ESC[7AESC[J    14:02:20 | UPDATE_FAILED           | AWS::S3::Bucket            | BucketA1B2C3
+                                         Resource handler returned message: "Access Denied" (HandlerErrorCode: AccessDenied)
+	new Bucket (app.go:12)
+	\_ main (app.go:30)

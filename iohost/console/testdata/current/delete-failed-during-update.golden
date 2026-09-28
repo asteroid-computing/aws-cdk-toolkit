@@ -1,0 +1,7 @@
+--- frame 1
+  [█████████████████████████████·····························] (1/2)
+
+    14:02:11 | DELETE_FAILED (skipped) | AWS::S3::Bucket            | MyConstruct/MyResource (this 
+--- stop
+ESC[3AESC[J
+ ⚠️  Some resources failed to delete but were skipped. These resources may still exist and could incur charges. Clean them up manually.

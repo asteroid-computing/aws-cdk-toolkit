@@ -1,0 +1,12 @@
+--- frame 1
+  [··························································] (0/2)
+
+    14:02:11 | UPDATE_IN_PROGRESS      | AWS::CloudFormation::Stack | stack1
+--- frame 2
+  [··························································] (0/2)
+
+    14:02:11 | UPDATE_FAILED           | AWS::CloudFormation::Stack | stack1
+                                         The following hook(s) failed: hook1 : stack1 must obey cer
+--- stop
+ESC[4AESC[J    14:02:11 | UPDATE_FAILED           | AWS::CloudFormation::Stack | stack1
+                                         The following hook(s) failed: hook1 : stack1 must obey certain rules

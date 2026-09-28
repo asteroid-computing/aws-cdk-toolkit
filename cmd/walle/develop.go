@@ -32,18 +32,21 @@ func (c *checkCmd) Run(r *repo) error {
 	for _, m := range r.modules() {
 		steps := []struct {
 			label string
+			env   []string
 			name  string
 			args  []string
 		}{
-			{"go vet", "go", []string{"vet", "./..."}},
-			{"staticcheck", staticcheck, []string{"./..."}},
-			{"go test -race", "go", []string{"test", "-race", "./..."}},
+			{"go vet", nil, "go", []string{"vet", "./..."}},
+			// CI runs on Linux, so this is what type-checks the Windows-only files.
+			{"go vet (GOOS=windows)", []string{"GOOS=windows"}, "go", []string{"vet", "./..."}},
+			{"staticcheck", nil, staticcheck, []string{"./..."}},
+			{"go test -race", nil, "go", []string{"test", "-race", "./..."}},
 			// -diff reports what tidy would change and fails if anything would, without touching go.mod or go.sum.
-			{"go mod tidy -diff", "go", []string{"mod", "tidy", "-diff"}},
+			{"go mod tidy -diff", nil, "go", []string{"mod", "tidy", "-diff"}},
 		}
 		for _, s := range steps {
 			step(m, s.label)
-			if err := run(m.dir, s.name, s.args...); err != nil {
+			if err := runEnv(m.dir, s.env, s.name, s.args...); err != nil {
 				return fmt.Errorf("%s: %s failed: %w", m.name, s.label, err)
 			}
 		}
