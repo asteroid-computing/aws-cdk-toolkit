@@ -1,0 +1,10 @@
+--- frame 1
+  [█████████████████████████████·····························] (1/2)
+
+    14:02:11 | DELETE_FAILED           | AWS::S3::Bucket            | MyConstruct/MyResource
+                                         Resource cannot be deleted
+--- stop
+ESC[4AESC[J    14:02:11 | DELETE_FAILED           | AWS::S3::Bucket            | MyResource
+                                         Resource cannot be deleted
+	line1
+	\_ line2

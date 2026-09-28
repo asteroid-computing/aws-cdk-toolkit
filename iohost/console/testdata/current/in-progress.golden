@@ -1,0 +1,6 @@
+--- frame 1
+  [··························································] (0/2)
+
+    14:02:11 | CREATE_IN_PROGRESS      | AWS::CloudFormation::Stack | stack1
+--- stop
+ESC[3AESC[J

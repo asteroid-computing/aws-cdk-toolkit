@@ -43,8 +43,17 @@ type NonInteractive struct {
 	// Color colours lines by level: errors red, warnings yellow, debug and trace grey.
 	Color bool
 
-	mu      sync.Mutex
-	history *historyPrinter // created on the first stack-activity message
+	// Bar shows each deployment as a live view redrawn in place, with a progress bar and the resources in progress, instead of a line per CloudFormation event.
+	// It takes effect only where the view can work, as upstream's CLI decides: the info stream is a terminal that processes ANSI escapes, CI is not set, and Level is above debug.
+	// Otherwise, and for the rest of the host's life once two deployments overlap, deployments are shown a line per event.
+	Bar bool
+
+	mu       sync.Mutex
+	history  *historyPrinter // created on the first stack-activity message that doesn't go to the bar
+	bar      *currentPrinter // created on the first stack-activity message when Bar can take effect
+	barReady bool            // whether the bar has been decided on
+	barLive  bool            // a deployment is on the bar now
+	overlap  bool            // two deployments overlapped, so the bar is no longer used
 }
 
 // Default returns the host the toolkit uses when its caller passes none: a NonInteractive at info level whose CI and Color settings come from the environment.
@@ -67,23 +76,70 @@ func (h *NonInteractive) Notify(_ context.Context, msg iohost.Message) error {
 	if iohost.ToolkitI5501.Is(msg) || iohost.ToolkitI5502.Is(msg) || iohost.ToolkitI5503.Is(msg) {
 		h.mu.Lock()
 		defer h.mu.Unlock()
-		if h.history == nil {
-			h.history = newHistoryPrinter(h.Color, time.Now, time.Local)
-		}
-		out := h.history.notify(msg)
-		if out == "" {
-			return nil
-		}
-		_, err := io.WriteString(h.writer(iohost.LevelInfo), out)
-		return err
+		return h.activity(msg)
 	}
 	if msg.Level < h.Level {
 		return nil
 	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	_, err := io.WriteString(h.writer(msg.Level), h.format(msg))
+	write := func() error {
+		_, err := io.WriteString(h.writer(msg.Level), h.format(msg))
+		return err
+	}
+	if h.barLive {
+		// Print above the live view, so the message doesn't land inside it.
+		return h.bar.block.printAbove(write)
+	}
+	return write()
+}
+
+// activity sends a stack-activity message to the bar or the history printer; h.mu is held.
+func (h *NonInteractive) activity(msg iohost.Message) error {
+	if !h.barReady {
+		h.barReady = true
+		h.bar = h.newBar()
+	}
+	if h.bar != nil && !h.overlap {
+		if iohost.ToolkitI5501.Is(msg) && h.barLive {
+			// A second deployment while one is live: one view can't show both, so switch to a line per event, as upstream's CLI does under concurrency.
+			h.overlap, h.barLive = true, false
+			if err := h.bar.block.clear(); err != nil {
+				return err
+			}
+		} else {
+			h.barLive = !iohost.ToolkitI5503.Is(msg)
+			return h.bar.notify(msg)
+		}
+	}
+	if h.history == nil {
+		h.history = newHistoryPrinter(h.Color, time.Now, time.Local)
+	}
+	out := h.history.notify(msg)
+	if out == "" {
+		return nil
+	}
+	_, err := io.WriteString(h.writer(iohost.LevelInfo), out)
 	return err
+}
+
+// newBar returns the bar printer, or nil when Bar is off or the bar can't work on this output.
+func (h *NonInteractive) newBar() *currentPrinter {
+	if !h.Bar || h.CI || h.Level <= iohost.LevelDebug {
+		return nil
+	}
+	f, ok := h.writer(iohost.LevelInfo).(*os.File)
+	if !ok || !term.IsTerminal(int(f.Fd())) || !enableVT(f) {
+		return nil
+	}
+	size := func() (int, int) {
+		w, ht, err := term.GetSize(int(f.Fd()))
+		if err != nil {
+			return 0, 0
+		}
+		return w, ht
+	}
+	return newCurrentPrinter(f, size, h.Color, time.Now, time.Local)
 }
 
 // Request reports req with its default-response note, and answers with the default.

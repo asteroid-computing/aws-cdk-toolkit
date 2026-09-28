@@ -1,0 +1,10 @@
+--- frame 1
+  [[32m█████████████████████████████[39m·····························] (1/2)
+
+    14:02:11 | [31mDELETE_FAILED          [39m | AWS::S3::Bucket            | [31m[1mMyConstruct/MyResource[22m[39m
+                                         [31mResource cannot be deleted[39m
+--- stop
+ESC[4AESC[JESC[31m    14:02:11 | DELETE_FAILED           | AWS::S3::Bucket            | MyResourceESC[39m
+ESC[31m                                         ESC[31mResource cannot be deletedESC[39mESC[39m
+ESC[31m	line1ESC[39m
+ESC[31m	\_ line2ESC[39m

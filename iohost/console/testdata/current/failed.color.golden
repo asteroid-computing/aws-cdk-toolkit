@@ -1,0 +1,12 @@
+--- frame 1
+  [··························································] (0/2)
+
+    14:02:11 | [32mUPDATE_IN_PROGRESS     [39m | AWS::CloudFormation::Stack | [32m[1mstack1[22m[39m
+--- frame 2
+  [··························································] (0/2)
+
+    14:02:11 | [31mUPDATE_FAILED          [39m | AWS::CloudFormation::Stack | [31m[1mstack1[22m[39m
+                                         
+--- stop
+ESC[4AESC[JESC[31m    14:02:11 | UPDATE_FAILED           | AWS::CloudFormation::Stack | stack1ESC[39m
+ESC[31m                                         ESC[39m
