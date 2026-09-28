@@ -11,7 +11,7 @@ When asking how something should behave, read the upstream source at that commit
 
 ## Layout
 
-- `toolkit/`, `cdkerr/`, `cloudassembly/`, `iohost/`, `cfndiff/`, `toolkittest/`: the public packages, laid out as ADR 0001 sets out.
+- `toolkit/`, `cdkerr/`, `cloudassembly/`, `iohost/`, `iohost/console/`, `cfndiff/`, `toolkittest/`: the public packages, laid out as ADR 0001 sets out.
   The engine goes under `internal/`.
 - `internal/fixtures/`: the upstream fixture corpus, embedded, with helpers for tests.
   Generated; never edit `testdata` by hand.

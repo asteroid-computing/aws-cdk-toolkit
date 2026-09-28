@@ -2,7 +2,7 @@
 
 - **Status:** Accepted
 - **Date:** 2026-09-28
-- **Amended:** 2026-09-28, the error type moves from `toolkit` to its own package, `cdkerr` ([A.1](https://github.com/asteroid-computing/aws-cdk-toolkit/issues/7))
+- **Amended:** 2026-09-28, the package layout gains `cdkerr`, `iohost/console` and `internal/iohelper`, and the default host may read the process environment ([Epic A, EA-1](https://github.com/asteroid-computing/aws-cdk-toolkit/issues/6), [A.1](https://github.com/asteroid-computing/aws-cdk-toolkit/issues/7), [A.5](https://github.com/asteroid-computing/aws-cdk-toolkit/issues/11))
 - **Upstream baseline:** `@aws-cdk/toolkit-lib` 1.42.0, [aws/aws-cdk-cli@00fb6f6](https://github.com/aws/aws-cdk-cli/tree/00fb6f633ebd6f4693afd4bc2e1519d6b53e0091)
 - **Tracking:** [Epic 0: Decide and set up](https://github.com/asteroid-computing/aws-cdk-toolkit/issues/1), [0.1](https://github.com/asteroid-computing/aws-cdk-toolkit/issues/2)
 
@@ -70,14 +70,18 @@ The public surface stays small and the engine lives in `internal/`.
 ```text
 toolkit/          Toolkit, sources, actions, options, results
 cdkerr/           Error, Kind and sentinel errors, shared by every package
-cloudassembly/    manifest and artifact types, loading, stack selection
-iohost/           Host interface, Message, Request, Level, message codes
+cloudassembly/    manifest and artifact types, loading, stack selection; no IO messages
+iohost/           Host interface, Message, Request, Level, message codes and payloads, slog host
+iohost/console/   the default (non-interactive) host and the terminal host, with the activity printers
 cfndiff/          template diff model and rendering
 toolkittest/      recording Host and fixture helpers for tests
-internal/         awsauth, deploy, assets, workgraph, bootstrap, contextprovider, cfntemplate, lock, spec
+internal/         iohelper (sending messages, spans), awsauth, deploy, assets, workgraph, bootstrap, contextprovider, cfntemplate, lock, spec
 ```
 
+Imports run one way.
 The error type has its own leaf package because the engine and `cloudassembly` create toolkit errors, and `toolkit` imports both, so a `toolkit.Error` would be an import cycle ([A.1](https://github.com/asteroid-computing/aws-cdk-toolkit/issues/7)).
+`iohost` imports `cloudassembly` for payloads that carry stacks, so `cloudassembly` cannot send IO messages: code that loads an assembly while reporting progress lives in the engine.
+The hosts that render messages live in `iohost/console`, which imports `iohost`; the engine never imports it, and `toolkit` imports it only to pick the default host ([EA-1](https://github.com/asteroid-computing/aws-cdk-toolkit/issues/6)).
 
 Where the TypeScript shape and Go idiom disagree, Go idiom wins:
 
@@ -89,7 +93,7 @@ Where the TypeScript shape and Go idiom disagree, Go idiom wins:
 | async/await, `Promise.all`, `p-limit`, no cancellation               | Synchronous methods taking `ctx` first; concurrency stays inside; cleanup runs under `context.WithoutCancel`.                         |
 | `ToolkitError` subclasses with symbol brands and `isXError()`        | One `*cdkerr.Error` with a `Kind`, sentinel values for `errors.Is`, documented per function.                                          |
 | `IIoHost` with 119 message codes                                     | `iohost.Host` (`Notify`, `Request`), safe for concurrent use; generated typed message codes; an slog adapter.                         |
-| `process.env`, `process.cwd()`, TTY checks inside the library        | Explicit options; the library never reads process globals.                                                                            |
+| `process.env`, `process.cwd()`, TTY checks inside the library        | Explicit options; the library never reads process globals, except `console.Default`, the host used when the caller passes none.        |
 | Coloured strings inside results                                      | Structured results; rendering is a separate step.                                                                                     |
 | jest and SDK client mocks                                            | The `testing` package and `cmp`; real SDK clients against an `httptest` fake; `testing/synctest` for pollers.                         |
 
