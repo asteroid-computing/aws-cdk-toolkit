@@ -29,3 +29,5 @@ A native Go port of [`@aws-cdk/toolkit-lib`](https://github.com/aws/aws-cdk-cli/
 Commits follow [Conventional Commits](https://www.conventionalcommits.org/en/v1.0.0/), scoped by the area they change: `toolkit`, `cloudassembly`, `iohost`, `cfndiff`, `fixtures`, `walle`, `docs`, `ci`. For example: `feat(cloudassembly): load nested assemblies`.
 
 Work is tracked in the [aws-cdk-toolkit project](https://github.com/orgs/asteroid-computing/projects/2). Each epic is an issue, and its items are sub-issues.
+
+Pull request titles should follow the same [Conventional Commits](https://www.conventionalcommits.org/en/v1.0.0/) format as commits. For example: `feat(cloudassembly): load nested assemblies`.
