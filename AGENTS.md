@@ -15,6 +15,8 @@ When asking how something should behave, read the upstream source at that commit
   The engine goes under `internal/`.
 - `internal/fixtures/`: the upstream fixture corpus, embedded, with helpers for tests.
   Generated; never edit `testdata` by hand.
+- `iohost/codes_gen.go`: the message codes, generated from upstream's registry by `./walle upstream codes`.
+  Never edit it by hand.
 - `cmd/walle/`: the developer task runner, its own Go module.
   `internal/upstream` holds the upstream pin.
 - `docs/getting-started/`: ADRs (`adr-NNNN-slug.md`) and developer documentation.
