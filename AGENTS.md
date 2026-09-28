@@ -8,12 +8,11 @@ A native Go port of [`@aws-cdk/toolkit-lib`](https://github.com/aws/aws-cdk-cli/
 
 ## Layout
 
-- `cmd/walle/`: the developer task runner, its own Go module. `internal/upstream` holds the upstream pin.
+- `toolkit/`, `cloudassembly/`, `iohost/`, `cfndiff/`, `toolkittest/`: the public packages, laid out as ADR 0001 sets out. The engine goes under `internal/`.
 - `internal/fixtures/`: the upstream fixture corpus, embedded, with helpers for tests. Generated; never edit `testdata` by hand.
+- `cmd/walle/`: the developer task runner, its own Go module. `internal/upstream` holds the upstream pin.
 - `docs/getting-started/`: ADRs (`adr-NNNN-slug.md`) and developer documentation. All documentation goes here for now.
 - `.github/workflows/`: CI, which runs `./walle check`.
-
-The library's package layout is set out in ADR 0001. Packages are created when their first code lands, not ahead of it.
 
 ## Standing rules
 
