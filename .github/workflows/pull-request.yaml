@@ -1,0 +1,41 @@
+name: Pull Request
+
+# On every PR to main, run the same gate a developer runs before committing: ./walle check.
+# Keeping the steps in walle rather than in YAML means CI and a laptop cannot drift; this workflow only provisions Go and calls it.
+# Nothing here touches AWS.
+
+on:
+  pull_request:
+    branches:
+      - main
+    types: [opened, synchronize, reopened]
+
+permissions:
+  contents: read
+
+# One in-flight run per PR branch; a new push cancels the previous run.
+concurrency:
+  group: pull-request-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    name: Check
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        # https://github.com/actions/checkout
+        uses: actions/checkout@v7
+
+      # The same minor version mise.toml pins, resolved to its latest patch.
+      # go.mod's go directive (1.27.0) is the minimum, not the version to install.
+      # The cache is keyed on every go.sum in the repository; today only walle's has dependencies.
+      - name: Setup Go
+        # https://github.com/actions/setup-go
+        uses: actions/setup-go@v6
+        with:
+          go-version: "1.27"
+          cache-dependency-path: "**/go.sum"
+
+      - name: Check
+        run: ./walle check
