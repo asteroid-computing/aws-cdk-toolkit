@@ -18,7 +18,7 @@ const fixturesDir = "internal/fixtures/testdata"
 // upstreamCmd groups the commands that work with the pinned upstream commit.
 type upstreamCmd struct {
 	Fixtures upstreamFixturesCmd `cmd:"" help:"Replace internal/fixtures/testdata with toolkit-lib's fixtures at the pinned commit."`
-	Codes    upstreamCodesCmd    `cmd:"" help:"Refresh the copy of toolkit-lib's message registry at the pinned commit and regenerate iohost/codes_gen.go."`
+	Codes    upstreamCodesCmd    `cmd:"" help:"Refresh the copy of toolkit-lib's message registry at the pinned commit and regenerate the message codes and span definitions from it."`
 }
 
 // upstreamFixturesCmd refreshes the fixture corpus from the pinned upstream commit.
@@ -87,13 +87,15 @@ func (c *upstreamCodesCmd) Run(ctx context.Context, r *repo) error {
 	if err := os.WriteFile(filepath.Join(r.root, filepath.FromSlash(codes.SnapshotPath)), src, 0o644); err != nil {
 		return err
 	}
-	out, err := codes.Generate(src, upstream.Repository, upstream.Commit)
+	files, err := codes.Files(src, upstream.Repository, upstream.Commit)
 	if err != nil {
-		return fmt.Errorf("generating %s: %w", codes.OutputPath, err)
+		return fmt.Errorf("generating code: %w", err)
 	}
-	if err := os.WriteFile(filepath.Join(r.root, filepath.FromSlash(codes.OutputPath)), out, 0o644); err != nil {
-		return err
+	for path, content := range files {
+		if err := os.WriteFile(filepath.Join(r.root, filepath.FromSlash(path)), content, 0o644); err != nil {
+			return err
+		}
 	}
-	fmt.Fprintf(os.Stderr, "walle: wrote %s and %s from %s@%s\n", codes.SnapshotPath, codes.OutputPath, upstream.Repository, upstream.Commit[:12])
+	fmt.Fprintf(os.Stderr, "walle: wrote %s, %s and %s from %s@%s\n", codes.SnapshotPath, codes.CodesPath, codes.SpansPath, upstream.Repository, upstream.Commit[:12])
 	return nil
 }

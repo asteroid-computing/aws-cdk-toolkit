@@ -3,8 +3,10 @@ package main
 import (
 	"bytes"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/asteroid-computing/aws-cdk-toolkit/cmd/walle/internal/codes"
@@ -77,16 +79,18 @@ func generatedCheck(r *repo) error {
 	if err != nil {
 		return err
 	}
-	want, err := codes.Generate(src, upstream.Repository, upstream.Commit)
+	files, err := codes.Files(src, upstream.Repository, upstream.Commit)
 	if err != nil {
-		return fmt.Errorf("generating %s: %w", codes.OutputPath, err)
+		return fmt.Errorf("generating code: %w", err)
 	}
-	got, err := os.ReadFile(filepath.Join(r.root, filepath.FromSlash(codes.OutputPath)))
-	if err != nil {
-		return err
-	}
-	if !bytes.Equal(got, want) {
-		return fmt.Errorf("%s is out of date; run ./walle upstream codes", codes.OutputPath)
+	for _, path := range slices.Sorted(maps.Keys(files)) {
+		got, err := os.ReadFile(filepath.Join(r.root, filepath.FromSlash(path)))
+		if err != nil {
+			return err
+		}
+		if !bytes.Equal(got, files[path]) {
+			return fmt.Errorf("%s is out of date; run ./walle upstream codes", path)
+		}
 	}
 	return nil
 }
