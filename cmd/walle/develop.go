@@ -1,10 +1,14 @@
 package main
 
 import (
+	"bytes"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/asteroid-computing/aws-cdk-toolkit/cmd/walle/internal/codes"
+	"github.com/asteroid-computing/aws-cdk-toolkit/cmd/walle/internal/upstream"
 )
 
 // checkCmd is the pre-commit gate, and the whole of what CI runs on a pull request.
@@ -14,6 +18,9 @@ type checkCmd struct{}
 
 func (c *checkCmd) Run(r *repo) error {
 	if err := gofmtCheck(r); err != nil {
+		return err
+	}
+	if err := generatedCheck(r); err != nil {
 		return err
 	}
 	staticcheck, err := toolPath(r, "staticcheck")
@@ -58,6 +65,28 @@ func gofmtCheck(r *repo) error {
 	}
 	if files := strings.TrimSpace(out); files != "" {
 		return fmt.Errorf("these files are not gofmt-formatted; run ./walle fmt:\n%s", files)
+	}
+	return nil
+}
+
+// generatedCheck fails if a generated file differs from what its generator produces from the inputs checked into the repository.
+// It needs no network: the generators' upstream inputs are kept in the repository.
+func generatedCheck(r *repo) error {
+	fmt.Fprintln(os.Stderr, "==> repository: generated code")
+	src, err := os.ReadFile(filepath.Join(r.root, filepath.FromSlash(codes.SnapshotPath)))
+	if err != nil {
+		return err
+	}
+	want, err := codes.Generate(src, upstream.Repository, upstream.Commit)
+	if err != nil {
+		return fmt.Errorf("generating %s: %w", codes.OutputPath, err)
+	}
+	got, err := os.ReadFile(filepath.Join(r.root, filepath.FromSlash(codes.OutputPath)))
+	if err != nil {
+		return err
+	}
+	if !bytes.Equal(got, want) {
+		return fmt.Errorf("%s is out of date; run ./walle upstream codes", codes.OutputPath)
 	}
 	return nil
 }

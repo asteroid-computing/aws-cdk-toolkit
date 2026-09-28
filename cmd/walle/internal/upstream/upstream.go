@@ -137,6 +137,29 @@ func Extract(r io.Reader, dst *os.Root) (int, error) {
 	return assemblies + sets, nil
 }
 
+// ReadFile reads a gzipped source tarball of the upstream repository from r and returns the contents of one file, named by its slash-separated path from the repository root.
+func ReadFile(r io.Reader, name string) ([]byte, error) {
+	gz, err := gzip.NewReader(r)
+	if err != nil {
+		return nil, err
+	}
+	defer gz.Close()
+
+	tr := tar.NewReader(gz)
+	for {
+		hdr, err := tr.Next()
+		if errors.Is(err, io.EOF) {
+			return nil, fmt.Errorf("tarball has no file %s", name)
+		}
+		if err != nil {
+			return nil, err
+		}
+		if _, rel, ok := strings.Cut(hdr.Name, "/"); ok && rel == name && hdr.Typeflag == tar.TypeReg {
+			return io.ReadAll(tr)
+		}
+	}
+}
+
 func writeFile(dst *os.Root, name string, r io.Reader) error {
 	if err := dst.MkdirAll(filepath.Dir(name), 0o755); err != nil {
 		return err
