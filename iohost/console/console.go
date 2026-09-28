@@ -10,6 +10,7 @@ import (
 	"io"
 	"os"
 	"sync"
+	"time"
 
 	"golang.org/x/term"
 
@@ -42,7 +43,8 @@ type NonInteractive struct {
 	// Color colours lines by level: errors red, warnings yellow, debug and trace grey.
 	Color bool
 
-	mu sync.Mutex
+	mu      sync.Mutex
+	history *historyPrinter // created on the first stack-activity message
 }
 
 // Default returns the host the toolkit uses when its caller passes none: a NonInteractive at info level whose CI and Color settings come from the environment.
@@ -59,7 +61,22 @@ func Default() *NonInteractive {
 
 // Notify writes msg, unless its level is below h.Level.
 // It returns the writer's error.
+//
+// The stack-activity messages (CDK_TOOLKIT_I5501 to I5503) go to a history printer, which writes one line per CloudFormation event and a recap of failures at the end, whatever h.Level is.
 func (h *NonInteractive) Notify(_ context.Context, msg iohost.Message) error {
+	if iohost.ToolkitI5501.Is(msg) || iohost.ToolkitI5502.Is(msg) || iohost.ToolkitI5503.Is(msg) {
+		h.mu.Lock()
+		defer h.mu.Unlock()
+		if h.history == nil {
+			h.history = newHistoryPrinter(h.Color, time.Now, time.Local)
+		}
+		out := h.history.notify(msg)
+		if out == "" {
+			return nil
+		}
+		_, err := io.WriteString(h.writer(iohost.LevelInfo), out)
+		return err
+	}
 	if msg.Level < h.Level {
 		return nil
 	}
@@ -95,25 +112,15 @@ func (h *NonInteractive) writer(level iohost.Level) io.Writer {
 	}
 }
 
-// ANSI styles for coloured output; the same codes upstream's colour library writes.
-const (
-	red    = "\x1b[31m"
-	yellow = "\x1b[33m"
-	grey   = "\x1b[90m"
-	reset  = "\x1b[39m"
-)
-
 func (h *NonInteractive) format(msg iohost.Message) string {
 	text := msg.Text
-	if h.Color {
-		switch msg.Level {
-		case iohost.LevelError:
-			text = red + text + reset
-		case iohost.LevelWarn:
-			text = yellow + text + reset
-		case iohost.LevelDebug, iohost.LevelTrace:
-			text = grey + text + reset
-		}
+	switch msg.Level {
+	case iohost.LevelError:
+		text = paint(h.Color, red, text)
+	case iohost.LevelWarn:
+		text = paint(h.Color, yellow, text)
+	case iohost.LevelDebug, iohost.LevelTrace:
+		text = paint(h.Color, grey, text)
 	}
 	if msg.Level == iohost.LevelDebug || msg.Level == iohost.LevelTrace {
 		text = "[" + msg.Time.Local().Format("15:04:05") + "] " + text

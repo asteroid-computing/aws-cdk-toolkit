@@ -1,0 +1,8 @@
+stack-name | 1/2 | 14:02:11 | [31mDELETE_FAILED          [39m | AWS::S3::Bucket            | [31m[1mMyConstruct/MyResource[22m[39m (MyResource) [31m[1mResource cannot be deleted[22m[39m[31m[39m
+[31m	line1[39m
+[31m	\_ line2[39m
+
+Failed resources:
+stack-name | 14:02:11 | [31mDELETE_FAILED          [39m | AWS::S3::Bucket            | [31m[1mMyConstruct/MyResource[22m[39m (MyResource) [31m[1mResource cannot be deleted[22m[39m[31m[39m
+[31m	line1[39m
+[31m	\_ line2[39m

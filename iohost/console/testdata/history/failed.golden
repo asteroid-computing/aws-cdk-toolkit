@@ -1,0 +1,5 @@
+stack-name | 0/2 | 14:02:11 | UPDATE_IN_PROGRESS      | AWS::CloudFormation::Stack | stack1 
+stack-name | 0/2 | 14:02:11 | UPDATE_FAILED           | AWS::CloudFormation::Stack | stack1 
+
+Failed resources:
+stack-name | 14:02:11 | UPDATE_FAILED           | AWS::CloudFormation::Stack | stack1 

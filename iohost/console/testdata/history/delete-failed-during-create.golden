@@ -1,0 +1,8 @@
+stack-name | 1/2 | 14:02:11 | DELETE_FAILED           | AWS::S3::Bucket            | MyConstruct/MyResource (MyResource) Resource cannot be deleted
+	line1
+	\_ line2
+
+Failed resources:
+stack-name | 14:02:11 | DELETE_FAILED           | AWS::S3::Bucket            | MyConstruct/MyResource (MyResource) Resource cannot be deleted
+	line1
+	\_ line2

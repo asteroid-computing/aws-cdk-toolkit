@@ -1,0 +1,3 @@
+stack-name | 1/2 | 14:02:11 | DELETE_FAILED (skipped) | AWS::S3::Bucket            | MyConstruct/MyResource (MyResource) (this will take a few minutes to recover)
+
+ ⚠️  Some resources failed to delete but were skipped. These resources may still exist and could incur charges. Clean them up manually.
