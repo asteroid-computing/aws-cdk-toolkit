@@ -306,20 +306,20 @@ var ToolkitI5410 = Code[any]{ID: "CDK_TOOLKIT_I5410", Level: LevelInfo, Descript
 // ToolkitI5501 is CDK_TOOLKIT_I5501: Stack Monitoring: Start monitoring of a single stack
 //
 // It is sent at info level.
-// Its payload is upstream's StackMonitoringControlEvent, which is not ported yet, so Data is untyped.
-var ToolkitI5501 = Code[any]{ID: "CDK_TOOLKIT_I5501", Level: LevelInfo, Description: "Stack Monitoring: Start monitoring of a single stack"}
+// Its payload is [StackMonitoringControlEvent].
+var ToolkitI5501 = Code[StackMonitoringControlEvent]{ID: "CDK_TOOLKIT_I5501", Level: LevelInfo, Description: "Stack Monitoring: Start monitoring of a single stack"}
 
 // ToolkitI5502 is CDK_TOOLKIT_I5502: Stack Monitoring: Activity event for a single stack
 //
 // It is sent at info level.
-// Its payload is upstream's StackActivity, which is not ported yet, so Data is untyped.
-var ToolkitI5502 = Code[any]{ID: "CDK_TOOLKIT_I5502", Level: LevelInfo, Description: "Stack Monitoring: Activity event for a single stack"}
+// Its payload is [StackActivity].
+var ToolkitI5502 = Code[StackActivity]{ID: "CDK_TOOLKIT_I5502", Level: LevelInfo, Description: "Stack Monitoring: Activity event for a single stack"}
 
 // ToolkitI5503 is CDK_TOOLKIT_I5503: Stack Monitoring: Finished monitoring of a single stack
 //
 // It is sent at info level.
-// Its payload is upstream's StackMonitoringControlEvent, which is not ported yet, so Data is untyped.
-var ToolkitI5503 = Code[any]{ID: "CDK_TOOLKIT_I5503", Level: LevelInfo, Description: "Stack Monitoring: Finished monitoring of a single stack"}
+// Its payload is [StackMonitoringControlEvent].
+var ToolkitI5503 = Code[StackMonitoringControlEvent]{ID: "CDK_TOOLKIT_I5503", Level: LevelInfo, Description: "Stack Monitoring: Finished monitoring of a single stack"}
 
 // ToolkitI5900 is CDK_TOOLKIT_I5900: Deployment results on success
 //
