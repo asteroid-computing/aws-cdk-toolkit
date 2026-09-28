@@ -9,12 +9,13 @@ import (
 
 	"github.com/asteroid-computing/aws-cdk-toolkit/internal/iohelper"
 	"github.com/asteroid-computing/aws-cdk-toolkit/iohost"
+	"github.com/asteroid-computing/aws-cdk-toolkit/toolkittest"
 )
 
 // TestSpanMessages runs a whole synthesis span on synctest's fake clock, so durations are exact.
 func TestSpanMessages(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		h := &host{}
+		h := &toolkittest.Recorder{}
 		ctx := t.Context()
 		span, err := iohelper.Begin(ctx, iohelper.New(h, iohost.ActionSynth), iohelper.SpanSynthAssembly, nil)
 		if err != nil {
@@ -33,10 +34,10 @@ func TestSpanMessages(t *testing.T) {
 			t.Errorf("End returned %v, want 1.5s", elapsed)
 		}
 
-		if len(h.messages) != 3 {
-			t.Fatalf("host received %d messages, want 3", len(h.messages))
+		if len(h.Messages()) != 3 {
+			t.Fatalf("host received %d messages, want 3", len(h.Messages()))
 		}
-		start, info, end := h.messages[0], h.messages[1], h.messages[2]
+		start, info, end := h.Messages()[0], h.Messages()[1], h.Messages()[2]
 
 		if !iohost.ToolkitI1001.Is(start) || start.Text != "Starting Synthesis ..." {
 			t.Errorf("start message = %+v, want CDK_TOOLKIT_I1001 %q", start, "Starting Synthesis ...")
@@ -71,7 +72,7 @@ func TestSpanMessages(t *testing.T) {
 
 func TestSpanCountersAndTimers(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		h := &host{}
+		h := &toolkittest.Recorder{}
 		span, err := iohelper.Begin(t.Context(), iohelper.New(h, iohost.ActionDeploy), iohelper.SpanDeployStack, nil)
 		if err != nil {
 			t.Fatal(err)
@@ -91,7 +92,7 @@ func TestSpanCountersAndTimers(t *testing.T) {
 		if _, err := span.End(t.Context(), iohost.SpanEnd{}); err != nil {
 			t.Fatal(err)
 		}
-		end, ok := iohost.ToolkitI5001.Data(h.messages[len(h.messages)-1])
+		end, ok := iohost.ToolkitI5001.Data(h.Messages()[len(h.Messages())-1])
 		if !ok {
 			t.Fatal("last message is not the deployment's end message")
 		}
@@ -110,7 +111,7 @@ func TestSpanCountersAndTimers(t *testing.T) {
 
 func TestSpanTiming(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		h := &host{}
+		h := &toolkittest.Recorder{}
 		span, err := iohelper.BeginText(t.Context(), iohelper.New(h, iohost.ActionDeploy), iohelper.SpanDeployStack, "MyStack: deploying... [1/1]", nil)
 		if err != nil {
 			t.Fatal(err)
@@ -120,10 +121,10 @@ func TestSpanTiming(t *testing.T) {
 			t.Fatal(err)
 		}
 
-		if h.messages[0].Text != "MyStack: deploying... [1/1]" {
-			t.Errorf("start text = %q, want the given text", h.messages[0].Text)
+		if h.Messages()[0].Text != "MyStack: deploying... [1/1]" {
+			t.Errorf("start text = %q, want the given text", h.Messages()[0].Text)
 		}
-		timing := h.messages[1]
+		timing := h.Messages()[1]
 		d, ok := iohost.ToolkitI5000.Data(timing)
 		if !ok || d.Duration != 2*time.Second || d.Counters != nil {
 			t.Errorf("timing payload = %+v, %v, want a 2s duration and no counters", d, ok)
@@ -131,28 +132,28 @@ func TestSpanTiming(t *testing.T) {
 		if want := "\n✨  Deployment time: 2s\n"; timing.Text != want {
 			t.Errorf("timing text = %q, want %q", timing.Text, want)
 		}
-		if timing.SpanID != h.messages[0].SpanID {
+		if timing.SpanID != h.Messages()[0].SpanID {
 			t.Error("timing message is not part of the span")
 		}
 	})
 }
 
 func TestSpansHaveDistinctIDs(t *testing.T) {
-	h := &host{}
+	h := &toolkittest.Recorder{}
 	helper := iohelper.New(h, iohost.ActionDeploy)
 	for range 2 {
 		if _, err := iohelper.Begin(t.Context(), helper, iohelper.SpanDeployStack, nil); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if h.messages[0].SpanID == h.messages[1].SpanID {
-		t.Errorf("two spans share the ID %q", h.messages[0].SpanID)
+	if h.Messages()[0].SpanID == h.Messages()[1].SpanID {
+		t.Errorf("two spans share the ID %q", h.Messages()[0].SpanID)
 	}
 }
 
 func TestBeginReturnsTheHostError(t *testing.T) {
 	failure := errors.New("disk full")
-	span, err := iohelper.Begin(t.Context(), iohelper.New(&host{err: failure}, iohost.ActionSynth), iohelper.SpanSynthAssembly, nil)
+	span, err := iohelper.Begin(t.Context(), iohelper.New(&toolkittest.Recorder{Err: failure}, iohost.ActionSynth), iohelper.SpanSynthAssembly, nil)
 	if !errors.Is(err, failure) || span != nil {
 		t.Errorf("Begin = %v, %v, want nil and the host's error", span, err)
 	}

@@ -1,4 +1,4 @@
-// Package toolkittest provides helpers for testing code that uses package toolkit, such as a Host that records every message and request.
+// Package toolkittest provides helpers for testing code that uses the toolkit.
 //
-// The package is being built.
+// [Recorder] is an iohost.Host that records every message and request, and answers requests from canned responses.
 package toolkittest
