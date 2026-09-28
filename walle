@@ -1,0 +1,7 @@
+#!/bin/sh
+# walle — shorthand for the developer task runner.
+#
+# The tasks live in cmd/walle, which is its own Go module so that its dependencies (kong, staticcheck) never enter the library's go.mod.
+# `go -C` runs it from inside that module; walle then finds the repository root itself, so this works from any directory.
+# It only needs the Go toolchain. Run `./walle --help` to list the commands.
+exec go -C "$(dirname "$0")/cmd/walle" run . "$@"
