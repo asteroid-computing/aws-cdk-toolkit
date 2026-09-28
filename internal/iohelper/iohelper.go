@@ -2,6 +2,9 @@
 //
 // A [Helper] binds a Host to the action being performed, so the code that sends a message never has to name the action.
 // It also checks that the Host's responses to requests have the expected type.
+//
+// A [Span] groups the messages of one operation, such as the deployment of one stack, between a start message and an end message that reports how long it took.
+// The span definitions are generated from upstream's registry, in spans_gen.go.
 package iohelper
 
 import (
@@ -18,6 +21,7 @@ import (
 type Helper struct {
 	host   iohost.Host
 	action iohost.Action
+	spanID string // stamped onto every message when set; see Span.Helper
 }
 
 // New returns a Helper that sends messages for action to host.
@@ -25,13 +29,13 @@ func New(host iohost.Host, action iohost.Action) *Helper {
 	return &Helper{host: host, action: action}
 }
 
-// Notify sends msg with the Helper's action, and with the current time if msg has none.
+// Notify sends msg with the Helper's action and span, and with the current time if msg has none.
 // It returns the Host's error, which fails the action.
 func (h *Helper) Notify(ctx context.Context, msg iohost.Message) error {
 	return h.host.Notify(ctx, h.stamp(msg))
 }
 
-// Request sends req with the Helper's action, and with the current time if req has none, and returns the response.
+// Request sends req with the Helper's action and span, and with the current time if req has none, and returns the response.
 // The response is req.Default when the Host returns nil.
 // It is an error for the Host to return a response of a different dynamic type from req.Default.
 func (h *Helper) Request(ctx context.Context, req iohost.Request) (any, error) {
@@ -85,6 +89,9 @@ func (h *Helper) notifyText(ctx context.Context, level iohost.Level, format stri
 
 func (h *Helper) stamp(msg iohost.Message) iohost.Message {
 	msg.Action = h.action
+	if h.spanID != "" {
+		msg.SpanID = h.spanID
+	}
 	if msg.Time.IsZero() {
 		msg.Time = time.Now()
 	}

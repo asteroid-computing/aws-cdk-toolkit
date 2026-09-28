@@ -11,8 +11,8 @@ var ToolkitW0100 = Code[any]{ID: "CDK_TOOLKIT_W0100", Level: LevelWarn, Descript
 // ToolkitI1000 is CDK_TOOLKIT_I1000: Provides synthesis times.
 //
 // It is sent at info level.
-// Its payload is upstream's Operation, which is not ported yet, so Data is untyped.
-var ToolkitI1000 = Code[any]{ID: "CDK_TOOLKIT_I1000", Level: LevelInfo, Description: "Provides synthesis times."}
+// Its payload is [Operation].
+var ToolkitI1000 = Code[Operation]{ID: "CDK_TOOLKIT_I1000", Level: LevelInfo, Description: "Provides synthesis times."}
 
 // ToolkitI1001 is CDK_TOOLKIT_I1001: Cloud Assembly synthesis is starting
 //
@@ -95,9 +95,9 @@ var ToolkitI4500 = Code[any]{ID: "CDK_TOOLKIT_I4500", Level: LevelTrace, Descrip
 // ToolkitI4592 is CDK_TOOLKIT_I4592: Results of the drift
 //
 // It is sent at result level.
-// Its payload is upstream's Duration, which is not ported yet, so Data is untyped.
+// Its payload is [SpanEnd].
 // Upstream declares it as CDK_TOOLKIT_I4509 but sends CDK_TOOLKIT_I4592, which is the code hosts see.
-var ToolkitI4592 = Code[any]{ID: "CDK_TOOLKIT_I4592", Level: LevelResult, Description: "Results of the drift"}
+var ToolkitI4592 = Code[SpanEnd]{ID: "CDK_TOOLKIT_I4592", Level: LevelResult, Description: "Results of the drift"}
 
 // ToolkitI4590 is CDK_TOOLKIT_I4590: Results of a stack drift
 //
@@ -114,20 +114,20 @@ var ToolkitW4591 = Code[any]{ID: "CDK_TOOLKIT_W4591", Level: LevelWarn, Descript
 // ToolkitI5000 is CDK_TOOLKIT_I5000: Provides deployment times
 //
 // It is sent at info level.
-// Its payload is upstream's Duration, which is not ported yet, so Data is untyped.
-var ToolkitI5000 = Code[any]{ID: "CDK_TOOLKIT_I5000", Level: LevelInfo, Description: "Provides deployment times"}
+// Its payload is [SpanEnd].
+var ToolkitI5000 = Code[SpanEnd]{ID: "CDK_TOOLKIT_I5000", Level: LevelInfo, Description: "Provides deployment times"}
 
 // ToolkitI5001 is CDK_TOOLKIT_I5001: Provides total time in deploy action, including synth and rollback
 //
 // It is sent at info level.
-// Its payload is upstream's Duration, which is not ported yet, so Data is untyped.
-var ToolkitI5001 = Code[any]{ID: "CDK_TOOLKIT_I5001", Level: LevelInfo, Description: "Provides total time in deploy action, including synth and rollback"}
+// Its payload is [SpanEnd].
+var ToolkitI5001 = Code[SpanEnd]{ID: "CDK_TOOLKIT_I5001", Level: LevelInfo, Description: "Provides total time in deploy action, including synth and rollback"}
 
 // ToolkitI5002 is CDK_TOOLKIT_I5002: Provides time for resource migration
 //
 // It is sent at info level.
-// Its payload is upstream's Duration, which is not ported yet, so Data is untyped.
-var ToolkitI5002 = Code[any]{ID: "CDK_TOOLKIT_I5002", Level: LevelInfo, Description: "Provides time for resource migration"}
+// Its payload is [SpanEnd].
+var ToolkitI5002 = Code[SpanEnd]{ID: "CDK_TOOLKIT_I5002", Level: LevelInfo, Description: "Provides time for resource migration"}
 
 // ToolkitW5021 is CDK_TOOLKIT_W5021: Empty non-existent stack, deployment is skipped
 //
@@ -198,8 +198,8 @@ var ToolkitI5210 = Code[any]{ID: "CDK_TOOLKIT_I5210", Level: LevelTrace, Descrip
 // ToolkitI5211 is CDK_TOOLKIT_I5211: Building the asset has completed
 //
 // It is sent at trace level.
-// Its payload is upstream's Duration, which is not ported yet, so Data is untyped.
-var ToolkitI5211 = Code[any]{ID: "CDK_TOOLKIT_I5211", Level: LevelTrace, Description: "Building the asset has completed"}
+// Its payload is [SpanEnd].
+var ToolkitI5211 = Code[SpanEnd]{ID: "CDK_TOOLKIT_I5211", Level: LevelTrace, Description: "Building the asset has completed"}
 
 // ToolkitI5220 is CDK_TOOLKIT_I5220: Started publishing a specific asset
 //
@@ -210,8 +210,8 @@ var ToolkitI5220 = Code[any]{ID: "CDK_TOOLKIT_I5220", Level: LevelTrace, Descrip
 // ToolkitI5221 is CDK_TOOLKIT_I5221: Publishing the asset has completed
 //
 // It is sent at trace level.
-// Its payload is upstream's Duration, which is not ported yet, so Data is untyped.
-var ToolkitI5221 = Code[any]{ID: "CDK_TOOLKIT_I5221", Level: LevelTrace, Description: "Publishing the asset has completed"}
+// Its payload is [SpanEnd].
+var ToolkitI5221 = Code[SpanEnd]{ID: "CDK_TOOLKIT_I5221", Level: LevelTrace, Description: "Publishing the asset has completed"}
 
 // AssetsI5270 is CDK_ASSETS_I5270: Publishing the asset has started
 //
@@ -366,8 +366,8 @@ var ToolkitW5500 = Code[any]{ID: "CDK_TOOLKIT_W5500", Level: LevelWarn, Descript
 // ToolkitI6000 is CDK_TOOLKIT_I6000: Provides rollback times
 //
 // It is sent at info level.
-// Its payload is upstream's Duration, which is not ported yet, so Data is untyped.
-var ToolkitI6000 = Code[any]{ID: "CDK_TOOLKIT_I6000", Level: LevelInfo, Description: "Provides rollback times"}
+// Its payload is [SpanEnd].
+var ToolkitI6000 = Code[SpanEnd]{ID: "CDK_TOOLKIT_I6000", Level: LevelInfo, Description: "Provides rollback times"}
 
 // ToolkitI6100 is CDK_TOOLKIT_I6100: Stack rollback progress
 //
@@ -390,14 +390,14 @@ var ToolkitE6900 = Code[any]{ID: "CDK_TOOLKIT_E6900", Level: LevelError, Descrip
 // ToolkitI7000 is CDK_TOOLKIT_I7000: Provides destroy times
 //
 // It is sent at info level.
-// Its payload is upstream's Duration, which is not ported yet, so Data is untyped.
-var ToolkitI7000 = Code[any]{ID: "CDK_TOOLKIT_I7000", Level: LevelInfo, Description: "Provides destroy times"}
+// Its payload is [SpanEnd].
+var ToolkitI7000 = Code[SpanEnd]{ID: "CDK_TOOLKIT_I7000", Level: LevelInfo, Description: "Provides destroy times"}
 
 // ToolkitI7001 is CDK_TOOLKIT_I7001: Provides destroy time for a single stack
 //
 // It is sent at trace level.
-// Its payload is upstream's Duration, which is not ported yet, so Data is untyped.
-var ToolkitI7001 = Code[any]{ID: "CDK_TOOLKIT_I7001", Level: LevelTrace, Description: "Provides destroy time for a single stack"}
+// Its payload is [SpanEnd].
+var ToolkitI7001 = Code[SpanEnd]{ID: "CDK_TOOLKIT_I7001", Level: LevelTrace, Description: "Provides destroy time for a single stack"}
 
 // ToolkitI7010 is CDK_TOOLKIT_I7010: Confirm destroy stacks
 //
@@ -486,8 +486,8 @@ var ToolkitI8810 = ConfirmCode[any]{ID: "CDK_TOOLKIT_I8810", Level: LevelInfo, D
 // ToolkitI9000 is CDK_TOOLKIT_I9000: Provides bootstrap times
 //
 // It is sent at info level.
-// Its payload is upstream's Duration, which is not ported yet, so Data is untyped.
-var ToolkitI9000 = Code[any]{ID: "CDK_TOOLKIT_I9000", Level: LevelInfo, Description: "Provides bootstrap times"}
+// Its payload is [SpanEnd].
+var ToolkitI9000 = Code[SpanEnd]{ID: "CDK_TOOLKIT_I9000", Level: LevelInfo, Description: "Provides bootstrap times"}
 
 // ToolkitI9100 is CDK_TOOLKIT_I9100: Bootstrap progress
 //

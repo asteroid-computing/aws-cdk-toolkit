@@ -41,8 +41,8 @@ Refresh it with:
 
 ## Message codes
 
-`iohost/codes_gen.go` is generated from toolkit-lib's message registry at the baseline.
-A copy of the registry, `cmd/walle/internal/codes/messages.ts`, is kept in the repository so that `./walle check` can verify the generated file without a network.
+`iohost/codes_gen.go` (the message codes) and `internal/iohelper/spans_gen.go` (the span definitions) are generated from toolkit-lib's message registry at the baseline.
+A copy of the registry, `cmd/walle/internal/codes/messages.ts`, is kept in the repository so that `./walle check` can verify the generated files without a network.
 Refresh both with:
 
 ```bash
