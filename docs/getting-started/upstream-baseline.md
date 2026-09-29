@@ -31,7 +31,7 @@ git -C aws-cdk-cli checkout 00fb6f633ebd6f4693afd4bc2e1519d6b53e0091
 
 ## Fixtures
 
-`internal/fixtures/testdata` holds toolkit-lib's test fixtures at the baseline.
+`internal/fixtures/testdata` holds the test fixtures of toolkit-lib, cloud-assembly-api and cloud-assembly-schema at the baseline.
 [Its README](../../internal/fixtures/README.md) says what is included and what is left out.
 Refresh it with:
 
