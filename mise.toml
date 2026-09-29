@@ -2,6 +2,8 @@
 #
 # `mise install` from the repository root provisions everything below.
 # Go is pinned to the minor version both go.mod files require: 1.27 enables encoding/json/v2 by default, and the library depends on it.
-# Node and the CDK CLI join this file when the synthesis and TypeScript-interop work needs them.
+# Node is needed only to regenerate the fixtures (./walle fixtures synth), because aws-cdk-go runs aws-cdk-lib through jsii; the gate and CI never use it.
+# The CDK CLI joins this file when the TypeScript-interop work needs it.
 [tools]
 go = "1.27"
+node = "24"

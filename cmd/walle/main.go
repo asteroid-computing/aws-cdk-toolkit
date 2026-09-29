@@ -30,6 +30,7 @@ type CLI struct {
 	Vet   vetCmd   `cmd:"" group:"develop" help:"Run go vet on both modules."`
 
 	Upstream upstreamCmd `cmd:"" group:"upstream" help:"Work with the pinned aws/aws-cdk-cli commit the port is translated from."`
+	Fixtures fixturesCmd `cmd:"" group:"fixtures" help:"Work with the fixtures our own Go CDK app synthesizes."`
 }
 
 func main() {
@@ -49,6 +50,7 @@ func main() {
 		kong.Groups{
 			"develop":  "Develop",
 			"upstream": "Upstream",
+			"fixtures": "Fixtures",
 		},
 		kong.UsageOnError(),
 		kong.BindTo(ctx, (*context.Context)(nil)),
