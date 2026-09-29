@@ -49,12 +49,23 @@ Refresh both with:
 ./walle upstream codes
 ```
 
+## Cloud assembly schema
+
+`cloudassembly/testdata/schema` holds a copy of the cloud assembly JSON Schemas and `version.json` from `cloud-assembly-schema` at the baseline.
+Package `cloudassembly`'s tests check its manifest types against them, and its `SchemaVersion` against `version.json`.
+Refresh them with:
+
+```bash
+./walle upstream schema
+```
+
 ## Moving the baseline
 
 Moving the baseline is a deliberate change, made in one pull request:
 
 1. Update `Commit` and `ToolkitLibVersion` in `cmd/walle/internal/upstream/upstream.go`, and the table above.
-2. Run `./walle upstream fixtures` and `./walle upstream codes`, and review the fixture and message-code diffs.
+2. Run `./walle upstream fixtures`, `./walle upstream codes` and `./walle upstream schema`, and review the fixture, message-code and schema diffs.
+   If the schema changed, update `cloudassembly`'s types and `SchemaVersion` until its tests pass, and regenerate our own fixtures with `./walle fixtures synth` against an `aws-cdk-go` release that writes the new version.
 3. Review the upstream changes between the old and new commits in areas already ported, and record what was carried over or deliberately not.
 
 A weekly job that reports upstream changes against the baseline is planned, but not built yet.

@@ -14,6 +14,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 )
 
@@ -161,25 +162,46 @@ func Extract(r io.Reader, dst *os.Root) (int, error) {
 
 // ReadFile reads a gzipped source tarball of the upstream repository from r and returns the contents of one file, named by its slash-separated path from the repository root.
 func ReadFile(r io.Reader, name string) ([]byte, error) {
+	files, err := ReadFiles(r, name)
+	if err != nil {
+		return nil, err
+	}
+	return files[name], nil
+}
+
+// ReadFiles reads a gzipped source tarball of the upstream repository from r and returns the contents of the named files, keyed by name, reading the tarball once.
+// Names are slash-separated paths from the repository root, and it is an error if any is missing.
+func ReadFiles(r io.Reader, names ...string) (map[string][]byte, error) {
 	gz, err := gzip.NewReader(r)
 	if err != nil {
 		return nil, err
 	}
 	defer gz.Close()
 
+	files := make(map[string][]byte, len(names))
 	tr := tar.NewReader(gz)
-	for {
+	for len(files) < len(names) {
 		hdr, err := tr.Next()
 		if errors.Is(err, io.EOF) {
-			return nil, fmt.Errorf("tarball has no file %s", name)
+			break
 		}
 		if err != nil {
 			return nil, err
 		}
-		if _, rel, ok := strings.Cut(hdr.Name, "/"); ok && rel == name && hdr.Typeflag == tar.TypeReg {
-			return io.ReadAll(tr)
+		_, rel, ok := strings.Cut(hdr.Name, "/")
+		if !ok || hdr.Typeflag != tar.TypeReg || !slices.Contains(names, rel) {
+			continue
+		}
+		if files[rel], err = io.ReadAll(tr); err != nil {
+			return nil, err
 		}
 	}
+	for _, name := range names {
+		if _, ok := files[name]; !ok {
+			return nil, fmt.Errorf("tarball has no file %s", name)
+		}
+	}
+	return files, nil
 }
 
 func writeFile(dst *os.Root, name string, r io.Reader) error {
