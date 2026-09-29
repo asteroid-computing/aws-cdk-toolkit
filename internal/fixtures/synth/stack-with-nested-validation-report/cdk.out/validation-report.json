@@ -1,0 +1,36 @@
+{
+  "version": "54.0.0",
+  "title": "Validation Report",
+  "pluginReports": [
+    {
+      "pluginName": "TestPlugin",
+      "pluginVersion": "1.0.0",
+      "conclusion": "failure",
+      "violations": [
+        {
+          "ruleName": "no-public-buckets",
+          "description": "S3 Buckets must not be publicly accessible",
+          "suggestedFix": "Set PublicAccessBlockConfiguration on the bucket",
+          "severity": "error",
+          "violatingConstructs": [
+            {
+              "constructPath": "myGroup/MyStack/MyBucket/Resource",
+              "constructFqn": "aws-cdk-lib.aws_s3.CfnBucket",
+              "libraryVersion": "2.271.0",
+              "cloudFormationResource": {
+                "templatePath": "myGroupMyStack40F19C2F.template.json",
+                "logicalId": "MyBucketF68F3FF0",
+                "propertyPaths": [
+                  "/Resources/MyBucketF68F3FF0"
+                ]
+              },
+              "stackTraces": [
+                "...aws-cdk-lib, jsii runtime, node internals...\n(no user code in 10 frames, use --stack-trace-limit to capture more)"
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

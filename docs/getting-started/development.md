@@ -2,8 +2,8 @@
 
 ## Toolchain
 
-The repository needs Go 1.27 and nothing else.
-[mise](https://mise.jdx.dev) provisions it from `mise.toml`:
+The repository needs Go 1.27, and Node only to regenerate the fixtures our own Go CDK app synthesizes.
+[mise](https://mise.jdx.dev) provisions both from `mise.toml`:
 
 ```bash
 mise install
@@ -43,5 +43,6 @@ The repository holds two Go modules:
 
 ## Fixtures
 
-Tests read the upstream toolkit-lib fixtures through `internal/fixtures`.
-See [upstream baseline](upstream-baseline.md) for where they come from and how to refresh them.
+Tests read the fixtures through `internal/fixtures`: upstream's, copied by `./walle upstream fixtures`, and our own, synthesized by a Go CDK app with `./walle fixtures synth`.
+[The corpus README](../../internal/fixtures/README.md) says where each comes from, and [upstream baseline](upstream-baseline.md) how to refresh upstream's.
+Regenerating our own needs Node, which `mise install` provides; nothing else does.

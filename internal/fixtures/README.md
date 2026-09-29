@@ -1,5 +1,10 @@
 # Fixture corpus
 
+The corpus has two parts: `testdata/`, copied from upstream, and `synth/`, synthesized by our own Go CDK app in `apps/`.
+Tests reach both through the package's helpers, by fixture name.
+
+## Upstream fixtures: `testdata/`
+
 `testdata/` is copied verbatim from three test fixture directories in [aws/aws-cdk-cli](https://github.com/aws/aws-cdk-cli), at the commit pinned in [`cmd/walle/internal/upstream`](../../cmd/walle/internal/upstream/upstream.go) and recorded in [the upstream baseline](../../docs/getting-started/upstream-baseline.md).
 
 Do not edit it by hand.
@@ -9,7 +14,7 @@ To refresh it after moving the pin, run the command below and review the diff:
 ./walle upstream fixtures
 ```
 
-## What is included
+### What is included
 
 - From `packages/@aws-cdk/toolkit-lib/test/_fixtures`:
   - every synthesized cloud assembly, `<name>/cdk.out/`, as `testdata/<name>/cdk.out/`;
@@ -19,16 +24,43 @@ To refresh it after moving the pin, run the command below and review the diff:
 - All of `packages/@aws-cdk/cloud-assembly-schema/test/fixtures`, as `testdata/cloud-assembly-schema/`.
   Each directory holds one manifest for testing version checks and decoding; some are malformed on purpose, such as `high-version-with-cli`, which has a trailing comma.
 
-## What is left out
+### What is left out
 
 - The TypeScript and JavaScript CDK apps beside the assemblies, such as `index.ts` and `app.js`.
-  Upstream synthesizes them at test time, which needs Node.
-  They will be added when the synthesis work needs them.
-- The fixtures that are only apps and have no `cdk.out`, such as `stage-only` and `validation-error`, for the same reason.
-- The rest of the corpus planned in [issue 0.4](https://github.com/asteroid-computing/aws-cdk-toolkit/issues/5) is still to come: builder fixtures frozen with upstream's `gen-fixture`, templates extracted from inline test code, and `cdk.out` directories from our own Go CDK apps.
+- The six fixtures that are only a TypeScript builder, such as `stage-only`.
+  They are translated into the fixture app instead, under the same names, and appear in `synth/`.
+- The fixtures that are `app.js` programs run as a subprocess, such as `environment-variable` and `validation-error`.
+  They test synthesis itself, so they arrive with that work (Epic C).
+- Templates written inline in upstream's test code.
+  Each is extracted when the test that uses it is ported.
+
+## Our own fixtures: `synth/`
+
+`apps/` is a small Go CDK app, in its own Go module so that `aws-cdk-go` never reaches the library's `go.mod`.
+It pins the `aws-cdk-go` version in its `go.mod`, and synthesizes one cloud assembly per fixture into `synth/<name>/cdk.out/`.
+The output is stable: running it again with the same pins changes nothing.
+
+Do not edit `synth/` by hand.
+To regenerate it after changing the app or its pins, run the command below and review the diff:
+
+```bash
+./walle fixtures synth
+```
+
+It needs Node, because `aws-cdk-go` runs `aws-cdk-lib` through jsii; `mise install` provides it.
+Nothing else in the repository needs Node, and neither `./walle check` nor CI builds the app.
+
+The fixtures:
+
+- Translations of upstream's TypeScript-only builders: `exclude-refactor`, `multiple-environments`, `stack-with-nested-validation-report`, `stack-with-stage`, `stack-with-two-buckets` and `stage-only`.
+- Scenarios of our own:
+  - `cross-stack-references`: a stack that reads another's output, and a stack name that differs from its construct ID;
+  - `nested-stack`: a stack holding a nested stack;
+  - `stack-with-file-and-image-assets`: a file asset and a container image asset;
+  - `stages`: two Stages, which are nested assemblies, in two environments, with a dependency inside each.
 
 ## Licence
 
-The upstream files are part of the AWS Cloud Development Kit (AWS CDK), Copyright 2018-2025 Amazon.com, Inc. or its affiliates, and are licensed under the Apache License, Version 2.0.
+The upstream files in `testdata/` are part of the AWS Cloud Development Kit (AWS CDK), Copyright 2018-2025 Amazon.com, Inc. or its affiliates, and are licensed under the Apache License, Version 2.0.
 See toolkit-lib's [LICENSE](https://github.com/aws/aws-cdk-cli/blob/00fb6f633ebd6f4693afd4bc2e1519d6b53e0091/packages/%40aws-cdk/toolkit-lib/LICENSE) and [NOTICE](https://github.com/aws/aws-cdk-cli/blob/00fb6f633ebd6f4693afd4bc2e1519d6b53e0091/packages/%40aws-cdk/toolkit-lib/NOTICE) at the pinned commit.
 This repository's own licence is still to be decided (see ADR 0001).
