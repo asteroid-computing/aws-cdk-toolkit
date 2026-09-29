@@ -53,6 +53,7 @@ var badFixtures = map[string]struct {
 	"cloud-assembly-api/stack-without-params":                 {cdkerr.KindAssembly, `missing "templateFile" property in cloud assembly manifest`},
 	"cloud-assembly-api/tree-no-file-property":                {cdkerr.KindAssembly, `missing "file" property`},
 	"cloud-assembly-api/logical-id-map":                       {cdkerr.KindAssembly, "JSON string into Go []string"},
+	"cloud-assembly-api/invalid-env-format":                   {cdkerr.KindAssembly, `unable to parse environment specification "awsx://37736633/us-region-1"`},
 	"manifest-from-the-future":                                {cdkerr.KindToolkit, "schema version mismatch"},
 }
 
