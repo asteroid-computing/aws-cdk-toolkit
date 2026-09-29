@@ -83,7 +83,7 @@ func TestOrderedMapErrors(t *testing.T) {
 	for _, tt := range []struct{ in, want string }{
 		{`{"a":1,"a":2}`, "duplicate"},
 		{`[1,2]`, "want an object"},
-		{`{"a":"x"}`, "cannot unmarshal"},
+		{`{"a":"x"}`, "JSON string into Go int"}, // json/v2 varies its wording on purpose, so match past the verb
 	} {
 		var m OrderedMap[int]
 		if err := json.Unmarshal([]byte(tt.in), &m); err == nil || !strings.Contains(err.Error(), tt.want) {
