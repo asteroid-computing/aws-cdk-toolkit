@@ -10,7 +10,8 @@
 //		fmt.Println("run cdk bootstrap for", e.Environment.Account, e.Environment.Region)
 //	}
 //
-// Every Error also carries a Code, upstream's error code for the specific failure, such as "BootstrapStackNotFound".
+// An Error also carries a Code, upstream's error code for the specific failure, such as "BootstrapStackNotFound", when upstream has one.
+// Some failures have none upstream, such as a malformed cloud assembly, and their Code is empty.
 // Codes are byte-for-byte upstream and stable, but most are not exported as constants: compare [Error.Code] after [errors.As] when a finer distinction than the Kind is needed.
 // Constants and sentinels exist only for the codes a caller is expected to act on.
 //
@@ -65,6 +66,10 @@ const (
 	// CodeContextLookupsDisabled means synthesis needs context values that are not cached, and lookups are disabled.
 	// Running a synthesis once with lookups enabled and AWS credentials writes the values to cdk.context.json.
 	CodeContextLookupsDisabled = "ContextLookupsDisabled"
+
+	// CodeAssemblyVersionMismatch means a cloud assembly was written with a newer schema version than this module reads: the app uses a newer aws-cdk-lib than this module supports.
+	// Upgrading this module fixes it.
+	CodeAssemblyVersionMismatch = "AssemblyVersionMismatch"
 )
 
 // Values of, and within, [Error.DeploymentCode] that upstream names.
@@ -80,17 +85,18 @@ const (
 )
 
 // Sentinels for [errors.Is].
-// Each matches any [Error] of its Kind; the two that also set a Code match only that Code.
+// Each matches any [Error] of its Kind; those that also set a Code match only that Code.
 var (
-	ErrAuthentication         = &Error{Kind: KindAuthentication}
-	ErrAborted                = &Error{Kind: KindAborted}
-	ErrLock                   = &Error{Kind: KindLock}
-	ErrBootstrap              = &Error{Kind: KindBootstrap}
-	ErrAssembly               = &Error{Kind: KindAssembly}
-	ErrDeployment             = &Error{Kind: KindDeployment}
-	ErrContextProvider        = &Error{Kind: KindContextProvider}
-	ErrNoResultsFound         = &Error{Kind: KindContextProvider, Code: CodeNoResultsFound}
-	ErrContextLookupsDisabled = &Error{Kind: KindToolkit, Code: CodeContextLookupsDisabled}
+	ErrAuthentication          = &Error{Kind: KindAuthentication}
+	ErrAborted                 = &Error{Kind: KindAborted}
+	ErrLock                    = &Error{Kind: KindLock}
+	ErrBootstrap               = &Error{Kind: KindBootstrap}
+	ErrAssembly                = &Error{Kind: KindAssembly}
+	ErrDeployment              = &Error{Kind: KindDeployment}
+	ErrContextProvider         = &Error{Kind: KindContextProvider}
+	ErrNoResultsFound          = &Error{Kind: KindContextProvider, Code: CodeNoResultsFound}
+	ErrContextLookupsDisabled  = &Error{Kind: KindToolkit, Code: CodeContextLookupsDisabled}
+	ErrAssemblyVersionMismatch = &Error{Kind: KindToolkit, Code: CodeAssemblyVersionMismatch}
 )
 
 // Environment is an AWS account and region.
@@ -104,7 +110,7 @@ type Error struct {
 	// Kind is the category of the failure.
 	Kind Kind
 
-	// Code is upstream's error code for the specific failure, such as "BootstrapStackNotFound".
+	// Code is upstream's error code for the specific failure, such as "BootstrapStackNotFound", or empty when upstream has none.
 	Code string
 
 	// Msg describes the failure.

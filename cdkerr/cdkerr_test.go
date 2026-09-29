@@ -24,6 +24,7 @@ var sentinels = []struct {
 	{"ErrContextProvider", cdkerr.ErrContextProvider, &cdkerr.Error{Kind: cdkerr.KindContextProvider, Code: "SsmParameterNotFound", Msg: "no such parameter"}},
 	{"ErrNoResultsFound", cdkerr.ErrNoResultsFound, &cdkerr.Error{Kind: cdkerr.KindContextProvider, Code: cdkerr.CodeNoResultsFound, Msg: "no matching VPC"}},
 	{"ErrContextLookupsDisabled", cdkerr.ErrContextLookupsDisabled, &cdkerr.Error{Kind: cdkerr.KindToolkit, Code: cdkerr.CodeContextLookupsDisabled, Msg: "context lookups are disabled"}},
+	{"ErrAssemblyVersionMismatch", cdkerr.ErrAssemblyVersionMismatch, &cdkerr.Error{Kind: cdkerr.KindToolkit, Code: cdkerr.CodeAssemblyVersionMismatch, Msg: "cloud assembly schema version mismatch"}},
 }
 
 func TestSentinelsMatchTheirOwnErrors(t *testing.T) {
@@ -65,7 +66,7 @@ func TestCodeQualifiedSentinelsNeedTheCode(t *testing.T) {
 		t.Error("a context provider error did not match ErrContextProvider")
 	}
 
-	plainToolkit := &cdkerr.Error{Kind: cdkerr.KindToolkit, Code: "AssemblyVersionMismatch", Msg: "cloud assembly schema version mismatch"}
+	plainToolkit := &cdkerr.Error{Kind: cdkerr.KindToolkit, Code: "NoStacksInApp", Msg: "this app contains no stacks"}
 	if errors.Is(plainToolkit, cdkerr.ErrContextLookupsDisabled) {
 		t.Error("a toolkit error with another code matched ErrContextLookupsDisabled")
 	}
