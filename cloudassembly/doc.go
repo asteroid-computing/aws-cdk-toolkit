@@ -3,6 +3,19 @@
 // The package is being built.
 // It tracks the cloud assembly schema version pinned in docs/getting-started/upstream-baseline.md, [SchemaVersion].
 //
+// # Loading
+//
+// [Load] reads an assembly and every assembly nested in it into an [Assembly], which holds the [Artifact] of each manifest entry: stacks, asset manifests, the construct tree and nested assemblies.
+// It mirrors upstream's CloudAssembly, as toolkit-lib loads it, with these differences:
+//
+//   - Nested assemblies load with their parent, not on first use, so every accessor is free of errors and a broken nested assembly fails [Load].
+//     So does a second construct tree, which upstream reports only when asked for the tree.
+//   - The version check's message leaves out upstream's "You need at least CLI version X", which names a version of the TypeScript CLI.
+//   - There is no option to skip enum checks: upstream's only applies to schema validation, which it never runs in production.
+//
+// Artifacts keep the order toolkit-lib sees them in, which is not sorted by dependency: the manifest's order, except that IDs that are JavaScript array indexes come first.
+// Loading sends no IO messages; the toolkit reports what it loads.
+//
 // # Wire types
 //
 // [Manifest] and [AssetManifest], and the types they contain, are the manifests exactly as they are on disk: upstream's cloud-assembly-schema interfaces.
