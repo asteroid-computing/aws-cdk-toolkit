@@ -4,39 +4,20 @@ import (
 	"encoding/json/v2"
 	"io/fs"
 	"os"
-	"path"
 	"path/filepath"
 	"slices"
-	"strings"
 	"testing"
 )
 
-// assemblies lists the names of the cloud assembly fixtures in the corpus that match pattern, a path pattern that ends in manifest.json.
+// assemblies lists the fixtures that match pattern, failing the test if there are none.
 func assemblies(t *testing.T, pattern string) []string {
 	t.Helper()
-	manifests, err := fs.Glob(corpus, pattern)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(manifests) == 0 {
+	names := assemblyNames(pattern)
+	if len(names) == 0 {
 		t.Fatalf("no cloud assembly fixtures match %s; run ./walle upstream fixtures or ./walle fixtures synth", pattern)
-	}
-	var names []string
-	for _, m := range manifests {
-		_, name, _ := strings.Cut(path.Dir(m), "/")
-		names = append(names, strings.TrimSuffix(name, "/cdk.out"))
 	}
 	return names
 }
-
-// The fixture patterns: toolkit-lib's synthesized assemblies, the hand-written ones of cloud-assembly-api and cloud-assembly-schema, and the fixture app's.
-// The schema set holds deliberately malformed manifests, such as one with a trailing comma, for testing how loading fails.
-const (
-	toolkitLibAssemblies = "testdata/*/cdk.out/manifest.json"
-	apiAssemblies        = "testdata/cloud-assembly-api/*/manifest.json"
-	schemaAssemblies     = "testdata/cloud-assembly-schema/*/manifest.json"
-	appAssemblies        = "synth/*/cdk.out/manifest.json"
-)
 
 // TestManifests decodes every fixture's manifest with encoding/json/v2, which is stricter than v1: it rejects duplicate object names and invalid UTF-8.
 // A manifest that fails here is a corpus problem worth knowing about before any cloud assembly reader is written against it.
