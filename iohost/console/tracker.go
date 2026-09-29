@@ -6,6 +6,7 @@ import (
 
 	"github.com/aws/aws-sdk-go-v2/service/cloudformation/types"
 
+	"github.com/asteroid-computing/aws-cdk-toolkit/cloudassembly"
 	"github.com/asteroid-computing/aws-cdk-toolkit/iohost"
 )
 
@@ -39,11 +40,31 @@ type hookFailure struct {
 
 func (t *tracker) start(evt iohost.StackMonitoringControlEvent) {
 	*t = tracker{
-		typeWidth:     minTypeWidth,
+		typeWidth:     typeWidth(evt.Stack),
 		isStackUpdate: evt.IsStackUpdate,
 		inProgress:    map[string]iohost.StackActivity{},
 		hookFailures:  map[string][]hookFailure{},
 	}
+}
+
+// typeWidth returns the width of the resource-type column for a stack: the length of the longest resource type in its template, and at least minTypeWidth, as upstream computes it.
+// Without a stack, or with a template that can't be read, it is the minimum; upstream would fail instead, part-way through a deployment.
+func typeWidth(s *cloudassembly.Stack) int {
+	w := minTypeWidth
+	if s == nil {
+		return w
+	}
+	t, err := s.ReadTemplate()
+	if err != nil {
+		return w
+	}
+	resources, _ := t["Resources"].(map[string]any)
+	for _, r := range resources {
+		resource, _ := r.(map[string]any)
+		typ, _ := resource["Type"].(string)
+		w = max(w, len(typ))
+	}
+	return w
 }
 
 func (t *tracker) add(a iohost.StackActivity) {
