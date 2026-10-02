@@ -208,8 +208,8 @@ func (p *currentPrinter) stop() error {
 			shorten(40, deref(e.LogicalResourceId)),
 			p.failureReasonOnNextLine(f),
 		)) + "\n")
-		if f.Metadata != nil && len(f.Metadata.Trace) > 0 {
-			out.WriteString(paint(p.color, red, "\t"+strings.Join(f.Metadata.Trace, "\n\t\\_ ")) + "\n")
+		if f.Metadata != nil && len(f.Metadata.Entry.Trace) > 0 {
+			out.WriteString(paint(p.color, red, "\t"+strings.Join(f.Metadata.Entry.Trace, "\n\t\\_ ")) + "\n")
 		}
 	}
 	out.WriteString(p.skippedDeletesWarning(p.color))
