@@ -1,0 +1,1 @@
+A container image asset for the stack-with-file-and-image-assets fixture.

@@ -13,8 +13,9 @@ When asking how something should behave, read the upstream source at that commit
 
 - `toolkit/`, `cdkerr/`, `cloudassembly/`, `iohost/`, `iohost/console/`, `cfndiff/`, `toolkittest/`: the public packages, laid out as ADR 0001 sets out.
   The engine goes under `internal/`.
-- `internal/fixtures/`: the upstream fixture corpus, embedded, with helpers for tests.
-  Generated; never edit `testdata` by hand.
+- `internal/fixtures/`: the fixture corpus, embedded, with helpers for tests.
+  `testdata` is copied from upstream by `./walle upstream fixtures`, and `synth` is synthesized from the Go CDK app in `internal/fixtures/apps` (its own Go module) by `./walle fixtures synth`.
+  Both are generated; never edit them by hand.
 - `iohost/codes_gen.go` and `internal/iohelper/spans_gen.go`: the message codes and span definitions, generated from upstream's registry by `./walle upstream codes`.
   Never edit them by hand.
 - `cmd/walle/`: the developer task runner, its own Go module.

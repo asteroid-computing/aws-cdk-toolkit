@@ -1,0 +1,72 @@
+{
+  "/Consumer": [
+    {
+      "type": "aws:cdk:creationStack",
+      "data": [
+        "...jsii runtime, node internals...",
+        "(no user code in 10 frames, use --stack-trace-limit to capture more)"
+      ]
+    },
+    {
+      "type": "aws:cdk:warning",
+      "data": "No cross-stack-reference strength configured, defaulting to \"strong\". We recommend you set feature flag \"@aws-cdk/core:defaultCrossStackReferences\" to \"both\", then deploy everywhere, then set it to \"weak\". Alternatively, set it to \"strong\" explicitly to lock in the current producer-protecting behavior. (See: https://github.com/aws/aws-cdk/blob/main/packages/aws-cdk-lib/README.md#reference-strength) [ack: @aws-cdk/core:crossStackReferencesDefaultStrong]",
+      "trace": [
+        "Annotations.addMessage (/var/folders/12/85njspp52jzgtckc32d1jczm0000gn/T/jsii-kernel-YN8UJo/node_modules/aws-cdk-lib/core/lib/annotations.js:1:3506)",
+        "Annotations.addWarningV2 (/var/folders/12/85njspp52jzgtckc32d1jczm0000gn/T/jsii-kernel-YN8UJo/node_modules/aws-cdk-lib/core/lib/annotations.js:1:2194)",
+        "resolveValue (/var/folders/12/85njspp52jzgtckc32d1jczm0000gn/T/jsii-kernel-YN8UJo/node_modules/aws-cdk-lib/core/lib/private/refs.js:1:7177)",
+        "resolveReferencesInElements (/var/folders/12/85njspp52jzgtckc32d1jczm0000gn/T/jsii-kernel-YN8UJo/node_modules/aws-cdk-lib/core/lib/private/refs.js:1:5045)",
+        "resolveReferences (/var/folders/12/85njspp52jzgtckc32d1jczm0000gn/T/jsii-kernel-YN8UJo/node_modules/aws-cdk-lib/core/lib/private/refs.js:1:4718)",
+        "prepareApp (/var/folders/12/85njspp52jzgtckc32d1jczm0000gn/T/jsii-kernel-YN8UJo/node_modules/aws-cdk-lib/core/lib/private/prepare-app.js:1:1240)",
+        "synthesize (/var/folders/12/85njspp52jzgtckc32d1jczm0000gn/T/jsii-kernel-YN8UJo/node_modules/aws-cdk-lib/core/lib/private/synthesis.js:1:2625)",
+        "App.synth (/var/folders/12/85njspp52jzgtckc32d1jczm0000gn/T/jsii-kernel-YN8UJo/node_modules/aws-cdk-lib/core/lib/stage.js:1:5061)",
+        "App.synth (/var/folders/12/85njspp52jzgtckc32d1jczm0000gn/T/jsii-kernel-YN8UJo/node_modules/aws-cdk-lib/core/lib/app.js:1:5126)",
+        "/private/var/folders/12/85njspp52jzgtckc32d1jczm0000gn/T/jsii-runtime.643007545/lib/program.js:1:55656",
+        "Kernel._Kernel_ensureSync (/private/var/folders/12/85njspp52jzgtckc32d1jczm0000gn/T/jsii-runtime.643007545/lib/program.js:1:71277)",
+        "Kernel.invoke (/private/var/folders/12/85njspp52jzgtckc32d1jczm0000gn/T/jsii-runtime.643007545/lib/program.js:1:55601)",
+        "KernelHost.processRequest (/private/var/folders/12/85njspp52jzgtckc32d1jczm0000gn/T/jsii-runtime.643007545/lib/program.js:1:228024)",
+        "KernelHost.run (/private/var/folders/12/85njspp52jzgtckc32d1jczm0000gn/T/jsii-runtime.643007545/lib/program.js:1:227008)",
+        "Immediate._onImmediate (/private/var/folders/12/85njspp52jzgtckc32d1jczm0000gn/T/jsii-runtime.643007545/lib/program.js:1:227052)",
+        "process.processImmediate (node:internal/timers:574:21)"
+      ]
+    }
+  ],
+  "/Consumer/BootstrapVersion": [
+    {
+      "type": "aws:cdk:logicalId",
+      "data": "BootstrapVersion"
+    },
+    {
+      "type": "aws:cdk:creationStack",
+      "data": [
+        "...aws-cdk-lib...",
+        "(no user code in 10 frames, use --stack-trace-limit to capture more)"
+      ]
+    }
+  ],
+  "/Consumer/CheckBootstrapVersion": [
+    {
+      "type": "aws:cdk:logicalId",
+      "data": "CheckBootstrapVersion"
+    },
+    {
+      "type": "aws:cdk:creationStack",
+      "data": [
+        "...aws-cdk-lib...",
+        "(no user code in 10 frames, use --stack-trace-limit to capture more)"
+      ]
+    }
+  ],
+  "/Consumer/BucketName/Resource": [
+    {
+      "type": "aws:cdk:logicalId",
+      "data": "BucketName742CD8B0"
+    },
+    {
+      "type": "aws:cdk:creationStack",
+      "data": [
+        "...aws-cdk-lib, jsii runtime, node internals...",
+        "(no user code in 10 frames, use --stack-trace-limit to capture more)"
+      ]
+    }
+  ]
+}

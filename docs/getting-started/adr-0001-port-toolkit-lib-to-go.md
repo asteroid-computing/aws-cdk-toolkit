@@ -3,6 +3,7 @@
 - **Status:** Accepted
 - **Date:** 2026-09-28
 - **Amended:** 2026-09-28, the package layout gains `cdkerr`, `iohost/console` and `internal/iohelper`, and the default host may read the process environment ([Epic A, EA-1](https://github.com/asteroid-computing/aws-cdk-toolkit/issues/6), [A.1](https://github.com/asteroid-computing/aws-cdk-toolkit/issues/7), [A.5](https://github.com/asteroid-computing/aws-cdk-toolkit/issues/11))
+- **Amended:** 2026-09-29, test fixtures are synthesized by a Go CDK app in the repository, and the schema canary is deferred ([Epic B, EB-3](https://github.com/asteroid-computing/aws-cdk-toolkit/issues/14), [B.7](https://github.com/asteroid-computing/aws-cdk-toolkit/issues/106), [#20](https://github.com/asteroid-computing/aws-cdk-toolkit/issues/20))
 - **Upstream baseline:** `@aws-cdk/toolkit-lib` 1.42.0, [aws/aws-cdk-cli@00fb6f6](https://github.com/aws/aws-cdk-cli/tree/00fb6f633ebd6f4693afd4bc2e1519d6b53e0091)
 - **Tracking:** [Epic 0: Decide and set up](https://github.com/asteroid-computing/aws-cdk-toolkit/issues/1), [0.1](https://github.com/asteroid-computing/aws-cdk-toolkit/issues/2)
 
@@ -50,6 +51,7 @@ The public API has been additive only since 1.0, and the IO message registry has
   Go CDK apps run aws-cdk-lib through jsii, which starts a Node child process.
   A Go toolkit removes Node from the toolkit, not from synthesis.
   Deploying from an existing `cdk.out` is fully Node-free.
+  The same holds for our tests: the fixtures upstream keeps only as TypeScript apps, and our own, are synthesized by a Go CDK app in the repository, which needs Node only to regenerate them.
 - **Credential plugins** are npm modules loaded with `require()` at runtime.
   They become a Go interface, with `credential_process` as the migration path.
 - **File watching.** chokidar watches recursively and reports readiness; fsnotify does neither, and needs a file descriptor per watched path on macOS.
@@ -58,7 +60,7 @@ The public API has been additive only since 1.0, and the IO message registry has
 - **The resource spec database** the diff loads is 15 MB of JSON with no Go package.
   A generator extracts the replacement and scrutiny flags the diff uses, about 33 KB gzipped, embedded with `go:embed`.
 - **The manifest schema version** increments on every schema change, and the loader rejects newer majors.
-  A nightly canary synthesizes with the latest aws-cdk-go so we find out before anyone upgrades.
+  A canary that synthesizes with each new aws-cdk-go release would find out before anyone upgrades; it is deferred until the loader works ([#20](https://github.com/asteroid-computing/aws-cdk-toolkit/issues/20)).
 - **Previously deployed templates** can be YAML with CloudFormation short-form tags, so the port needs a YAML reader that understands them.
 
 Asset hashes are computed by aws-cdk-lib at synth time and read from the asset manifest, so asset zips only need to be deterministic within Go, not byte-identical to the TypeScript output.

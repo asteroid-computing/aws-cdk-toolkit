@@ -35,6 +35,19 @@ const fixturesDir = "packages/@aws-cdk/toolkit-lib/test/_fixtures"
 // jsonSets are the fixture directories that hold bare JSON documents rather than cloud assemblies; they are copied whole.
 var jsonSets = []string{"cloud-assembly-trees", "nested-stack-templates"}
 
+// The names [fixturePath] gives the toolkit-lib sources; each of the [packageSets] is named by its dst.
+const (
+	assemblySource = "toolkit-lib assemblies"
+	jsonSetSource  = "toolkit-lib JSON sets"
+)
+
+// packageSets are other packages' test fixture directories, each copied whole into the corpus under the package's name.
+// They hold small hand-written cloud assemblies, broken ones included, that upstream's assembly loading and schema tests read.
+var packageSets = []struct{ src, dst string }{
+	{"packages/@aws-cdk/cloud-assembly-api/test/fixtures", "cloud-assembly-api"},
+	{"packages/@aws-cdk/cloud-assembly-schema/test/fixtures", "cloud-assembly-schema"},
+}
+
 // TarballURL returns the URL of the gzipped source tarball of [Repository] at [Commit].
 func TarballURL() string {
 	return "https://codeload.github.com/" + Repository + "/tar.gz/" + Commit
@@ -58,26 +71,31 @@ func Download(ctx context.Context, client *http.Client) (io.ReadCloser, error) {
 	return resp.Body, nil
 }
 
-// fixturePath maps a path inside the upstream repository to its place in the fixture corpus, reporting whether the path belongs to the corpus at all.
+// fixturePath maps a path inside the upstream repository to its place in the fixture corpus, and names the source it came from; ok reports whether the path belongs to the corpus at all.
 //
-// The corpus is every synthesized cloud assembly (`_fixtures/<name>/cdk.out/...`) and every file of the [jsonSets].
-// It deliberately leaves out the TypeScript and JavaScript CDK apps beside the assemblies: synthesizing those needs Node, which the port does not depend on yet.
+// The corpus is every synthesized toolkit-lib cloud assembly (`_fixtures/<name>/cdk.out/...`), every file of the [jsonSets], and every file of the [packageSets].
+// It deliberately leaves out the TypeScript and JavaScript CDK apps beside the assemblies: the ones that matter are translated into the Go fixture app instead (internal/fixtures/apps).
 // Selecting by shape rather than by name means fixtures upstream adds are picked up by the next refresh without a code change.
-func fixturePath(name string) (string, bool) {
-	rel, ok := strings.CutPrefix(name, fixturesDir+"/")
+func fixturePath(name string) (rel, source string, ok bool) {
+	for _, set := range packageSets {
+		if r, ok := strings.CutPrefix(name, set.src+"/"); ok {
+			return set.dst + "/" + r, set.dst, true
+		}
+	}
+	rel, ok = strings.CutPrefix(name, fixturesDir+"/")
 	if !ok {
-		return "", false
+		return "", "", false
 	}
 	parts := strings.Split(rel, "/")
 	if len(parts) >= 3 && parts[1] == "cdk.out" {
-		return rel, true
+		return rel, assemblySource, true
 	}
 	for _, set := range jsonSets {
 		if len(parts) >= 2 && parts[0] == set {
-			return rel, true
+			return rel, jsonSetSource, true
 		}
 	}
-	return "", false
+	return "", "", false
 }
 
 // Extract reads a gzipped source tarball of the upstream repository from r and writes the fixture corpus into dst, returning the number of files written.
@@ -92,7 +110,7 @@ func Extract(r io.Reader, dst *os.Root) (int, error) {
 	}
 	defer gz.Close()
 
-	var assemblies, sets int
+	counts := map[string]int{}
 	tr := tar.NewReader(gz)
 	for {
 		hdr, err := tr.Next()
@@ -106,7 +124,7 @@ func Extract(r io.Reader, dst *os.Root) (int, error) {
 		if !ok {
 			continue
 		}
-		rel, ok := fixturePath(name)
+		rel, source, ok := fixturePath(name)
 		if !ok {
 			continue
 		}
@@ -124,17 +142,21 @@ func Extract(r io.Reader, dst *os.Root) (int, error) {
 		if err := writeFile(dst, out, tr); err != nil {
 			return 0, err
 		}
-		if strings.Contains(rel, "/cdk.out/") {
-			assemblies++
-		} else {
-			sets++
+		counts[source]++
+	}
+	// A source that contributes nothing means upstream moved its fixtures; fail rather than silently drop them from the corpus.
+	sources := []string{assemblySource, jsonSetSource}
+	for _, set := range packageSets {
+		sources = append(sources, set.dst)
+	}
+	total := 0
+	for _, source := range sources {
+		if counts[source] == 0 {
+			return 0, fmt.Errorf("tarball has no fixtures for %s (found %v)", source, counts)
 		}
+		total += counts[source]
 	}
-	// A refresh that finds nothing means upstream moved its fixtures; fail rather than empty the corpus.
-	if assemblies == 0 || sets == 0 {
-		return 0, fmt.Errorf("tarball has no fixtures under %s (found %d assembly files, %d JSON-set files)", fixturesDir, assemblies, sets)
-	}
-	return assemblies + sets, nil
+	return total, nil
 }
 
 // ReadFile reads a gzipped source tarball of the upstream repository from r and returns the contents of one file, named by its slash-separated path from the repository root.

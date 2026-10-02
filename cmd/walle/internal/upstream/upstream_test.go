@@ -72,6 +72,9 @@ func TestExtract(t *testing.T) {
 		entry{name: f + "cloud-assembly-trees/v1/tree.json", body: `{"tree":{}}`},
 		entry{name: f + "nested-stack-templates/one.template.json", body: `{}`},
 		entry{name: "packages/@aws-cdk/toolkit-lib/lib/index.ts", body: "export {}"},
+		entry{name: "packages/@aws-cdk/cloud-assembly-api/test/fixtures/depends/manifest.json", body: `{"version":"0.0.0"}`},
+		entry{name: "packages/@aws-cdk/cloud-assembly-api/test/cloud-assembly.test.ts", body: "test()"},
+		entry{name: "packages/@aws-cdk/cloud-assembly-schema/test/fixtures/high-version/manifest.json", body: `{"version":"99.99.99"}`},
 	)
 	root, dir := openRoot(t)
 
@@ -81,10 +84,12 @@ func TestExtract(t *testing.T) {
 	}
 
 	want := map[string]string{
-		"two-stacks/cdk.out/manifest.json":         `{"version":"53.0.0"}`,
-		"two-stacks/cdk.out/asset.abc/index.js":    "exports.handler = 1",
-		"cloud-assembly-trees/v1/tree.json":        `{"tree":{}}`,
-		"nested-stack-templates/one.template.json": `{}`,
+		"two-stacks/cdk.out/manifest.json":                 `{"version":"53.0.0"}`,
+		"two-stacks/cdk.out/asset.abc/index.js":            "exports.handler = 1",
+		"cloud-assembly-trees/v1/tree.json":                `{"tree":{}}`,
+		"nested-stack-templates/one.template.json":         `{}`,
+		"cloud-assembly-api/depends/manifest.json":         `{"version":"0.0.0"}`,
+		"cloud-assembly-schema/high-version/manifest.json": `{"version":"99.99.99"}`,
 	}
 	if n != len(want) {
 		t.Errorf("Extract wrote %d files, want %d", n, len(want))
@@ -99,7 +104,7 @@ func TestExtract(t *testing.T) {
 			t.Errorf("%s = %q, want %q", name, got, body)
 		}
 	}
-	for _, name := range []string{"two-stacks/index.ts", "lib"} {
+	for _, name := range []string{"two-stacks/index.ts", "lib", "cloud-assembly-api/cloud-assembly.test.ts"} {
 		if _, err := os.Stat(filepath.Join(dir, filepath.FromSlash(name))); !os.IsNotExist(err) {
 			t.Errorf("%s: extracted, want it left out (stat error %v)", name, err)
 		}
@@ -147,6 +152,14 @@ func TestExtractErrors(t *testing.T) {
 				{name: f + "a/cdk.out/manifest.json", body: "{}"},
 			},
 			wantErr: "no fixtures",
+		},
+		{
+			name: "no package sets",
+			entries: []entry{
+				{name: f + "a/cdk.out/manifest.json", body: "{}"},
+				{name: f + "cloud-assembly-trees/t.json", body: "{}"},
+			},
+			wantErr: "no fixtures for cloud-assembly-api",
 		},
 		{
 			name: "symlink in corpus",

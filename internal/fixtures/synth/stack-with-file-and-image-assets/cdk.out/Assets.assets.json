@@ -1,0 +1,51 @@
+{
+  "version": "54.0.0",
+  "files": {
+    "4c4de942ab4e574c3f60f53d3476299ec2e1c91b87ff50f39ba994a962a01457": {
+      "displayName": "Site",
+      "source": {
+        "path": "asset.4c4de942ab4e574c3f60f53d3476299ec2e1c91b87ff50f39ba994a962a01457",
+        "packaging": "zip"
+      },
+      "destinations": {
+        "123456789012-us-east-1-6dd5b1f1": {
+          "bucketName": "cdk-hnb659fds-assets-123456789012-us-east-1",
+          "objectKey": "4c4de942ab4e574c3f60f53d3476299ec2e1c91b87ff50f39ba994a962a01457.zip",
+          "region": "us-east-1",
+          "assumeRoleArn": "arn:${AWS::Partition}:iam::123456789012:role/cdk-hnb659fds-file-publishing-role-123456789012-us-east-1"
+        }
+      }
+    },
+    "21fbb51d7b23f6a6c262b46a9caee79d744a3ac019fd45422d988b96d44b2a22": {
+      "displayName": "Assets Template",
+      "source": {
+        "path": "Assets.template.json",
+        "packaging": "file"
+      },
+      "destinations": {
+        "123456789012-us-east-1-8d83b62f": {
+          "bucketName": "cdk-hnb659fds-assets-123456789012-us-east-1",
+          "objectKey": "21fbb51d7b23f6a6c262b46a9caee79d744a3ac019fd45422d988b96d44b2a22.json",
+          "region": "us-east-1",
+          "assumeRoleArn": "arn:${AWS::Partition}:iam::123456789012:role/cdk-hnb659fds-file-publishing-role-123456789012-us-east-1"
+        }
+      }
+    }
+  },
+  "dockerImages": {
+    "e109c164367906a3ba2e316941fc8a80aaaa4adefa43a52eac8cb1c3b0ee0746": {
+      "displayName": "Image",
+      "source": {
+        "directory": "asset.e109c164367906a3ba2e316941fc8a80aaaa4adefa43a52eac8cb1c3b0ee0746"
+      },
+      "destinations": {
+        "123456789012-us-east-1-4fbef469": {
+          "repositoryName": "cdk-hnb659fds-container-assets-123456789012-us-east-1",
+          "imageTag": "e109c164367906a3ba2e316941fc8a80aaaa4adefa43a52eac8cb1c3b0ee0746",
+          "region": "us-east-1",
+          "assumeRoleArn": "arn:${AWS::Partition}:iam::123456789012:role/cdk-hnb659fds-image-publishing-role-123456789012-us-east-1"
+        }
+      }
+    }
+  }
+}
