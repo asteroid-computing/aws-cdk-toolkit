@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/asteroid-computing/aws-cdk-toolkit/cmd/walle/internal/codes"
 	"github.com/asteroid-computing/aws-cdk-toolkit/cmd/walle/internal/upstream"
@@ -19,6 +20,7 @@ const fixturesDir = "internal/fixtures/testdata"
 type upstreamCmd struct {
 	Fixtures upstreamFixturesCmd `cmd:"" help:"Replace internal/fixtures/testdata with toolkit-lib's fixtures at the pinned commit."`
 	Codes    upstreamCodesCmd    `cmd:"" help:"Refresh the copy of toolkit-lib's message registry at the pinned commit and regenerate the message codes and span definitions from it."`
+	Schema   upstreamSchemaCmd   `cmd:"" help:"Refresh the copy of the cloud assembly JSON Schemas at the pinned commit, which package cloudassembly's tests check its types against."`
 }
 
 // upstreamFixturesCmd refreshes the fixture corpus from the pinned upstream commit.
@@ -97,5 +99,43 @@ func (c *upstreamCodesCmd) Run(ctx context.Context, r *repo) error {
 		}
 	}
 	fmt.Fprintf(os.Stderr, "walle: wrote %s, %s and %s from %s@%s\n", codes.SnapshotPath, codes.CodesPath, codes.SpansPath, upstream.Repository, upstream.Commit[:12])
+	return nil
+}
+
+// schemaDir is where the copy of the cloud assembly schemas lives, relative to the repository root.
+const schemaDir = "cloudassembly/testdata/schema"
+
+// schemaFiles are the files copied into [schemaDir], from cloud-assembly-schema's schema directory upstream.
+var schemaFiles = []string{"cloud-assembly.schema.json", "assets.schema.json", "version.json"}
+
+// upstreamSchemaCmd refreshes the copy of the cloud assembly schemas from the pinned upstream commit.
+type upstreamSchemaCmd struct{}
+
+func (c *upstreamSchemaCmd) Run(ctx context.Context, r *repo) error {
+	fmt.Fprintf(os.Stderr, "==> downloading %s\n", upstream.TarballURL())
+	body, err := upstream.Download(ctx, http.DefaultClient)
+	if err != nil {
+		return err
+	}
+	defer body.Close()
+
+	var names []string
+	for _, f := range schemaFiles {
+		names = append(names, "packages/@aws-cdk/cloud-assembly-schema/schema/"+f)
+	}
+	files, err := upstream.ReadFiles(body, names...)
+	if err != nil {
+		return err
+	}
+	dst := filepath.Join(r.root, filepath.FromSlash(schemaDir))
+	if err := os.MkdirAll(dst, 0o755); err != nil {
+		return err
+	}
+	for i, f := range schemaFiles {
+		if err := os.WriteFile(filepath.Join(dst, f), files[names[i]], 0o644); err != nil {
+			return err
+		}
+	}
+	fmt.Fprintf(os.Stderr, "walle: wrote %s from %s@%s to %s\n", strings.Join(schemaFiles, ", "), upstream.Repository, upstream.Commit[:12], schemaDir)
 	return nil
 }

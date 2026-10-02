@@ -132,6 +132,17 @@ func TestReadFile(t *testing.T) {
 	if _, err := ReadFile(tb(), "packages/missing.ts"); err == nil || !strings.Contains(err.Error(), "no file packages/missing.ts") {
 		t.Errorf("ReadFile of a missing file: error = %v, want one naming the file", err)
 	}
+
+	files, err := ReadFiles(tb(), name, "README.md")
+	if err != nil {
+		t.Fatalf("ReadFiles: %v", err)
+	}
+	if len(files) != 2 || string(files[name]) != "export const IO = {};" || string(files["README.md"]) != "readme" {
+		t.Errorf("ReadFiles = %q, want both files' contents", files)
+	}
+	if _, err := ReadFiles(tb(), name, "packages/missing.ts"); err == nil || !strings.Contains(err.Error(), "no file packages/missing.ts") {
+		t.Errorf("ReadFiles with a missing file: error = %v, want one naming the file", err)
+	}
 }
 
 func TestExtractErrors(t *testing.T) {

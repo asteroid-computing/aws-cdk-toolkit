@@ -15,6 +15,8 @@ import (
 	"io/fs"
 	"os"
 	"path"
+	"slices"
+	"strings"
 	"testing"
 )
 
@@ -43,6 +45,35 @@ func CloudAssembly(t testing.TB, name string) string {
 		t.Fatalf("fixtures: copying cloud assembly %q: %v", name, err)
 	}
 	return dir
+}
+
+// Assemblies returns the names of every well-formed cloud assembly fixture, for tests that check something of each one.
+// It leaves out the cloud-assembly-schema fixtures, some of whose manifests are malformed on purpose; name those individually.
+func Assemblies() []string {
+	return slices.Concat(assemblyNames(toolkitLibAssemblies), assemblyNames(apiAssemblies), assemblyNames(appAssemblies))
+}
+
+// The patterns of the fixtures' manifests: toolkit-lib's synthesized assemblies, the hand-written ones of cloud-assembly-api and cloud-assembly-schema, and the fixture app's.
+// The schema set holds deliberately malformed manifests, such as one with a trailing comma, for testing how loading fails.
+const (
+	toolkitLibAssemblies = "testdata/*/cdk.out/manifest.json"
+	apiAssemblies        = "testdata/cloud-assembly-api/*/manifest.json"
+	schemaAssemblies     = "testdata/cloud-assembly-schema/*/manifest.json"
+	appAssemblies        = "synth/*/cdk.out/manifest.json"
+)
+
+// assemblyNames returns the names of the fixtures whose manifest.json matches pattern, one of the patterns above.
+func assemblyNames(pattern string) []string {
+	manifests, err := fs.Glob(corpus, pattern)
+	if err != nil {
+		panic(err) // the patterns are constants
+	}
+	var names []string
+	for _, m := range manifests {
+		_, name, _ := strings.Cut(path.Dir(m), "/")
+		names = append(names, strings.TrimSuffix(name, "/cdk.out"))
+	}
+	return names
 }
 
 // assembly returns the directory of the named fixture's cloud assembly: the first of the candidate directories that holds a manifest.json.
