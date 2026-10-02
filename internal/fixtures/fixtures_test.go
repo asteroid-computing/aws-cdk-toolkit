@@ -73,3 +73,12 @@ func TestNamesUnique(t *testing.T) {
 		}
 	}
 }
+
+// A copy of a fixture, with a lock file in it, matches the fixture.
+func TestCompareAssembly(t *testing.T) {
+	dir := CloudAssembly(t, "stages")
+	if err := os.WriteFile(filepath.Join(dir, "read.1.1.lock"), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	CompareAssembly(t, "stages", dir)
+}

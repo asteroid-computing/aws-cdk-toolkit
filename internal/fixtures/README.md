@@ -38,6 +38,7 @@ To refresh it after moving the pin, run the command below and review the diff:
 
 `apps/` is a small Go CDK app, in its own Go module so that `aws-cdk-go` never reaches the library's `go.mod`.
 It pins the `aws-cdk-go` version in its `go.mod`, and synthesizes one cloud assembly per fixture into `synth/<name>/cdk.out/`.
+Its `go.mod` also requires the library, replaced by the checkout, for its opt-in test of in-process synthesis; see [development](../../docs/getting-started/development.md#fixtures).
 The output is stable: running it again with the same pins changes nothing.
 
 Do not edit `synth/` by hand.
@@ -48,7 +49,7 @@ To regenerate it after changing the app or its pins, run the command below and r
 ```
 
 It needs Node, because `aws-cdk-go` runs `aws-cdk-lib` through jsii; `mise install` provides it.
-Nothing else in the repository needs Node, and neither `./walle check` nor CI builds the app.
+Nothing else in the repository needs Node, other than two opt-in tests, and neither `./walle check` nor CI builds the app.
 
 The fixtures:
 
