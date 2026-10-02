@@ -9,7 +9,7 @@ import (
 )
 
 // Source produces the cloud assembly an action works on: upstream's ICloudAssemblySource.
-// Make one with [FromAssemblyDirectory].
+// Make one with [FromAssemblyDirectory] or [FromCdkApp].
 //
 // Its one method is unexported, so code outside this package cannot implement it; a source of one's own is a builder.
 type Source interface {
@@ -64,6 +64,106 @@ type directorySource struct {
 
 func (s directorySource) produce(ctx context.Context, sv services) (*Assembly, error) {
 	a, err := synth.FromDirectory(ctx, sv.io, s.dir, synth.DirectoryOptions{SkipVersionCheck: s.opts.SkipVersionCheck, AllowMissingContext: s.opts.AllowMissingContext})
+	if err != nil {
+		return nil, err
+	}
+	return newAssembly(a), nil
+}
+
+// SynthOptions are the settings an app is synthesized with, which reach it through context and environment variables: upstream's AppSynthOptions.
+// The zero value is upstream's default.
+type SynthOptions struct {
+	// Debug sets CDK_DEBUG, so the app records more, such as the stack traces that created tokens, and runs slower.
+	// It also sets JSII_HOST_STACK_TRACES=1, unless the app's environment sets it already.
+	Debug bool
+
+	// DisablePathMetadata leaves out the aws:cdk:path metadata of each resource in the templates.
+	DisablePathMetadata bool
+
+	// DisableVersionReporting turns off the reporting of the library versions an app uses.
+	DisableVersionReporting bool
+
+	// DisableAssetMetadata leaves out the aws:asset:* metadata of resources that use assets.
+	DisableAssetMetadata bool
+
+	// DisableAssetStaging turns off copying assets into the output directory; their metadata then holds absolute paths.
+	DisableAssetStaging bool
+
+	// DisableValidation sets CDK_VALIDATION=false, so the app skips its own validation of the stacks.
+	DisableValidation bool
+
+	// BundlingStacks are patterns for the stacks whose assets are bundled; empty means every stack.
+	BundlingStacks []string
+}
+
+func (o SynthOptions) internal() synth.SynthOptions {
+	return synth.SynthOptions(o)
+}
+
+// CdkAppOptions are the options for [FromCdkApp].
+// The zero value is upstream's default.
+type CdkAppOptions struct {
+	// WorkingDir is the app's directory, which it runs in; empty means the process's directory.
+	WorkingDir string
+
+	// Outdir is the directory the app synthesizes into; empty means WorkingDir/cdk.out.
+	// A relative Outdir is relative to the process's directory, as upstream resolves it.
+	Outdir string
+
+	// DisposeOutdir removes Outdir when the assembly is closed.
+	DisposeOutdir bool
+
+	// Env holds environment variables to set for the app.
+	// The app also inherits the process's environment, which it needs for PATH, HOME and AWS credentials; this is the one place the toolkit reads process globals.
+	Env map[string]string
+
+	// UnsetEnv names environment variables of the process's that the app must not see.
+	UnsetEnv []string
+
+	// ContextStore holds the app's context; nil means AppContext(WorkingDir), as the CLI keeps it.
+	ContextStore ContextStore
+
+	// SkipVersionCheck loads an assembly whose schema version is newer than this module reads.
+	SkipVersionCheck bool
+
+	Synth SynthOptions
+}
+
+// FromCdkApp returns a source that synthesizes the CDK app the command app runs, such as "go run ." or cdk.json's "app": upstream's fromCdkApp.
+//
+// The command runs in a shell, /bin/sh or cmd.exe, in opts.WorkingDir.
+// If app, or its first word, names a file there, the file is quoted for the shell, and a JavaScript file that is not executable is run with node.
+//
+// The app receives its context and output directory through the environment variables aws-cdk-lib reads; context too large for the environment goes to a temporary file.
+// Each line of its output is sent to the host as it comes, standard output as CDK_ASSEMBLY_I1001 and standard error as CDK_ASSEMBLY_E1002.
+// Cancelling the context kills the app and everything it started.
+//
+// Producing the assembly fails with a [cdkerr.Error] of Kind [cdkerr.KindAssembly] and Code "AssemblyError" when the app cannot be run or fails, with the app's error code, if it wrote one, as its SynthesisCode, and with the other errors of [FromAssemblyDirectory] when the result cannot be loaded.
+func FromCdkApp(app string, opts CdkAppOptions) Source {
+	return appSource{app: app, opts: opts}
+}
+
+type appSource struct {
+	app  string
+	opts CdkAppOptions
+}
+
+func (s appSource) produce(ctx context.Context, sv services) (*Assembly, error) {
+	store := s.opts.ContextStore
+	if store == nil {
+		store = AppContext(s.opts.WorkingDir, AppContextOptions{})
+	}
+	a, err := synth.FromApp(ctx, sv.io, synth.AppOptions{
+		App:              s.app,
+		WorkingDir:       s.opts.WorkingDir,
+		Outdir:           s.opts.Outdir,
+		DisposeOutdir:    s.opts.DisposeOutdir,
+		Env:              s.opts.Env,
+		UnsetEnv:         s.opts.UnsetEnv,
+		ReadContext:      store.Read,
+		Synth:            s.opts.Synth.internal(),
+		SkipVersionCheck: s.opts.SkipVersionCheck,
+	})
 	if err != nil {
 		return nil, err
 	}

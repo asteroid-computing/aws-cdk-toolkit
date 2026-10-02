@@ -45,4 +45,11 @@ The repository holds two Go modules:
 
 Tests read the fixtures through `internal/fixtures`: upstream's, copied by `./walle upstream fixtures`, and our own, synthesized by a Go CDK app with `./walle fixtures synth`.
 [The corpus README](../../internal/fixtures/README.md) says where each comes from, and [upstream baseline](upstream-baseline.md) how to refresh upstream's.
-Regenerating our own needs Node, which `mise install` provides; nothing else does.
+Regenerating our own needs Node, which `mise install` provides; so does one opt-in test.
+
+The fixture app also runs as a CDK app, `go run . <fixture>`, when a toolkit sets `CDK_OUTDIR`.
+An opt-in test synthesizes fixtures that way through `FromCdkApp`'s engine and checks the result matches the committed assemblies byte for byte; `./walle check` skips it:
+
+```bash
+SYNTH_FIXTURE_APP=1 go test ./internal/synth -run FixtureApp
+```
