@@ -4,6 +4,8 @@ import (
 	"time"
 
 	"github.com/aws/aws-sdk-go-v2/service/cloudformation/types"
+
+	"github.com/asteroid-computing/aws-cdk-toolkit/cloudassembly"
 )
 
 // SpanEnd is the payload of a message that reports how long something took, most often the message that ends an operation.
@@ -33,12 +35,13 @@ type Operation struct {
 }
 
 // StackMonitoringControlEvent is the payload of the messages that start and stop the monitoring of one stack's deployment events (CDK_TOOLKIT_I5501 and CDK_TOOLKIT_I5503).
-//
-// Upstream's payload also carries the stack's cloud assembly artifact, which activity printers use to size the resource-type column.
-// It will be added as a field when package cloudassembly exists; until then printers use their minimum column width.
 type StackMonitoringControlEvent struct {
 	// Deployment identifies the deployment being monitored.
 	Deployment string
+
+	// Stack is the stack's cloud assembly artifact.
+	// Activity printers size their resource-type column from its template, and use their minimum width when it is nil.
+	Stack *cloudassembly.Stack
 
 	// StackName is the name of the stack being deployed.
 	StackName string

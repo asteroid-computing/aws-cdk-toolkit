@@ -16,6 +16,12 @@
 // Artifacts keep the order toolkit-lib sees them in, which is not sorted by dependency: the manifest's order, except that IDs that are JavaScript array indexes come first.
 // Loading sends no IO messages; the toolkit reports what it loads.
 //
+// # Placeholders
+//
+// A stack's role ARNs and an asset's destinations can hold ${AWS::Region}, ${AWS::AccountId} and ${AWS::Partition}, which only the deployment knows.
+// [ResolvePlaceholders] replaces them, looking up only the values a string needs.
+// It fixes an upstream defect: upstream misses a placeholder at the start of a string, or one character in, and writes "WONTHAPPEN" in its place.
+//
 // # Wire types
 //
 // [Manifest] and [AssetManifest], and the types they contain, are the manifests exactly as they are on disk: upstream's cloud-assembly-schema interfaces.

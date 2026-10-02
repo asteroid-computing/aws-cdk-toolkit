@@ -131,35 +131,6 @@ func malformed(format string, args ...any) error {
 	return &cdkerr.Error{Kind: cdkerr.KindAssembly, Msg: fmt.Sprintf(format, args...)}
 }
 
-// Stack is a CloudFormation stack artifact: upstream's CloudFormationStackArtifact.
-type Stack struct {
-	ArtifactInfo
-
-	// StackName is the name of the stack in CloudFormation: the manifest's, or the artifact ID when the manifest has none.
-	StackName string
-
-	// TemplateFile is the stack's template, a file in the assembly directory.
-	TemplateFile string
-}
-
-func newStack(info ArtifactInfo) (*Stack, error) {
-	p, err := info.Manifest.StackProperties()
-	if err != nil {
-		return nil, malformed("invalid CloudFormation stack artifact %s: %v", info.ID, err)
-	}
-	if p.TemplateFile == "" {
-		return nil, malformed("invalid CloudFormation stack artifact %s: missing \"templateFile\" property in cloud assembly manifest", info.ID)
-	}
-	if info.Manifest.Environment == "" {
-		return nil, malformed("invalid CloudFormation stack artifact %s: missing environment", info.ID)
-	}
-	s := &Stack{ArtifactInfo: info, StackName: p.StackName, TemplateFile: p.TemplateFile}
-	if s.StackName == "" {
-		s.StackName = info.ID
-	}
-	return s, nil
-}
-
 // AssetManifestArtifact is an asset manifest artifact: upstream's AssetManifestArtifact.
 type AssetManifestArtifact struct {
 	ArtifactInfo
