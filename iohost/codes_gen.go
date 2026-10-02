@@ -624,20 +624,20 @@ var AssemblyW0010 = Code[any]{ID: "CDK_ASSEMBLY_W0010", Level: LevelWarn, Descri
 // AssemblyI0042 is CDK_ASSEMBLY_I0042: Writing context updates
 //
 // It is sent at debug level.
-// Its payload is upstream's UpdatedContext, which is not ported yet, so Data is untyped.
-var AssemblyI0042 = Code[any]{ID: "CDK_ASSEMBLY_I0042", Level: LevelDebug, Description: "Writing context updates"}
+// Its payload is [UpdatedContext].
+var AssemblyI0042 = Code[UpdatedContext]{ID: "CDK_ASSEMBLY_I0042", Level: LevelDebug, Description: "Writing context updates"}
 
 // AssemblyI0240 is CDK_ASSEMBLY_I0240: Context lookup was stopped as no further progress was made.
 //
 // It is sent at debug level.
-// Its payload is upstream's MissingContext, which is not ported yet, so Data is untyped.
-var AssemblyI0240 = Code[any]{ID: "CDK_ASSEMBLY_I0240", Level: LevelDebug, Description: "Context lookup was stopped as no further progress was made. "}
+// Its payload is [MissingContext].
+var AssemblyI0240 = Code[MissingContext]{ID: "CDK_ASSEMBLY_I0240", Level: LevelDebug, Description: "Context lookup was stopped as no further progress was made. "}
 
 // AssemblyI0241 is CDK_ASSEMBLY_I0241: Fetching missing context. This is an iterative message that may appear multiple times with different missing keys.
 //
 // It is sent at debug level.
-// Its payload is upstream's MissingContext, which is not ported yet, so Data is untyped.
-var AssemblyI0241 = Code[any]{ID: "CDK_ASSEMBLY_I0241", Level: LevelDebug, Description: "Fetching missing context. This is an iterative message that may appear multiple times with different missing keys."}
+// Its payload is [MissingContext].
+var AssemblyI0241 = Code[MissingContext]{ID: "CDK_ASSEMBLY_I0241", Level: LevelDebug, Description: "Fetching missing context. This is an iterative message that may appear multiple times with different missing keys."}
 
 // AssemblyI1000 is CDK_ASSEMBLY_I1000: Cloud assembly output starts
 //
@@ -678,14 +678,14 @@ var AssemblyI0150 = Code[any]{ID: "CDK_ASSEMBLY_I0150", Level: LevelDebug, Descr
 // AssemblyI0300 is CDK_ASSEMBLY_I0300: An info message emitted by a Context Provider
 //
 // It is sent at info level.
-// Its payload is upstream's ContextProviderMessageSource, which is not ported yet, so Data is untyped.
-var AssemblyI0300 = Code[any]{ID: "CDK_ASSEMBLY_I0300", Level: LevelInfo, Description: "An info message emitted by a Context Provider"}
+// Its payload is [ContextProviderMessageSource].
+var AssemblyI0300 = Code[ContextProviderMessageSource]{ID: "CDK_ASSEMBLY_I0300", Level: LevelInfo, Description: "An info message emitted by a Context Provider"}
 
 // AssemblyI0301 is CDK_ASSEMBLY_I0301: A debug message emitted by a Context Provider
 //
 // It is sent at debug level.
-// Its payload is upstream's ContextProviderMessageSource, which is not ported yet, so Data is untyped.
-var AssemblyI0301 = Code[any]{ID: "CDK_ASSEMBLY_I0301", Level: LevelDebug, Description: "A debug message emitted by a Context Provider"}
+// Its payload is [ContextProviderMessageSource].
+var AssemblyI0301 = Code[ContextProviderMessageSource]{ID: "CDK_ASSEMBLY_I0301", Level: LevelDebug, Description: "A debug message emitted by a Context Provider"}
 
 // AssemblyI9999 is CDK_ASSEMBLY_I9999: Annotations emitted by the cloud assembly
 //

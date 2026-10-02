@@ -3,11 +3,16 @@
 package toolkit
 
 import (
+	"context"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/asteroid-computing/aws-cdk-toolkit/cdkerr"
+	"github.com/asteroid-computing/aws-cdk-toolkit/internal/contextprovider"
 )
 
 // shellApp is a CDK app written in shell: it records the context it was sent, and writes an empty assembly.
@@ -52,4 +57,47 @@ func sentContext(t *testing.T, a *Assembly) map[string]jsontext.Value {
 		t.Fatal(err)
 	}
 	return c
+}
+
+// lookupApp is a CDK app written in shell that reports the context keys "good" and "bad" missing until it is sent them.
+const lookupApp = `case "$CDK_CONTEXT_JSON" in
+*'"good"'*) printf '{"version": "54.0.0", "artifacts": {}}' ;;
+*) printf '{"version": "54.0.0", "artifacts": {}, "missing": [{"key": "good", "provider": "testprovider", "props": {}}, {"key": "bad", "provider": "testprovider", "props": {}}]}' ;;
+esac > "$CDK_OUTDIR/manifest.json"`
+
+type providerFunc func(ctx context.Context, q contextprovider.Query) (any, error)
+
+func (f providerFunc) Value(ctx context.Context, q contextprovider.Query) (any, error) {
+	return f(ctx, q)
+}
+
+func TestFromCdkAppLookups(t *testing.T) {
+	work := t.TempDir()
+	sv, _ := testServices()
+	sv.providers.Providers = contextprovider.Registry{"testprovider": providerFunc(func(_ context.Context, q contextprovider.Query) (any, error) {
+		if q.Key == "bad" {
+			return nil, errors.New("lookup failed")
+		}
+		return "found", nil
+	})}
+	a, err := FromCdkApp(lookupApp, CdkAppOptions{WorkingDir: work}).produce(t.Context(), sv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(a.Manifest.Missing) != 0 {
+		t.Errorf("still missing %v", a.Manifest.Missing)
+	}
+	a.Close()
+	b, err := os.ReadFile(filepath.Join(work, "cdk.context.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(b) != "{\n  \"good\": \"found\"\n}\n" {
+		t.Errorf("cdk.context.json = %s, want the value found and not the failed lookup", b)
+	}
+
+	// With lookups disabled, missing context fails.
+	if _, err := FromCdkApp(lookupApp, CdkAppOptions{WorkingDir: t.TempDir(), DisableLookups: true}).produce(t.Context(), sv); !errors.Is(err, cdkerr.ErrContextLookupsDisabled) {
+		t.Errorf("lookups disabled: error = %v", err)
+	}
 }
