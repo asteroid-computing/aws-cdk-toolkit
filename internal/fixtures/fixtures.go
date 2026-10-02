@@ -53,6 +53,12 @@ func Assemblies() []string {
 	return slices.Concat(assemblyNames(toolkitLibAssemblies), assemblyNames(apiAssemblies), assemblyNames(appAssemblies))
 }
 
+// AppAssemblies returns the names of the cloud assemblies the fixture app synthesizes.
+// Unlike upstream's, they are synthesized by a current aws-cdk-lib, with path metadata.
+func AppAssemblies() []string {
+	return assemblyNames(appAssemblies)
+}
+
 // The patterns of the fixtures' manifests: toolkit-lib's synthesized assemblies, the hand-written ones of cloud-assembly-api and cloud-assembly-schema, and the fixture app's.
 // The schema set holds deliberately malformed manifests, such as one with a trailing comma, for testing how loading fails.
 const (

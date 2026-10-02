@@ -63,21 +63,10 @@ type StackActivity struct {
 	Event types.StackEvent
 
 	// Metadata describes the construct that defines the resource, when the toolkit can find it.
-	Metadata *ResourceMetadata
+	Metadata *cloudassembly.ResourceMetadata
 
 	// Progress is how far the deployment has got.
 	Progress StackProgress
-}
-
-// ResourceMetadata describes the construct that defines a resource.
-//
-// Upstream's also carries the whole cloud assembly metadata entry, whose types will arrive with package cloudassembly; only the construct trace is ported now.
-type ResourceMetadata struct {
-	// ConstructPath is the construct's path in the construct tree, such as "MyStack/MyBucket/Resource".
-	ConstructPath string
-
-	// Trace is the stack trace of the code that created the construct, when synthesis recorded one.
-	Trace []string
 }
 
 // StackProgress is how far a deployment has got.

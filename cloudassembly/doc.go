@@ -1,4 +1,4 @@
-// Package cloudassembly reads cloud assemblies, the cdk.out directories a CDK app synthesizes: the manifest and artifact types, loading, and stack selection.
+// Package cloudassembly reads cloud assemblies, the cdk.out directories a CDK app synthesizes: the manifest and artifact types, loading, stack selection, and the construct tree.
 //
 // The package is being built.
 // It tracks the cloud assembly schema version pinned in docs/getting-started/upstream-baseline.md, [SchemaVersion].
@@ -31,6 +31,14 @@
 //   - "*" and "?" match a leading ".", which picomatch's do not; a stack's ID does not start with one.
 //
 // Upstream's StackCollection is a plain []*Stack.
+//
+// # The construct tree
+//
+// [Assembly.ReadTree] reads the construct tree, upstream's tree.json, on demand rather than at load, because it can be large and only some actions use it.
+// It returns its error, where upstream logs at trace level and carries on without a tree; a caller that only uses the tree to improve its messages should do the same.
+// [ConstructLibraryVersion] finds the version of aws-cdk-lib an app was built with.
+//
+// [Stack.ResourceMetadata] finds the construct that defines a resource, from the stack's metadata rather than the tree, as upstream does.
 //
 // # Placeholders
 //

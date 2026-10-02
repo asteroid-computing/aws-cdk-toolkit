@@ -77,8 +77,8 @@ func (p *historyPrinter) printOne(b *strings.Builder, a iohost.StackActivity, wi
 		if reason != "" {
 			reason = p.failureReason(a)
 		}
-		if a.Metadata != nil && len(a.Metadata.Trace) > 0 {
-			trace = "\n\t" + strings.Join(a.Metadata.Trace, "\n\t\\_ ")
+		if a.Metadata != nil && len(a.Metadata.Entry.Trace) > 0 {
+			trace = "\n\t" + strings.Join(a.Metadata.Entry.Trace, "\n\t\\_ ")
 		}
 		reasonStyle = red
 	}

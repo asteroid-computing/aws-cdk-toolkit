@@ -9,7 +9,7 @@
     {
       "Deployment": "d-1",
       "Event": {"LogicalResourceId": "BucketA1B2C3", "PhysicalResourceId": "my-bucket", "StackId": "arn:aws:cloudformation:eu-west-2:123456789012:stack/MyStack/1", "ResourceStatus": "UPDATE_IN_PROGRESS", "Timestamp": "2026-09-28T14:02:14Z", "ResourceType": "AWS::S3::Bucket", "StackName": "MyStack"},
-      "Metadata": {"ConstructPath": "MyStack/Bucket/Resource", "Trace": ["new Bucket (app.go:12)", "main (app.go:30)"]},
+      "Metadata": {"ConstructPath": "MyStack/Bucket/Resource", "Entry": {"type": "aws:cdk:logicalId", "data": "BucketA1B2C3", "trace": ["new Bucket (app.go:12)", "main (app.go:30)"]}},
       "Progress": {"Completed": 0, "Total": 3, "Formatted": "0/3"}
     },
     {
@@ -25,7 +25,7 @@
     {
       "Deployment": "d-1",
       "Event": {"LogicalResourceId": "BucketA1B2C3", "PhysicalResourceId": "my-bucket", "StackId": "arn:aws:cloudformation:eu-west-2:123456789012:stack/MyStack/1", "ResourceStatus": "UPDATE_FAILED", "Timestamp": "2026-09-28T14:02:20Z", "ResourceType": "AWS::S3::Bucket", "StackName": "MyStack", "ResourceStatusReason": "Resource handler returned message: \"Access Denied\" (HandlerErrorCode: AccessDenied)"},
-      "Metadata": {"ConstructPath": "MyStack/Bucket/Resource", "Trace": ["new Bucket (app.go:12)", "main (app.go:30)"]},
+      "Metadata": {"ConstructPath": "MyStack/Bucket/Resource", "Entry": {"type": "aws:cdk:logicalId", "data": "BucketA1B2C3", "trace": ["new Bucket (app.go:12)", "main (app.go:30)"]}},
       "Progress": {"Completed": 1, "Total": 3, "Formatted": "1/3"}
     },
     {
