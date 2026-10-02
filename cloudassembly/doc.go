@@ -16,6 +16,22 @@
 // Artifacts keep the order toolkit-lib sees them in, which is not sorted by dependency: the manifest's order, except that IDs that are JavaScript array indexes come first.
 // Loading sends no IO messages; the toolkit reports what it loads.
 //
+// # Stack selection
+//
+// [Assembly.SelectStacks] chooses the stacks an action works on, as upstream's stack selection does: by strategy, by patterns matched against each stack's hierarchical ID, and with the stacks they depend on or that depend on them.
+// It sends no IO messages: [Selection.Added] lists the stacks the expansion added, for the toolkit to report.
+//
+// Patterns are matched with the standard library's [path.Match], one "/"-separated segment at a time, and a "**" segment matches any number of segments.
+// Upstream matches them with picomatch, and the two agree on "*", "**", "?", classes such as "[a-z]" and "[!a]", escapes, and leading "!"s.
+// They differ where picomatch has syntax path.Match lacks:
+//
+//   - A brace expansion, such as "{Dev,Prod}/*", or an extglob, such as "!(Canary)", is an error.
+//     Matched literally, it would match nothing, and as an exclusion it would exclude nothing.
+//   - A POSIX class, such as "[[:alpha:]]", is not one.
+//   - "*" and "?" match a leading ".", which picomatch's do not; a stack's ID does not start with one.
+//
+// Upstream's StackCollection is a plain []*Stack.
+//
 // # Placeholders
 //
 // A stack's role ARNs and an asset's destinations can hold ${AWS::Region}, ${AWS::AccountId} and ${AWS::Partition}, which only the deployment knows.
