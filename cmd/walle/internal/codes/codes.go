@@ -34,6 +34,7 @@ const (
 // Porting a payload means adding its row here and running `./walle upstream codes`.
 var payloads = map[string]string{
 	"Duration":                    "SpanEnd",
+	"ErrorPayload":                "ErrorPayload",
 	"Operation":                   "Operation",
 	"StackActivity":               "StackActivity",
 	"StackMonitoringControlEvent": "StackMonitoringControlEvent",

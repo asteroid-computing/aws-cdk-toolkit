@@ -65,8 +65,8 @@ var ToolkitI3110 = QuestionCode[any]{ID: "CDK_TOOLKIT_I3110", Level: LevelInfo, 
 // ToolkitE3900 is CDK_TOOLKIT_E3900: Resource import failed
 //
 // It is sent at error level.
-// Its payload is upstream's ErrorPayload, which is not ported yet, so Data is untyped.
-var ToolkitE3900 = Code[any]{ID: "CDK_TOOLKIT_E3900", Level: LevelError, Description: "Resource import failed"}
+// Its payload is [ErrorPayload].
+var ToolkitE3900 = Code[ErrorPayload]{ID: "CDK_TOOLKIT_E3900", Level: LevelError, Description: "Resource import failed"}
 
 // ToolkitI4000 is CDK_TOOLKIT_I4000: Diff stacks is starting
 //
@@ -168,8 +168,8 @@ var ToolkitI5034 = Code[any]{ID: "CDK_TOOLKIT_I5034", Level: LevelDebug, Descrip
 // ToolkitE5035 is CDK_TOOLKIT_E5035: A log monitoring error
 //
 // It is sent at error level.
-// Its payload is upstream's ErrorPayload, which is not ported yet, so Data is untyped.
-var ToolkitE5035 = Code[any]{ID: "CDK_TOOLKIT_E5035", Level: LevelError, Description: "A log monitoring error"}
+// Its payload is [ErrorPayload].
+var ToolkitE5035 = Code[ErrorPayload]{ID: "CDK_TOOLKIT_E5035", Level: LevelError, Description: "A log monitoring error"}
 
 // ToolkitI5050 is CDK_TOOLKIT_I5050: Confirm rollback during deployment
 //
@@ -354,14 +354,14 @@ var ToolkitE5001 = Code[any]{ID: "CDK_TOOLKIT_E5001", Level: LevelError, Descrip
 // ToolkitE5500 is CDK_TOOLKIT_E5500: Stack Monitoring error
 //
 // It is sent at error level.
-// Its payload is upstream's ErrorPayload, which is not ported yet, so Data is untyped.
-var ToolkitE5500 = Code[any]{ID: "CDK_TOOLKIT_E5500", Level: LevelError, Description: "Stack Monitoring error"}
+// Its payload is [ErrorPayload].
+var ToolkitE5500 = Code[ErrorPayload]{ID: "CDK_TOOLKIT_E5500", Level: LevelError, Description: "Stack Monitoring error"}
 
 // ToolkitW5500 is CDK_TOOLKIT_W5500: Stack events could not be read; the reported event log may be incomplete
 //
 // It is sent at warn level.
-// Its payload is upstream's ErrorPayload, which is not ported yet, so Data is untyped.
-var ToolkitW5500 = Code[any]{ID: "CDK_TOOLKIT_W5500", Level: LevelWarn, Description: "Stack events could not be read; the reported event log may be incomplete"}
+// Its payload is [ErrorPayload].
+var ToolkitW5500 = Code[ErrorPayload]{ID: "CDK_TOOLKIT_W5500", Level: LevelWarn, Description: "Stack events could not be read; the reported event log may be incomplete"}
 
 // ToolkitI6000 is CDK_TOOLKIT_I6000: Provides rollback times
 //
@@ -384,8 +384,8 @@ var ToolkitE6001 = Code[any]{ID: "CDK_TOOLKIT_E6001", Level: LevelError, Descrip
 // ToolkitE6900 is CDK_TOOLKIT_E6900: Rollback failed
 //
 // It is sent at error level.
-// Its payload is upstream's ErrorPayload, which is not ported yet, so Data is untyped.
-var ToolkitE6900 = Code[any]{ID: "CDK_TOOLKIT_E6900", Level: LevelError, Description: "Rollback failed"}
+// Its payload is [ErrorPayload].
+var ToolkitE6900 = Code[ErrorPayload]{ID: "CDK_TOOLKIT_E6900", Level: LevelError, Description: "Rollback failed"}
 
 // ToolkitI7000 is CDK_TOOLKIT_I7000: Provides destroy times
 //
@@ -450,14 +450,14 @@ var ToolkitE7010 = Code[any]{ID: "CDK_TOOLKIT_E7010", Level: LevelError, Descrip
 // ToolkitE7900 is CDK_TOOLKIT_E7900: Stack deletion failed
 //
 // It is sent at error level.
-// Its payload is upstream's ErrorPayload, which is not ported yet, so Data is untyped.
-var ToolkitE7900 = Code[any]{ID: "CDK_TOOLKIT_E7900", Level: LevelError, Description: "Stack deletion failed"}
+// Its payload is [ErrorPayload].
+var ToolkitE7900 = Code[ErrorPayload]{ID: "CDK_TOOLKIT_E7900", Level: LevelError, Description: "Stack deletion failed"}
 
 // ToolkitE8900 is CDK_TOOLKIT_E8900: Stack refactor failed
 //
 // It is sent at error level.
-// Its payload is upstream's ErrorPayload, which is not ported yet, so Data is untyped.
-var ToolkitE8900 = Code[any]{ID: "CDK_TOOLKIT_E8900", Level: LevelError, Description: "Stack refactor failed"}
+// Its payload is [ErrorPayload].
+var ToolkitE8900 = Code[ErrorPayload]{ID: "CDK_TOOLKIT_E8900", Level: LevelError, Description: "Stack refactor failed"}
 
 // ToolkitI8900 is CDK_TOOLKIT_I8900: Refactor result
 //
@@ -516,8 +516,8 @@ var ToolkitW9902 = Code[any]{ID: "CDK_TOOLKIT_W9902", Level: LevelWarn, Descript
 // ToolkitE9900 is CDK_TOOLKIT_E9900: Bootstrap failed
 //
 // It is sent at error level.
-// Its payload is upstream's ErrorPayload, which is not ported yet, so Data is untyped.
-var ToolkitE9900 = Code[any]{ID: "CDK_TOOLKIT_E9900", Level: LevelError, Description: "Bootstrap failed"}
+// Its payload is [ErrorPayload].
+var ToolkitE9900 = Code[ErrorPayload]{ID: "CDK_TOOLKIT_E9900", Level: LevelError, Description: "Bootstrap failed"}
 
 // ToolkitI9300 is CDK_TOOLKIT_I9300: Confirm the feature flag configuration changes
 //
@@ -666,8 +666,8 @@ var AssemblyI1003 = Code[any]{ID: "CDK_ASSEMBLY_I1003", Level: LevelInfo, Descri
 // AssemblyE1111 is CDK_ASSEMBLY_E1111: Incompatible CDK CLI version. Upgrade needed.
 //
 // It is sent at error level.
-// Its payload is upstream's ErrorPayload, which is not ported yet, so Data is untyped.
-var AssemblyE1111 = Code[any]{ID: "CDK_ASSEMBLY_E1111", Level: LevelError, Description: "Incompatible CDK CLI version. Upgrade needed."}
+// Its payload is [ErrorPayload].
+var AssemblyE1111 = Code[ErrorPayload]{ID: "CDK_ASSEMBLY_E1111", Level: LevelError, Description: "Incompatible CDK CLI version. Upgrade needed."}
 
 // AssemblyI0150 is CDK_ASSEMBLY_I0150: Indicates the use of a pre-synthesized cloud assembly directory
 //
