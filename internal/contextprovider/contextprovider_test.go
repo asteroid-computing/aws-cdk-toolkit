@@ -13,6 +13,7 @@ import (
 	"github.com/asteroid-computing/aws-cdk-toolkit/internal/iohelper"
 	"github.com/asteroid-computing/aws-cdk-toolkit/iohost"
 	"github.com/asteroid-computing/aws-cdk-toolkit/toolkittest"
+	"github.com/aws/aws-sdk-go-v2/aws"
 )
 
 // providerFunc is a Provider written as a function.
@@ -60,6 +61,10 @@ func (fakeAWS) ResolveEnvironment(_ context.Context, env cloudassembly.Environme
 
 func (fakeAWS) Partition(context.Context, cloudassembly.Environment) (string, error) {
 	return "aws", nil
+}
+
+func (fakeAWS) Config(context.Context, cloudassembly.Environment, LookupRole) (aws.Config, error) {
+	return aws.Config{}, nil
 }
 
 var query = cloudassembly.MissingContext{Key: "asdf", Provider: testProvider, Props: jsontext.Value(`{"account": "1234", "region": "us-east-1"}`)}
