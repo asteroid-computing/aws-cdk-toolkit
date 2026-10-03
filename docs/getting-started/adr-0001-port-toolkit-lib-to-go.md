@@ -4,6 +4,7 @@
 - **Date:** 2026-09-28
 - **Amended:** 2026-09-28, the package layout gains `cdkerr`, `iohost/console` and `internal/iohelper`, and the default host may read the process environment ([Epic A, EA-1](https://github.com/asteroid-computing/aws-cdk-toolkit/issues/6), [A.1](https://github.com/asteroid-computing/aws-cdk-toolkit/issues/7), [A.5](https://github.com/asteroid-computing/aws-cdk-toolkit/issues/11))
 - **Amended:** 2026-09-29, test fixtures are synthesized by a Go CDK app in the repository, and the schema canary is deferred ([Epic B, EB-3](https://github.com/asteroid-computing/aws-cdk-toolkit/issues/14), [B.7](https://github.com/asteroid-computing/aws-cdk-toolkit/issues/106), [#20](https://github.com/asteroid-computing/aws-cdk-toolkit/issues/20))
+- **Amended:** 2026-10-03, the library reads process globals in two more documented places: a CDK app's environment, and AWS credential resolution ([Epic C, EC-2](https://github.com/asteroid-computing/aws-cdk-toolkit/issues/21), [Epic D, ED-2](https://github.com/asteroid-computing/aws-cdk-toolkit/issues/30))
 - **Upstream baseline:** `@aws-cdk/toolkit-lib` 1.42.0, [aws/aws-cdk-cli@00fb6f6](https://github.com/aws/aws-cdk-cli/tree/00fb6f633ebd6f4693afd4bc2e1519d6b53e0091)
 - **Tracking:** [Epic 0: Decide and set up](https://github.com/asteroid-computing/aws-cdk-toolkit/issues/1), [0.1](https://github.com/asteroid-computing/aws-cdk-toolkit/issues/2)
 
@@ -95,7 +96,7 @@ Where the TypeScript shape and Go idiom disagree, Go idiom wins:
 | async/await, `Promise.all`, `p-limit`, no cancellation               | Synchronous methods taking `ctx` first; concurrency stays inside; cleanup runs under `context.WithoutCancel`.                         |
 | `ToolkitError` subclasses with symbol brands and `isXError()`        | One `*cdkerr.Error` with a `Kind`, sentinel values for `errors.Is`, documented per function.                                          |
 | `IIoHost` with 119 message codes                                     | `iohost.Host` (`Notify`, `Request`), safe for concurrent use; generated typed message codes; an slog adapter.                         |
-| `process.env`, `process.cwd()`, TTY checks inside the library        | Explicit options; the library never reads process globals, except `console.Default`, the host used when the caller passes none.        |
+| `process.env`, `process.cwd()`, TTY checks inside the library        | Explicit options; the library never reads process globals, except `console.Default`, the host used when the caller passes none; a CDK app's subprocess, which inherits the process's environment; and AWS credential resolution, which reads what the Go SDK's default resolution reads unless the caller passes its own `aws.Config`. |
 | Coloured strings inside results                                      | Structured results; rendering is a separate step.                                                                                     |
 | jest and SDK client mocks                                            | The `testing` package and `cmp`; real SDK clients against an `httptest` fake; `testing/synctest` for pollers.                         |
 
