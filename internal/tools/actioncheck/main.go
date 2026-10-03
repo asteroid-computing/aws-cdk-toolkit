@@ -8,7 +8,8 @@
 // Each entry holds:
 //
 //   - list: what List returns, as `cdk ls --long --show-dependencies --json` prints it, or listError when List fails;
-//   - stacks: for each stack List returns, its hierarchical ID and the template Synth reports when it selects that stack alone, as `cdk synth --exclusively --json <stack>` prints it, or the error when Synth fails.
+//   - stacks: for each stack List returns, its hierarchical ID and the template Synth reports when it selects that stack alone, as `cdk synth --exclusively --json <stack>` prints it, or the error when Synth fails;
+//     and whether Synth fails with AssemblyFailureAt set to warn and to none, as the CLI's --strict and --ignore-errors set it.
 //
 // Nothing is written to the assembly directories but the toolkit's lock files, which it removes again.
 package main
@@ -76,6 +77,10 @@ type stack struct {
 	ID       string `json:"id"`
 	Template string `json:"template,omitzero"`
 	Error    string `json:"error,omitzero"`
+
+	// StrictError and IgnoreErrorsError are Synth's errors with AssemblyFailureAt warn and none, or empty when it succeeds.
+	StrictError       string `json:"strictError,omitzero"`
+	IgnoreErrorsError string `json:"ignoreErrorsError,omitzero"`
 }
 
 func check(ctx context.Context, dir string) (result, error) {
@@ -105,15 +110,18 @@ func check(ctx context.Context, dir string) (result, error) {
 		return result{}, err
 	}
 	for _, s := range a.StacksRecursively() {
-		r.Stacks = append(r.Stacks, synthOne(ctx, src, s.HierarchicalID()))
+		st := synthOne(ctx, src, s.HierarchicalID(), toolkit.SeverityError)
+		st.StrictError = synthOne(ctx, src, s.HierarchicalID(), toolkit.SeverityWarning).Error
+		st.IgnoreErrorsError = synthOne(ctx, src, s.HierarchicalID(), toolkit.SeverityNone).Error
+		r.Stacks = append(r.Stacks, st)
 	}
 	return r, nil
 }
 
 // synthOne synthesizes src selecting the one stack id names, and returns the template Synth reports.
-func synthOne(ctx context.Context, src toolkit.Source, id string) stack {
+func synthOne(ctx context.Context, src toolkit.Source, id string, failAt toolkit.MinimumSeverity) stack {
 	rec := &toolkittest.Recorder{}
-	tk, err := toolkit.New(toolkit.Options{Host: rec})
+	tk, err := toolkit.New(toolkit.Options{Host: rec, AssemblyFailureAt: failAt})
 	if err != nil {
 		return stack{ID: id, Error: err.Error()}
 	}

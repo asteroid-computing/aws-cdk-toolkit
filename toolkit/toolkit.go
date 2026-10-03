@@ -2,12 +2,15 @@ package toolkit
 
 import (
 	"context"
+	"fmt"
 	"sync"
 
+	"github.com/asteroid-computing/aws-cdk-toolkit/cdkerr"
 	"github.com/asteroid-computing/aws-cdk-toolkit/cloudassembly"
 	"github.com/asteroid-computing/aws-cdk-toolkit/internal/awsauth"
 	"github.com/asteroid-computing/aws-cdk-toolkit/internal/contextprovider"
 	"github.com/asteroid-computing/aws-cdk-toolkit/internal/iohelper"
+	"github.com/asteroid-computing/aws-cdk-toolkit/internal/validation"
 	"github.com/asteroid-computing/aws-cdk-toolkit/iohost"
 	"github.com/asteroid-computing/aws-cdk-toolkit/iohost/console"
 	"github.com/aws/aws-sdk-go-v2/aws"
@@ -19,8 +22,9 @@ import (
 // A Toolkit holds nothing that needs releasing, so it has no Close.
 // It is safe for concurrent use.
 type Toolkit struct {
-	host iohost.Host
-	aws  AWSOptions
+	host   iohost.Host
+	aws    AWSOptions
+	failAt validation.FailAt
 
 	mu       sync.Mutex
 	provider *awsauth.Provider // the AWS access, once an action has needed it
@@ -42,7 +46,26 @@ type Options struct {
 
 	// AWS says how the toolkit reaches AWS.
 	AWS AWSOptions
+
+	// AssemblyFailureAt is the least severe finding in a cloud assembly's validation report, or among its stacks' annotations, that fails an action: upstream's assemblyFailureAt.
+	// The zero value means [SeverityError].
+	AssemblyFailureAt MinimumSeverity
 }
+
+// MinimumSeverity is the least severe finding that fails an action: upstream's MinimumSeverity.
+type MinimumSeverity string
+
+// The minimum severities.
+const (
+	// SeverityError fails on a validation report that concludes in failure, such as one with an error annotation.
+	SeverityError MinimumSeverity = "error"
+
+	// SeverityWarning also fails on any violation of severity warning, as the CDK CLI's --strict does.
+	SeverityWarning MinimumSeverity = "warn"
+
+	// SeverityNone never fails, as the CDK CLI's --ignore-errors does.
+	SeverityNone MinimumSeverity = "none"
+)
 
 // AWSOptions say how the toolkit reaches AWS: upstream's SdkConfig.
 // The zero value resolves credentials and region as the AWS CLI and the CDK CLI do.
@@ -70,14 +93,27 @@ type AWSOptions struct {
 
 // New returns a toolkit with the given options.
 // It does no I/O.
+//
+// It fails with a [cdkerr.Error] of Kind [cdkerr.KindToolkit] when an option has an unknown value.
 func New(opts Options) (*Toolkit, error) {
 	host := opts.Host
 	if host == nil {
 		host = console.Default()
 	}
+	failAt := validation.FailAtError
+	switch opts.AssemblyFailureAt {
+	case "", SeverityError:
+	case SeverityWarning:
+		failAt = validation.FailAtWarning
+	case SeverityNone:
+		failAt = validation.FailAtNone
+	default:
+		return nil, &cdkerr.Error{Kind: cdkerr.KindToolkit, Msg: fmt.Sprintf("unknown AssemblyFailureAt %q", opts.AssemblyFailureAt)}
+	}
 	return &Toolkit{
-		host: textHost{host: host, noEmojis: opts.NoEmojis, noColor: opts.NoColor},
-		aws:  opts.AWS,
+		host:   textHost{host: host, noEmojis: opts.NoEmojis, noColor: opts.NoColor},
+		aws:    opts.AWS,
+		failAt: failAt,
 	}, nil
 }
 

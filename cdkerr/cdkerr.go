@@ -21,7 +21,7 @@
 // A program that shows an error to a person capitalises it when displaying it.
 //
 // Upstream's AssemblyError also carries the stacks whose annotations failed synthesis.
-// They cannot be a field here, because package cloudassembly imports this package; they will be a cloudassembly error type, wrapped as the cause and reached with errors.As, when synthesis is ported.
+// They cannot be a field here, because package cloudassembly imports this package, so they are a [github.com/asteroid-computing/aws-cdk-toolkit/cloudassembly.StacksError], wrapped as the cause and reached with errors.As.
 package cdkerr
 
 // Kind is the category of an [Error].
