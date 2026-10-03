@@ -20,7 +20,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/aws"
 )
 
-// awsFake is an httptest fake of the AWS operations the providers call, which real SDK clients talk to: SSM's JSON protocol, EC2's query protocol and Route 53's REST-XML protocol.
+// awsFake is an httptest fake of the AWS operations the providers call, which real SDK clients talk to: the JSON protocols of SSM, KMS and Cloud Control, the query protocols of EC2 and Elastic Load Balancing, and Route 53's REST-XML protocol.
 // It answers each operation with the responses set for it, in turn, repeating the last, and records every call.
 // It also implements AWS, handing out a configuration that points the clients at it.
 type awsFake struct {
@@ -90,8 +90,12 @@ func (f *awsFake) serve(w http.ResponseWriter, r *http.Request) {
 	contentType := "text/xml"
 	switch {
 	case r.Header.Get("X-Amz-Target") != "":
-		_, c.op, _ = strings.Cut(r.Header.Get("X-Amz-Target"), ".")
+		var service string
+		service, c.op, _ = strings.Cut(r.Header.Get("X-Amz-Target"), ".")
 		contentType = "application/x-amz-json-1.1"
+		if service == "CloudApiService" {
+			contentType = "application/x-amz-json-1.0"
+		}
 	case strings.HasPrefix(r.URL.Path, "/2013-04-01/hostedzonesbyname"):
 		c.op, c.params = "ListHostedZonesByName", r.URL.Query()
 	case strings.HasPrefix(r.URL.Path, "/2013-04-01/hostedzone/"):
