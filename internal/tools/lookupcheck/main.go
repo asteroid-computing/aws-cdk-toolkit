@@ -6,6 +6,7 @@
 //
 // The app directory needs a cdk.json naming the app.
 // Its cdk.context.json is not read, so every lookup runs; cdk.json's own context is.
+// Values the CLI wouldn't save, such as failed lookups, are reported on stderr instead of printed.
 // Nothing in the app directory is written, except by the app itself.
 //
 // To compare, move cdk.context.json aside, run cdk synth, and compare the cdk.context.json it writes with this command's output.
@@ -106,6 +107,18 @@ func run(ctx context.Context, dir, profile, region string, verbose bool) error {
 		return err
 	}
 	maps.DeleteFunc(found, func(k string, _ jsontext.Value) bool { _, ok := settings.Context[k]; return ok })
+	// Values the CLI wouldn't save, such as a lookup that failed, are reported rather than printed, so the output compares with cdk.context.json.
+	// A lookup that fails in one round and succeeds in the next is normal: a construct may look something up with a placeholder until another lookup answers.
+	for k, v := range found {
+		var transient struct {
+			Transient bool   `json:"$dontSaveContext"`
+			Error     string `json:"$providerError"`
+		}
+		if json.Unmarshal(v, &transient) == nil && transient.Transient {
+			fmt.Fprintf(os.Stderr, "lookupcheck: not saved: %s: %s\n", k, transient.Error)
+			delete(found, k)
+		}
+	}
 	out, err := json.Marshal(found, json.Deterministic(true), jsontext.WithIndent("  "))
 	if err != nil {
 		return err
