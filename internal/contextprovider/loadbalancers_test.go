@@ -145,7 +145,7 @@ func TestListenerByArn(t *testing.T) {
 	wantMessage(t, err, "LoadBalancerForListenerNotFound", "No associated load balancer found for listener arn arn:listener-arn")
 }
 
-// Unlike upstream, only a listener that does not exist is ListenerNotFound, with the error as its cause; other errors are passed on.
+// Unlike upstream, only a listener or load balancer that does not exist is reported as not found, with the error as its cause; other errors are passed on.
 func TestListenerArnErrors(t *testing.T) {
 	f := newAWSFake(t)
 	f.onError("DescribeListeners", http.StatusBadRequest, `<ErrorResponse><Error><Type>Sender</Type><Code>ListenerNotFound</Code><Message>One or more listeners not found</Message></Error></ErrorResponse>`)
@@ -155,10 +155,25 @@ func TestListenerArnErrors(t *testing.T) {
 		t.Errorf("error = %v, want the cause kept", err)
 	}
 
-	f.onError("DescribeListeners", http.StatusBadRequest, `<ErrorResponse><Error><Type>Sender</Type><Code>Throttling</Code><Message>Rate exceeded</Message></Error></ErrorResponse>`)
+	throttled := `<ErrorResponse><Error><Type>Sender</Type><Code>Throttling</Code><Message>Rate exceeded</Message></Error></ErrorResponse>`
+	f.onError("DescribeListeners", http.StatusBadRequest, throttled)
 	_, err = f.value(listenerProvider{}, `{"loadBalancerType":"application","listenerArn":"arn:x"}`)
 	if err == nil || regexp.MustCompile("ListenerNotFound|No load balancer listeners").MatchString(err.Error()) || !regexp.MustCompile("Rate exceeded").MatchString(err.Error()) {
-		t.Errorf("throttled: error = %v, want the SDK error", err)
+		t.Errorf("throttled listener lookup: error = %v, want the SDK error", err)
+	}
+
+	// The same for the listener's load balancer.
+	f.on("DescribeListeners", listeners(listenerXML{Arn: "arn:listener", LoadBalancerArn: "arn:gone", Port: 80}))
+	f.onError("DescribeLoadBalancers", http.StatusBadRequest, `<ErrorResponse><Error><Type>Sender</Type><Code>LoadBalancerNotFound</Code><Message>One or more load balancers not found</Message></Error></ErrorResponse>`)
+	_, err = f.value(listenerProvider{}, `{"loadBalancerType":"application","listenerArn":"arn:listener"}`)
+	wantMessage(t, err, "LoadBalancerForListenerNotFound", "No associated load balancer found for listener arn arn:listener")
+	if err == nil || !regexp.MustCompile("One or more load balancers not found").MatchString(err.Error()) {
+		t.Errorf("error = %v, want the cause kept", err)
+	}
+	f.onError("DescribeLoadBalancers", http.StatusBadRequest, throttled)
+	_, err = f.value(listenerProvider{}, `{"loadBalancerType":"application","listenerArn":"arn:listener"}`)
+	if err == nil || regexp.MustCompile("No associated load balancer").MatchString(err.Error()) || !regexp.MustCompile("Rate exceeded").MatchString(err.Error()) {
+		t.Errorf("throttled load balancer lookup: error = %v, want the SDK error", err)
 	}
 }
 

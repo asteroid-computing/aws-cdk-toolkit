@@ -17,8 +17,9 @@ type loadBalancerProvider struct{}
 
 // listenerProvider finds the one listener with an ARN, or of a load balancer with an ARN or tags, a port and a protocol: upstream's LoadBalancerListenerContextProviderPlugin.
 //
-// It differs from upstream in how it reports a failed DescribeListeners call for a listener ARN.
-// Only a listener that does not exist is reported as ListenerNotFound, with the call's error as the cause; any other error, such as throttling, is passed on, where upstream reports every error as ListenerNotFound and drops it.
+// It differs from upstream in how it reports failures for a listener ARN, where upstream turns every error into a not-found and drops it.
+// Only a listener that does not exist is ListenerNotFound, and only a load balancer that does not exist or is of another type is LoadBalancerForListenerNotFound, each with the error behind it as the cause.
+// Any other error, such as throttling or access denied, is passed on.
 type listenerProvider struct{}
 
 type loadBalancerTag struct {
@@ -140,7 +141,11 @@ func (f *loadBalancerFinder) findListener(ctx context.Context) (any, error) {
 	if f.listener != nil {
 		lb, err := f.loadBalancer(ctx)
 		if err != nil {
-			return nil, providerError("LoadBalancerForListenerNotFound", "No associated load balancer found for listener arn %s", f.props.ListenerArn)
+			_, missing := errors.AsType[*types.LoadBalancerNotFoundException](err)
+			if e, ok := errors.AsType[*cdkerr.Error](err); missing || ok && e.Code == "LoadBalancerNotFound" {
+				return nil, &cdkerr.Error{Kind: cdkerr.KindContextProvider, Code: "LoadBalancerForListenerNotFound", Msg: "No associated load balancer found for listener arn " + f.props.ListenerArn, Err: err}
+			}
+			return nil, err
 		}
 		return listenerContext{aws.ToString(f.listener.ListenerArn), aws.ToInt32(f.listener.Port), securityGroups(lb)}, nil
 	}
