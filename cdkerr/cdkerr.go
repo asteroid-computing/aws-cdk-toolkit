@@ -128,6 +128,10 @@ type Error struct {
 	// Upstream names some values; see the Deployment constants.
 	// It is set for KindDeployment only.
 	DeploymentCode string
+
+	// SynthesisCode is the error code a CDK app wrote when its synthesis failed, such as one naming a failed validation: upstream's synthErrorCode.
+	// It is set for KindAssembly only, and only when the app wrote one.
+	SynthesisCode string
 }
 
 // Error returns the message, followed by the cause's message when there is a cause.

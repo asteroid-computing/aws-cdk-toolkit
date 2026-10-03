@@ -51,6 +51,16 @@ func main() {
 		flag.PrintDefaults()
 	}
 	flag.Parse()
+	if dir := os.Getenv("CDK_OUTDIR"); dir != "" && *out == "" {
+		// Run by a toolkit, as `go run . <fixture>`: synthesize the one fixture where the toolkit asks, with the context it sends.
+		err := runForToolkit(flag.Args())
+		jsii.Close()
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "apps:", err)
+			os.Exit(1)
+		}
+		return
+	}
 	if *out == "" {
 		flag.Usage()
 		os.Exit(2)
@@ -84,6 +94,21 @@ func run(out string, names []string) error {
 }
 
 // synth synthesizes one fixture into dir, as upstream's gen-fixture script does: into a fresh directory, without the lock files synthesis leaves behind.
+// runForToolkit synthesizes the one named fixture as a CDK app run by a toolkit: aws-cdk-lib reads the output directory and context from the environment the toolkit sets.
+func runForToolkit(names []string) error {
+	if len(names) != 1 {
+		return fmt.Errorf("run by a toolkit, name exactly one fixture, not %d", len(names))
+	}
+	build, ok := fixtures[names[0]]
+	if !ok {
+		return fmt.Errorf("no fixture named %q", names[0])
+	}
+	app := awscdk.NewApp(&awscdk.AppProps{AnalyticsReporting: jsii.Bool(false)})
+	build(app)
+	app.Synth(nil)
+	return nil
+}
+
 func synth(build builder, dir string) error {
 	dir, err := filepath.Abs(dir)
 	if err != nil {
