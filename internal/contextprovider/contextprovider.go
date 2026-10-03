@@ -3,7 +3,7 @@
 // A provider that fails does not fail the synthesis: its error becomes the value, as {"$providerError": "...", "$dontSaveContext": true}, which the app reports, and which is never saved.
 // A provider name nobody registered does fail it, because that is a setup mistake rather than a failed lookup.
 //
-// [Builtin] holds the providers ported so far, of SSM parameters, availability zones, VPCs, AMIs and hosted zones; their files say where each differs from upstream.
+// [Builtin] holds every built-in provider aws-cdk-lib knows; their files say where each differs from upstream.
 // A provider reads AWS with the configuration [Query.Config] returns for the query's environment and lookup role, which the toolkit's AWS access provides.
 package contextprovider
 
@@ -16,6 +16,7 @@ import (
 	"github.com/asteroid-computing/aws-cdk-toolkit/cdkerr"
 	"github.com/asteroid-computing/aws-cdk-toolkit/cloudassembly"
 	"github.com/asteroid-computing/aws-cdk-toolkit/internal/iohelper"
+	"github.com/asteroid-computing/aws-cdk-toolkit/internal/jsonjs"
 	"github.com/asteroid-computing/aws-cdk-toolkit/iohost"
 	"github.com/aws/aws-sdk-go-v2/aws"
 )
@@ -166,6 +167,11 @@ func lookup(ctx context.Context, io *iohelper.Helper, m cloudassembly.MissingCon
 	if err := json.Unmarshal(m.Props, &props); err != nil {
 		return nil, fmt.Errorf("decoding the query: %w", err)
 	}
+	// The query the provider sees keeps the app's member order, so that messages quoting it read as upstream's JSON.stringify writes them.
+	ordered, err := jsonjs.ParseObject(m.Props)
+	if err != nil {
+		return nil, fmt.Errorf("decoding the query: %w", err)
+	}
 	var account, region string
 	json.Unmarshal(props["account"], &account)
 	json.Unmarshal(props["region"], &region)
@@ -191,10 +197,14 @@ func lookup(ctx context.Context, io *iohelper.Helper, m cloudassembly.MissingCon
 		}
 		role.Arn = resolved
 		b, _ := json.Marshal(resolved)
-		props["lookupRoleArn"] = b
+		ordered.Set("lookupRoleArn", b)
 	}
-	q, err := json.Marshal(props)
+	formatted, err := ordered.Format(false)
 	if err != nil {
+		return nil, err
+	}
+	q := jsontext.Value(formatted)
+	if err := q.Compact(); err != nil {
 		return nil, err
 	}
 

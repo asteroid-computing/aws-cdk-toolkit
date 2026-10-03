@@ -1,6 +1,7 @@
 package contextprovider
 
 import (
+	"context"
 	"encoding/json/v2"
 	"encoding/xml"
 	"errors"
@@ -28,10 +29,27 @@ func wantError(t *testing.T, err error, code, pattern string) {
 
 func TestBuiltin(t *testing.T) {
 	b := Builtin()
-	for _, name := range []cloudassembly.ContextProvider{cloudassembly.ContextProviderSSMParameter, cloudassembly.ContextProviderAvailabilityZones, cloudassembly.ContextProviderVPC, cloudassembly.ContextProviderAMI, cloudassembly.ContextProviderHostedZone} {
+	for _, name := range []cloudassembly.ContextProvider{
+		cloudassembly.ContextProviderAMI, cloudassembly.ContextProviderAvailabilityZones, cloudassembly.ContextProviderHostedZone, cloudassembly.ContextProviderSSMParameter, cloudassembly.ContextProviderVPC,
+		cloudassembly.ContextProviderEndpointServiceAvailabilityZones, cloudassembly.ContextProviderLoadBalancer, cloudassembly.ContextProviderLoadBalancerListener, cloudassembly.ContextProviderSecurityGroup, cloudassembly.ContextProviderKey, cloudassembly.ContextProviderCloudControlAPI,
+	} {
 		if b[name] == nil {
 			t.Errorf("no provider for %s", name)
 		}
+	}
+	if len(b) != 11 {
+		t.Errorf("%d providers, want 11", len(b))
+	}
+}
+
+// A provider sees the query in the app's member order, as JSON.stringify writes it, so that messages quoting it read as upstream's.
+func TestQueryKeepsMemberOrder(t *testing.T) {
+	var got string
+	p := providerFunc(func(_ context.Context, q Query) (any, error) { got = string(q.Props); return "", nil })
+	m := cloudassembly.MissingContext{Key: "k", Provider: testProvider, Props: []byte(`{"region": "us-east-1", "account": "1234", "n": 1.50, "lookupRoleArn": "arn:${AWS::Partition}:iam::1234:role/x"}`)}
+	provide(t, Options{Providers: Registry{testProvider: p}, AWS: fakeAWS{}}, m)
+	if want := `{"region":"us-east-1","account":"1234","n":1.5,"lookupRoleArn":"arn:aws:iam::1234:role/x"}`; got != want {
+		t.Errorf("query = %s, want %s", got, want)
 	}
 }
 
