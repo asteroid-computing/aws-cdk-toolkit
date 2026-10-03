@@ -33,6 +33,9 @@ type BuilderOptions struct {
 	// ReadContext returns the stored context, which the synthesis settings' context overrides.
 	ReadContext func(ctx context.Context) (map[string]jsontext.Value, error)
 
+	// DefaultEnv holds CDK_DEFAULT_REGION and CDK_DEFAULT_ACCOUNT, which the build receives with the toolkit's other variables.
+	DefaultEnv map[string]string
+
 	Synth SynthOptions
 
 	SkipVersionCheck bool
@@ -111,10 +114,15 @@ func build(ctx context.Context, io *iohelper.Helper, opts BuilderOptions, outdir
 		fullContext[k] = x
 	}
 
-	env := versionEnv(outdir)
-	if err := notifyEnv(ctx, io, outdir, env); err != nil {
+	env := maps.Clone(opts.DefaultEnv)
+	if env == nil {
+		env = map[string]string{}
+	}
+	toolkitEnv := versionEnv(outdir)
+	if err := notifyEnv(ctx, io, outdir, toolkitEnv); err != nil {
 		return nil, err
 	}
+	maps.Copy(env, toolkitEnv)
 	opts.Synth.env(env)
 
 	dir, err := opts.Build(ctx, outdir, fullContext, env)

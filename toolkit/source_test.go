@@ -7,6 +7,8 @@ import (
 	"testing"
 
 	"github.com/asteroid-computing/aws-cdk-toolkit/cdkerr"
+	"github.com/asteroid-computing/aws-cdk-toolkit/internal/awsauth"
+	"github.com/asteroid-computing/aws-cdk-toolkit/internal/awsfake"
 	"github.com/asteroid-computing/aws-cdk-toolkit/internal/contextprovider"
 
 	"github.com/asteroid-computing/aws-cdk-toolkit/internal/fixtures"
@@ -110,5 +112,50 @@ func TestFromAssemblyBuilder(t *testing.T) {
 
 	if _, err := FromAssemblyBuilder(lookupBuilder(t, &calls), AssemblyBuilderOptions{DisableLookups: true}).produce(t.Context(), sv); !errors.Is(err, cdkerr.ErrContextLookupsDisabled) {
 		t.Errorf("lookups disabled: error = %v", err)
+	}
+}
+
+// awsServices returns services with AWS access through the fake, whose default credentials are for account 11111 in region eu-west-3.
+func awsServices(t *testing.T) (services, *awsfake.Server) {
+	t.Helper()
+	sv, _ := testServices()
+	f := awsfake.New(t)
+	f.RegisterUser("11111", "AKIDEXAMPLE", "")
+	cfg := f.ConfigFor("eu-west-3")
+	p, err := awsauth.NewProvider(t.Context(), sv.io, awsauth.Options{Config: &cfg})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sv.aws = p
+	return sv, f
+}
+
+func TestFromAssemblyBuilderDefaultEnvironment(t *testing.T) {
+	sv, f := awsServices(t)
+	var env map[string]string
+	builder := func(_ context.Context, p BuilderProps) (string, error) {
+		env = p.Env
+		writeTestFile(t, filepath.Join(p.Outdir, "manifest.json"), `{"version": "54.0.0", "artifacts": {}}`)
+		return p.Outdir, nil
+	}
+	a, err := FromAssemblyBuilder(builder, AssemblyBuilderOptions{}).produce(t.Context(), sv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.Close()
+	if env["CDK_DEFAULT_REGION"] != "eu-west-3" || env["CDK_DEFAULT_ACCOUNT"] != "11111" || env["CDK_OUTDIR"] == "" {
+		t.Errorf("env = %v", env)
+	}
+
+	a, err = FromAssemblyBuilder(builder, AssemblyBuilderOptions{DisableDefaultEnvironment: true}).produce(t.Context(), sv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.Close()
+	if _, ok := env["CDK_DEFAULT_REGION"]; ok {
+		t.Errorf("disabled: env = %v", env)
+	}
+	if n := len(f.CallsTo("GetCallerIdentity")); n != 1 {
+		t.Errorf("GetCallerIdentity called %d times, want 1", n)
 	}
 }

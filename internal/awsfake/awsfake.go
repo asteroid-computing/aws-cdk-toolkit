@@ -2,6 +2,7 @@
 //
 // It speaks the protocols the toolkit's clients use: the JSON protocols (by X-Amz-Target), the query protocols (by the form's Action), and Route 53's REST-XML protocol.
 // Each operation is answered with the responses set for it, in turn, repeating the last, and every call is recorded.
+// STS's GetCallerIdentity and AssumeRole, when no responses are set for them, are answered from a model of identities and roles; see [Server.RegisterUser].
 package awsfake
 
 import (
@@ -26,6 +27,12 @@ type Server struct {
 	mu        sync.Mutex
 	responses map[string][]response
 	calls     []Call
+
+	// The STS model; see sts.go.
+	identities map[string]identity
+	roles      map[string]role
+	assumed    []AssumedRole
+	stsFailure *stsError
 }
 
 type response struct {
@@ -94,6 +101,27 @@ func (f *Server) CallsTo(op string) []Call {
 	return out
 }
 
+// URL returns the fake's address, which AWS_ENDPOINT_URL can name to point the SDK's default resolution at it.
+func (f *Server) URL() string {
+	return f.srv.URL
+}
+
+// HTTPClient returns a client that sends every request to the fake, whatever its URL, for clients the test can't point at it otherwise, such as the SDK's own STS client for a profile that assumes a role.
+func (f *Server) HTTPClient() *http.Client {
+	c := *f.srv.Client()
+	base := c.Transport
+	c.Transport = roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		r = r.Clone(r.Context())
+		r.URL.Scheme, r.URL.Host = "http", f.srv.Listener.Addr().String()
+		return base.RoundTrip(r)
+	})
+	return &c
+}
+
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
 // ConfigFor returns a configuration in region that points clients at the fake, with static credentials and no retries.
 func (f *Server) ConfigFor(region string) aws.Config {
 	return aws.Config{
@@ -136,6 +164,9 @@ func (f *Server) serve(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	f.mu.Unlock()
+	if len(queue) == 0 && f.serveSTS(w, r, c) {
+		return
+	}
 	if len(queue) == 0 {
 		f.t.Errorf("awsfake: unexpected call to %q", c.Op)
 		http.Error(w, "unexpected call", http.StatusNotImplemented)
