@@ -189,7 +189,7 @@ func containsDocumentMarker(s string) bool {
 		if strings.HasPrefix(s, "%") || strings.HasPrefix(s, "---") || strings.HasPrefix(s, "...") {
 			return true
 		}
-		i := strings.IndexAny(s, "\n\r  ")
+		i := strings.IndexAny(s, "\n\r\u2028\u2029")
 		if i < 0 {
 			return false
 		}

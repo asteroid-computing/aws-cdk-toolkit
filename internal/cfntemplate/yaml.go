@@ -10,7 +10,6 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
-	"unicode/utf8"
 
 	yaml "go.yaml.in/yaml/v4"
 )
@@ -24,21 +23,19 @@ import (
 // The value is the tagged node read as if it had no tag, so !GetAtt A.B is the string "A.B", not CloudFormation's ["A", "B"], as upstream reads it.
 // The standard tags !!str, !!null, !!bool, !!int, !!float, !!map and !!seq resolve as the core schema defines them; any other tag is ignored on a collection, and makes a scalar a string, as the yaml package's fallback does.
 //
-// Because upstream writes YAML with the yaml-1.1 schema but reads it with the core schema, a string such as "0o17" is written plain and read back as a number, here as upstream.
+// Because upstream writes YAML with the yaml-1.1 schema but reads it with the core schema, a string such as "0o17" is written plain and read back as a number, here as upstream (ADR 0001 lists it among the upstream defects mirrored).
 //
 // A duplicate key is an error, as it is upstream, and an empty document is nil.
 // An alias is the value of its anchor, the same *Object or slice where the anchor is a collection.
 // A collection as a key is an error, where the yaml package would use its YAML text.
 //
+// The yaml package reads U+0085, U+2028 and U+2029 as ordinary characters, as YAML 1.2 does, but the parser reads them as line breaks, as YAML 1.1 does: in a plain scalar it fails, and in a double-quoted one, which is how upstream writes U+0085, it silently reads a space.
+// So before parsing, ParseYAML replaces each of them with a Private Use character that b doesn't hold, which both YAML 1.2 and the parser read as an ordinary character, and puts the original back in every string afterwards.
+// The escapes \N, \L and \P still give the characters themselves.
+//
 // Unlike the yaml package, the parser rejects the escape \/, which upstream's writer never writes.
-// And unlike the yaml package, which reads YAML 1.2, the parser reads U+0085, U+2028 and U+2029 as line breaks, as YAML 1.1 does.
-// In a plain scalar that fails to parse, but in a double-quoted one it silently becomes a space, and upstream writes U+0085 raw inside double quotes.
-// So ParseYAML fails on any of them, rather than misread a template.
 func ParseYAML(b []byte) (any, error) {
-	if i := bytes.IndexFunc(b, isYAML11Break); i >= 0 {
-		r, _ := utf8.DecodeRune(b[i:])
-		return nil, fmt.Errorf("offset %d: the YAML holds %U, which the YAML parser would read as a line break", i, r)
-	}
+	b, restore := substituteYAML11Breaks(b)
 	l, err := yaml.NewLoader(bytes.NewReader(b))
 	if err != nil {
 		return nil, err
@@ -59,13 +56,39 @@ func ParseYAML(b []byte) (any, error) {
 	if len(doc.Content) == 0 {
 		return nil, nil
 	}
-	r := reader{anchors: map[*yaml.Node]any{}}
+	r := reader{anchors: map[*yaml.Node]any{}, restore: restore}
 	return r.value(doc.Content[0])
 }
 
 // isYAML11Break reports whether r is a line break in YAML 1.1 but not in YAML 1.2.
 func isYAML11Break(r rune) bool {
 	return r == 0x85 || r == 0x2028 || r == 0x2029
+}
+
+// substituteYAML11Breaks returns b with each of U+0085, U+2028 and U+2029 replaced by a character from the Private Use Area that b doesn't hold, and a function that puts them back in a string.
+// When b holds none of them, it returns b itself, and restore returns its argument.
+func substituteYAML11Breaks(b []byte) ([]byte, func(string) string) {
+	if bytes.IndexFunc(b, isYAML11Break) < 0 {
+		return b, func(s string) string { return s }
+	}
+	used := map[rune]bool{}
+	for _, r := range string(b) {
+		used[r] = true
+	}
+	var forward, back []string
+	next := rune(0xe000)
+	for _, r := range []rune{0x85, 0x2028, 0x2029} {
+		if !used[r] {
+			continue
+		}
+		for used[next] {
+			next++
+		}
+		forward = append(forward, string(r), string(next))
+		back = append(back, string(next), string(r))
+		next++
+	}
+	return []byte(strings.NewReplacer(forward...).Replace(string(b))), strings.NewReplacer(back...).Replace
 }
 
 // shortForms maps each of CloudFormation's short-form tags to the key of its long form.
@@ -78,7 +101,8 @@ func init() {
 }
 
 type reader struct {
-	anchors map[*yaml.Node]any // the values of anchored nodes, for their aliases
+	anchors map[*yaml.Node]any  // the values of anchored nodes, for their aliases
+	restore func(string) string // puts back the characters ParseYAML substituted
 }
 
 func (r reader) value(n *yaml.Node) (any, error) {
@@ -121,9 +145,9 @@ func (r reader) tagged(n *yaml.Node) (any, error) {
 	case n.Kind != yaml.ScalarNode:
 		return r.untagged(n)
 	case ok:
-		return resolveCore(n.Value, tests), nil
+		return resolveCore(r.restore(n.Value), tests), nil
 	}
-	return n.Value, nil // !!str, and the fallback for any other tag
+	return r.restore(n.Value), nil // !!str, and the fallback for any other tag
 }
 
 func (r reader) untagged(n *yaml.Node) (any, error) {
@@ -168,9 +192,9 @@ func (r reader) untagged(n *yaml.Node) (any, error) {
 		return a, nil
 	case yaml.ScalarNode:
 		if n.Style&(yaml.DoubleQuotedStyle|yaml.SingleQuotedStyle|yaml.LiteralStyle|yaml.FoldedStyle) != 0 {
-			return n.Value, nil
+			return r.restore(n.Value), nil
 		}
-		return resolveCore(n.Value, coreTests), nil
+		return resolveCore(r.restore(n.Value), coreTests), nil
 	}
 	return nil, fmt.Errorf("line %d: unexpected YAML node kind %v", n.Line, n.Kind)
 }

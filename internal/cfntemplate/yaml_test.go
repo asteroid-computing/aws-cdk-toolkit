@@ -94,6 +94,9 @@ func TestParseYAML(t *testing.T) {
 		{"<<: {a: 1}\nb: 2\n", `{"<<":{"a":1},"b":2}`},
 		{"- 1\n- [a, b]\n- {c: d}\n", `[1,["a","b"],{"c":"d"}]`},
 		{"\"\": empty\n? complex\n: v\n", `{"":"empty","complex":"v"}`},
+		// U+0085, U+2028 and U+2029 are ordinary characters, in every style, and alongside the escapes for them and a Private Use character
+		{"a: \"x\u0085y\"\nb: x\u2028y\nc: 'x\u2029y'\nd: |-\n  x\u2028y\ne: x\u0085y\n\"k\u2028\": v\n", "{\"a\":\"x\u0085y\",\"b\":\"x\u2028y\",\"c\":\"x\u2029y\",\"d\":\"x\u2028y\",\"e\":\"x\u0085y\",\"k\u2028\":\"v\"}"},
+		{"a: \"\\L\u2028\\N\u0085\ue000\"\n", "{\"a\":\"\u2028\u2028\u0085\u0085\ue000\"}"},
 	}
 	for _, tt := range tests {
 		v, err := ParseYAML([]byte(tt.in))
@@ -117,10 +120,6 @@ func TestParseYAMLErrors(t *testing.T) {
 		{"a: !!seq x\n", "can't have the tag !!seq"},
 		{"a: [\n", ""},
 		{`a: "\/"`, ""}, // upstream reads it as "/"
-		// upstream reads these as the characters they are, where the parser reads line breaks: U+0085 inside double quotes would silently become a space
-		{"a: \"x\u0085y\"\n", "U+0085"},
-		{"a: x\u2028y\n", "U+2028"},
-		{"a: 'x\u2029y'\n", "U+2029"},
 	}
 	for _, tt := range tests {
 		v, err := ParseYAML([]byte(tt.in))
@@ -130,7 +129,7 @@ func TestParseYAMLErrors(t *testing.T) {
 	}
 }
 
-// Every fixture template, and the corpus without the strings the parser can't read, read back as the values they were written from.
+// Every fixture template, and the corpus, read back as the values they were written from.
 func TestYAMLRoundTrip(t *testing.T) {
 	for name, b := range fixtures.Templates(t) {
 		if len(b) == 0 {
@@ -143,7 +142,7 @@ func TestYAMLRoundTrip(t *testing.T) {
 		t.Run(name, func(t *testing.T) { assertRoundTrip(t, v) })
 	}
 	t.Run("corpus", func(t *testing.T) {
-		corpus := withoutYAML11Breaks(readTemplate(t, "testdata/yaml-corpus.template.json")).(*Object)
+		corpus := readTemplate(t, "testdata/yaml-corpus.template.json")
 		r, _ := corpus.Get("Resources")
 		res, _ := r.(*Object).Get("R")
 		props, _ := res.(*Object).Get("Properties")
@@ -185,34 +184,6 @@ func assertRoundTrip(t *testing.T, v any) {
 	if got, _ := FormatJSON(back, ""); !bytes.Equal(got, want) {
 		t.Errorf("round trip differs:\n%s", firstDifference(got, want))
 	}
-}
-
-// withoutYAML11Breaks returns v without the members and elements holding a string with U+0085, U+2028 or U+2029.
-func withoutYAML11Breaks(v any) any {
-	held := func(v any) bool {
-		s, ok := v.(string)
-		return ok && strings.ContainsFunc(s, isYAML11Break)
-	}
-	switch v := v.(type) {
-	case []any:
-		var out []any
-		for _, e := range v {
-			if !held(e) {
-				out = append(out, withoutYAML11Breaks(e))
-			}
-		}
-		return out
-	case *Object:
-		out := &Object{}
-		for _, k := range v.Keys() {
-			e, _ := v.Get(k)
-			if !held(k) && !held(e) {
-				out.Set(k, withoutYAML11Breaks(e))
-			}
-		}
-		return out
-	}
-	return v
 }
 
 func readTemplate(t *testing.T, name string) *Object {
