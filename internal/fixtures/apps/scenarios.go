@@ -23,7 +23,10 @@ func init() {
 
 // crossStackReferences has a consumer stack that reads a producer stack's bucket name, so the consumer depends on the producer through an export.
 // The consumer's stack name differs from its construct ID.
+//
+// The reference strength is set to "strong", the default, because without it aws-cdk-lib warns, and the warning's stack trace holds the jsii runtime's temporary directories, which differ on every run.
 func crossStackReferences(app awscdk.App) {
+	app.Node().SetContext(jsii.String("@aws-cdk/core:defaultCrossStackReferences"), jsii.String("strong"))
 	producer := awscdk.NewStack(app, jsii.String("Producer"), &awscdk.StackProps{Env: env("us-east-1")})
 	bucket := awss3.NewBucket(producer, jsii.String("Bucket"), nil)
 	consumer := awscdk.NewStack(app, jsii.String("Consumer"), &awscdk.StackProps{
