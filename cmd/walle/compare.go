@@ -22,6 +22,7 @@ const lookupAppDir = "internal/fixtures/apps/lookups"
 // compareCmd groups the commands that compare the toolkit with the TypeScript CDK CLI against a real AWS account.
 type compareCmd struct {
 	Lookups compareLookupsCmd `cmd:"" help:"Synthesize the lookup fixture app with the CDK CLI and with the toolkit's context providers, against a real account, and compare the context values they find. Needs credentials, a bootstrapped region, and the CDK CLI and Node that mise.toml pins."`
+	Actions compareActionsCmd `cmd:"" help:"Run the CDK CLI's ls and synth and the toolkit's List and Synth on every fixture assembly, and compare what they report. Needs the CDK CLI and Node that mise.toml pins, but no AWS credentials."`
 }
 
 // compareLookupsCmd compares the context the CDK CLI and the toolkit look up for the lookup fixture app (Epic D's D.2-D6, and the comparison #28 and #32 wait for).
@@ -35,15 +36,9 @@ type compareLookupsCmd struct {
 }
 
 func (c *compareLookupsCmd) Run(r *repo) error {
-	// The reference is the CLI release built from the pinned upstream commit, which mise.toml pins, rather than whatever cdk is on the PATH.
-	// mise picks a version by the directory a command runs in, and the CLI runs in a temporary directory, so its path is resolved here, at the root.
-	cdk := "cdk"
-	if path, err := output(r.root, "mise", "which", "cdk"); err == nil {
-		cdk = strings.TrimSpace(path)
-	}
-	version, err := output(r.root, cdk, "--version")
-	if err != nil || !strings.HasPrefix(version, upstream.CLIVersion+" ") {
-		return fmt.Errorf("comparing needs the CDK CLI %s, which mise.toml pins; run mise install (found %q)", upstream.CLIVersion, strings.TrimSpace(version))
+	cdk, err := pinnedCDK(r)
+	if err != nil {
+		return err
 	}
 	region := c.Region
 	for _, k := range []string{"AWS_REGION", "AWS_DEFAULT_REGION"} {
@@ -115,6 +110,20 @@ func (c *compareLookupsCmd) Run(r *repo) error {
 	os.RemoveAll(work)
 	fmt.Fprintf(os.Stderr, "walle: the CLI and the toolkit found the same %d context values\n", keys)
 	return nil
+}
+
+// pinnedCDK returns the path of the CDK CLI that mise.toml pins, the release built from the pinned upstream commit, rather than whatever cdk is on the PATH.
+// mise picks a version by the directory a command runs in, and the comparisons run the CLI in temporary directories, so its path is resolved here, at the root.
+func pinnedCDK(r *repo) (string, error) {
+	cdk := "cdk"
+	if path, err := output(r.root, "mise", "which", "cdk"); err == nil {
+		cdk = strings.TrimSpace(path)
+	}
+	version, err := output(r.root, cdk, "--version")
+	if err != nil || !strings.HasPrefix(version, upstream.CLIVersion+" ") {
+		return "", fmt.Errorf("comparing needs the CDK CLI %s, which mise.toml pins; run mise install (found %q)", upstream.CLIVersion, strings.TrimSpace(version))
+	}
+	return cdk, nil
 }
 
 // compareContext compares two context files, the CLI's and the toolkit's, and describes each key they differ on.

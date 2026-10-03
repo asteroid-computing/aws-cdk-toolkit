@@ -6,7 +6,7 @@ import "github.com/asteroid-computing/aws-cdk-toolkit/iohost"
 
 // SpanSynthAssembly is upstream's SYNTH_ASSEMBLY span, "Synthesis".
 // It starts with CDK_TOOLKIT_I1001 and ends with CDK_TOOLKIT_I1000.
-var SpanSynthAssembly = SpanDef[any, iohost.Operation]{Name: "Synthesis", Start: iohost.ToolkitI1001, End: iohost.ToolkitI1000}
+var SpanSynthAssembly = SpanDef[iohost.StackSelectionDetails, iohost.Operation]{Name: "Synthesis", Start: iohost.ToolkitI1001, End: iohost.ToolkitI1000}
 
 // SpanDeployStack is upstream's DEPLOY_STACK span, "Deployment".
 // It starts with CDK_TOOLKIT_I5100 and ends with CDK_TOOLKIT_I5001.
@@ -19,12 +19,12 @@ var SpanRollbackStack = SpanDef[any, iohost.SpanEnd]{Name: "Rollback", Start: io
 // SpanDiffStack is upstream's DIFF_STACK span, "Diff".
 // It starts with CDK_TOOLKIT_I4000 and ends with CDK_TOOLKIT_I4001.
 // Its start code is shared with SpanDriftApp, as upstream's is.
-var SpanDiffStack = SpanDef[any, any]{Name: "Diff", Start: iohost.ToolkitI4000, End: iohost.ToolkitI4001}
+var SpanDiffStack = SpanDef[iohost.StackSelectionDetails, any]{Name: "Diff", Start: iohost.ToolkitI4000, End: iohost.ToolkitI4001}
 
 // SpanDriftApp is upstream's DRIFT_APP span, "Drift".
 // It starts with CDK_TOOLKIT_I4000 and ends with CDK_TOOLKIT_I4592.
 // Its start code is shared with SpanDiffStack, as upstream's is.
-var SpanDriftApp = SpanDef[any, iohost.SpanEnd]{Name: "Drift", Start: iohost.ToolkitI4000, End: iohost.ToolkitI4592}
+var SpanDriftApp = SpanDef[iohost.StackSelectionDetails, iohost.SpanEnd]{Name: "Drift", Start: iohost.ToolkitI4000, End: iohost.ToolkitI4592}
 
 // SpanDestroyStack is upstream's DESTROY_STACK span, "Destroy".
 // It starts with CDK_TOOLKIT_I7100 and ends with CDK_TOOLKIT_I7001.

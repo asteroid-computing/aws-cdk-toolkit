@@ -17,8 +17,8 @@ var ToolkitI1000 = Code[Operation]{ID: "CDK_TOOLKIT_I1000", Level: LevelInfo, De
 // ToolkitI1001 is CDK_TOOLKIT_I1001: Cloud Assembly synthesis is starting
 //
 // It is sent at trace level.
-// Its payload is upstream's StackSelectionDetails, which is not ported yet, so Data is untyped.
-var ToolkitI1001 = Code[any]{ID: "CDK_TOOLKIT_I1001", Level: LevelTrace, Description: "Cloud Assembly synthesis is starting"}
+// Its payload is [StackSelectionDetails].
+var ToolkitI1001 = Code[StackSelectionDetails]{ID: "CDK_TOOLKIT_I1001", Level: LevelTrace, Description: "Cloud Assembly synthesis is starting"}
 
 // ToolkitI1002 is CDK_TOOLKIT_I1002: Stacks added to the selection because they are dependencies of the selected stacks (upstream expansion)
 //
@@ -35,20 +35,20 @@ var ToolkitI1003 = Code[any]{ID: "CDK_TOOLKIT_I1003", Level: LevelInfo, Descript
 // ToolkitI1901 is CDK_TOOLKIT_I1901: Provides stack data
 //
 // It is sent at result level.
-// Its payload is upstream's StackAndAssemblyData, which is not ported yet, so Data is untyped.
-var ToolkitI1901 = Code[any]{ID: "CDK_TOOLKIT_I1901", Level: LevelResult, Description: "Provides stack data"}
+// Its payload is [StackAndAssemblyData].
+var ToolkitI1901 = Code[StackAndAssemblyData]{ID: "CDK_TOOLKIT_I1901", Level: LevelResult, Description: "Provides stack data"}
 
 // ToolkitI1902 is CDK_TOOLKIT_I1902: Successfully deployed stacks
 //
 // It is sent at result level.
-// Its payload is upstream's AssemblyData, which is not ported yet, so Data is untyped.
-var ToolkitI1902 = Code[any]{ID: "CDK_TOOLKIT_I1902", Level: LevelResult, Description: "Successfully deployed stacks"}
+// Its payload is [AssemblyData].
+var ToolkitI1902 = Code[AssemblyData]{ID: "CDK_TOOLKIT_I1902", Level: LevelResult, Description: "Successfully deployed stacks"}
 
 // ToolkitI2901 is CDK_TOOLKIT_I2901: Provides details on the selected stacks and their dependencies
 //
 // It is sent at result level.
-// Its payload is upstream's StackDetailsPayload, which is not ported yet, so Data is untyped.
-var ToolkitI2901 = Code[any]{ID: "CDK_TOOLKIT_I2901", Level: LevelResult, Description: "Provides details on the selected stacks and their dependencies"}
+// Its payload is [StackDetailsPayload].
+var ToolkitI2901 = Code[StackDetailsPayload]{ID: "CDK_TOOLKIT_I2901", Level: LevelResult, Description: "Provides details on the selected stacks and their dependencies"}
 
 // ToolkitI3100 is CDK_TOOLKIT_I3100: Confirm the import of a specific resource
 //
@@ -71,8 +71,8 @@ var ToolkitE3900 = Code[ErrorPayload]{ID: "CDK_TOOLKIT_E3900", Level: LevelError
 // ToolkitI4000 is CDK_TOOLKIT_I4000: Diff stacks is starting
 //
 // It is sent at trace level.
-// Its payload is upstream's StackSelectionDetails, which is not ported yet, so Data is untyped.
-var ToolkitI4000 = Code[any]{ID: "CDK_TOOLKIT_I4000", Level: LevelTrace, Description: "Diff stacks is starting"}
+// Its payload is [StackSelectionDetails].
+var ToolkitI4000 = Code[StackSelectionDetails]{ID: "CDK_TOOLKIT_I4000", Level: LevelTrace, Description: "Diff stacks is starting"}
 
 // ToolkitI4001 is CDK_TOOLKIT_I4001: Output of the diff command
 //
@@ -89,8 +89,8 @@ var ToolkitI4002 = Code[any]{ID: "CDK_TOOLKIT_I4002", Level: LevelResult, Descri
 // ToolkitI4500 is CDK_TOOLKIT_I4500: Drift detection is starting
 //
 // It is sent at trace level.
-// Its payload is upstream's StackSelectionDetails, which is not ported yet, so Data is untyped.
-var ToolkitI4500 = Code[any]{ID: "CDK_TOOLKIT_I4500", Level: LevelTrace, Description: "Drift detection is starting"}
+// Its payload is [StackSelectionDetails].
+var ToolkitI4500 = Code[StackSelectionDetails]{ID: "CDK_TOOLKIT_I4500", Level: LevelTrace, Description: "Drift detection is starting"}
 
 // ToolkitI4592 is CDK_TOOLKIT_I4592: Results of the drift
 //

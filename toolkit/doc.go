@@ -1,6 +1,6 @@
 // Package toolkit synthesizes, diffs, deploys and destroys AWS CDK apps: a Go port of @aws-cdk/toolkit-lib.
 //
-// The package is being built.
+// The package is being built: [Toolkit.Synth] and [Toolkit.List] are its first actions.
 // Its design, and how it maps upstream's TypeScript API into Go, are recorded in docs/getting-started/adr-0001-port-toolkit-lib-to-go.md.
 //
 // # Toolkit
@@ -17,6 +17,9 @@
 //
 //   - A Toolkit holds nothing that needs releasing, so it has no Close, and it is safe for concurrent use.
 //   - A Source is a value that can be shared and used again; each action produces its assembly afresh.
+//   - Every action closes the assembly it produced before returning, failed or not, except [Toolkit.Synth], which returns it for the caller to close.
+//   - The [*Assembly] that Synth returns is itself a Source, so other actions can work on it without synthesizing again.
+//     They borrow it and never close it; closing it while an action is using it is a bug in the caller.
 //   - The toolkit never closes or reconfigures the caller's host.
 //   - Cancelling an action's context stops the action, and its cleanup, such as releasing locks and removing temporary directories, still runs.
 //

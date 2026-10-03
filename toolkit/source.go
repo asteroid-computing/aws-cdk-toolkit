@@ -2,7 +2,10 @@ package toolkit
 
 import (
 	"context"
+	"fmt"
+	"sync/atomic"
 
+	"github.com/asteroid-computing/aws-cdk-toolkit/cdkerr"
 	"github.com/asteroid-computing/aws-cdk-toolkit/cloudassembly"
 	"github.com/asteroid-computing/aws-cdk-toolkit/internal/awsauth"
 	"github.com/asteroid-computing/aws-cdk-toolkit/internal/contextprovider"
@@ -11,7 +14,7 @@ import (
 )
 
 // Source produces the cloud assembly an action works on: upstream's ICloudAssemblySource.
-// Make one with [FromAssemblyDirectory], [FromCdkApp] or [FromAssemblyBuilder].
+// Make one with [FromAssemblyDirectory], [FromCdkApp] or [FromAssemblyBuilder]; the [*Assembly] that [Toolkit.Synth] returns is one too.
 //
 // Its one method is unexported, so code outside this package cannot implement it; a source of one's own is a builder.
 type Source interface {
@@ -29,12 +32,17 @@ type services struct {
 	aws func(ctx context.Context) (*awsauth.Provider, error)
 }
 
-// Assembly is a cloud assembly a [Source] produced.
+// Assembly is a cloud assembly a [Source] produced, which [Toolkit.Synth] returns: upstream's CachedCloudAssembly.
 // It holds a read lock on its directory, so that nothing synthesizes into the directory while it is in use, until Close.
+//
+// An Assembly is itself a Source, so other actions can work on what Synth produced without synthesizing again.
+// Those actions borrow it: they never close it, and closing it while one is using it is a bug in the caller.
+// An action given an Assembly that is already closed fails.
 type Assembly struct {
 	*cloudassembly.Assembly
 
-	a *synth.Assembly
+	a      *synth.Assembly // nil for a borrowed view, whose Close does nothing
+	closed atomic.Bool
 }
 
 func newAssembly(a *synth.Assembly) *Assembly {
@@ -44,7 +52,19 @@ func newAssembly(a *synth.Assembly) *Assembly {
 // Close releases the assembly's lock, and removes its directory if it was a temporary one.
 // Closing again does nothing.
 func (a *Assembly) Close() error {
+	if a.a == nil {
+		return nil
+	}
+	a.closed.Store(true)
 	return a.a.Close()
+}
+
+// produce lends a view of the assembly whose Close does nothing, as upstream's BorrowedAssembly.
+func (a *Assembly) produce(context.Context, services) (*Assembly, error) {
+	if a.closed.Load() {
+		return nil, &cdkerr.Error{Kind: cdkerr.KindToolkit, Msg: fmt.Sprintf("the cloud assembly in %s is closed", a.Dir)}
+	}
+	return &Assembly{Assembly: a.Assembly}, nil
 }
 
 // AssemblyDirectoryOptions are the options for [FromAssemblyDirectory].
@@ -78,9 +98,9 @@ func (s directorySource) produce(ctx context.Context, sv services) (*Assembly, e
 	return newAssembly(a), nil
 }
 
-// SynthOptions are the settings an app is synthesized with, which reach it through context and environment variables: upstream's AppSynthOptions.
+// AppSynthOptions are the settings an app is synthesized with, which reach it through context and environment variables: upstream's AppSynthOptions.
 // The zero value is upstream's default.
-type SynthOptions struct {
+type AppSynthOptions struct {
 	// Debug sets CDK_DEBUG, so the app records more, such as the stack traces that created tokens, and runs slower.
 	// It also sets JSII_HOST_STACK_TRACES=1, unless the app's environment sets it already.
 	Debug bool
@@ -104,7 +124,7 @@ type SynthOptions struct {
 	BundlingStacks []string
 }
 
-func (o SynthOptions) internal() synth.SynthOptions {
+func (o AppSynthOptions) internal() synth.SynthOptions {
 	return synth.SynthOptions(o)
 }
 
@@ -141,7 +161,7 @@ type CdkAppOptions struct {
 	// SkipVersionCheck loads an assembly whose schema version is newer than this module reads.
 	SkipVersionCheck bool
 
-	Synth SynthOptions
+	Synth AppSynthOptions
 }
 
 // FromCdkApp returns a source that synthesizes the CDK app the command app runs, such as "go run ." or cdk.json's "app": upstream's fromCdkApp.
@@ -233,7 +253,7 @@ type AssemblyBuilderOptions struct {
 	// SkipVersionCheck loads an assembly whose schema version is newer than this module reads.
 	SkipVersionCheck bool
 
-	Synth SynthOptions
+	Synth AppSynthOptions
 }
 
 // FromAssemblyBuilder returns a source that synthesizes an app in process by calling builder: upstream's fromAssemblyBuilder.

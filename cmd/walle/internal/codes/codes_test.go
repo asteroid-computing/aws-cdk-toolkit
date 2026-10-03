@@ -102,9 +102,6 @@ func TestParseRejectsTheUnexpected(t *testing.T) {
 }
 
 func TestGenerateTypesMappedPayloads(t *testing.T) {
-	payloads["StackSelectionDetails"] = "StackSelectionDetails"
-	defer delete(payloads, "StackSelectionDetails")
-
 	files, err := Files(snapshot(t), "aws/aws-cdk-cli", "abc123")
 	if err != nil {
 		t.Fatal(err)
@@ -202,9 +199,9 @@ func TestGenerateSpans(t *testing.T) {
 	src := string(files[SpansPath])
 	for _, want := range []string{
 		"package iohelper\n",
-		"var SpanSynthAssembly = SpanDef[any, iohost.Operation]{Name: \"Synthesis\", Start: iohost.ToolkitI1001, End: iohost.ToolkitI1000}",
+		"var SpanSynthAssembly = SpanDef[iohost.StackSelectionDetails, iohost.Operation]{Name: \"Synthesis\", Start: iohost.ToolkitI1001, End: iohost.ToolkitI1000}",
 		"var SpanDeployStack = SpanDef[any, iohost.SpanEnd]{",
-		"// Its start code is shared with SpanDiffStack, as upstream's is.\nvar SpanDriftApp = SpanDef[any, iohost.SpanEnd]{Name: \"Drift\", Start: iohost.ToolkitI4000, End: iohost.ToolkitI4592}",
+		"// Its start code is shared with SpanDiffStack, as upstream's is.\nvar SpanDriftApp = SpanDef[iohost.StackSelectionDetails, iohost.SpanEnd]{Name: \"Drift\", Start: iohost.ToolkitI4000, End: iohost.ToolkitI4592}",
 		"var SpanHotswap = SpanDef[any, any]{Name: \"hotswap-deployment\",",
 	} {
 		if !strings.Contains(src, want) {
