@@ -51,34 +51,34 @@ const (
 
 func TestCCAPIGetResource(t *testing.T) {
 	f := newAWSFake(t)
-	f.on("GetResource", ccGet(ccDescription{"my-db-instance-1", `{"DBInstanceArn":"arn:aws:rds:us-east-1:123456789012:db:test-instance-1","StorageEncrypted":"true"}`}))
+	f.On("GetResource", ccGet(ccDescription{"my-db-instance-1", `{"DBInstanceArn":"arn:aws:rds:us-east-1:123456789012:db:test-instance-1","StorageEncrypted":"true"}`}))
 	f.wantValue(ccAPIProvider{}, `{"account":"123456789012","region":"us-east-1","typeName":"AWS::RDS::DBInstance","exactIdentifier":"my-db-instance-1","propertiesToReturn":["DBInstanceArn","StorageEncrypted"]}`,
 		`[{"DBInstanceArn":"arn:aws:rds:us-east-1:123456789012:db:test-instance-1","StorageEncrypted":"true","Identifier":"my-db-instance-1"}]`)
 	var req struct{ TypeName, Identifier string }
-	if err := json.Unmarshal([]byte(f.callsTo("GetResource")[0].body), &req); err != nil || req.TypeName != "AWS::RDS::DBInstance" || req.Identifier != "my-db-instance-1" {
-		t.Errorf("request = %s", f.callsTo("GetResource")[0].body)
+	if err := json.Unmarshal([]byte(f.CallsTo("GetResource")[0].Body), &req); err != nil || req.TypeName != "AWS::RDS::DBInstance" || req.Identifier != "my-db-instance-1" {
+		t.Errorf("request = %s", f.CallsTo("GetResource")[0].Body)
 	}
 
 	const props = `{"typeName":"AWS::RDS::DBInstance","exactIdentifier":"bad-identifier","propertiesToReturn":["DBInstanceArn"]}`
-	f.on("GetResource", `{}`)
+	f.On("GetResource", `{}`)
 	_, err := f.value(ccAPIProvider{}, props)
 	wantMessage(t, err, "EmptyResponse", "Unexpected CloudControl API behavior: returned empty response")
 
-	f.onError("GetResource", http.StatusBadRequest, otherError)
+	f.OnError("GetResource", http.StatusBadRequest, otherError)
 	_, err = f.value(ccAPIProvider{}, props)
 	wantMessage(t, err, "CloudControlGetFailed", "Encountered CC API error while getting AWS::RDS::DBInstance resource bad-identifier")
 	if err == nil || !regexp.MustCompile("Other error").MatchString(err.Error()) {
 		t.Errorf("error = %v, want the cause kept", err)
 	}
 
-	f.onError("GetResource", http.StatusBadRequest, notFound)
+	f.OnError("GetResource", http.StatusBadRequest, notFound)
 	_, err = f.value(ccAPIProvider{}, props)
 	wantMessage(t, err, cdkerr.CodeNoResultsFound, "No resource of type AWS::RDS::DBInstance with identifier: bad-identifier")
 }
 
 func TestCCAPIListResources(t *testing.T) {
 	f := newAWSFake(t)
-	f.on("ListResources", ccList("", rdsInstances...))
+	f.On("ListResources", ccList("", rdsInstances...))
 	f.wantValue(ccAPIProvider{}, `{"typeName":"AWS::RDS::DBInstance","propertyMatch":{"StorageEncrypted":"true"},"propertiesToReturn":["DBInstanceArn","StorageEncrypted","Endpoint.Port"]}`,
 		`[{"DBInstanceArn":"arn:aws:rds:us-east-1:123456789012:db:test-instance-1","StorageEncrypted":"true","Endpoint.Port":"5432","Identifier":"my-db-instance-1"},
 		{"DBInstanceArn":"arn:aws:rds:us-east-1:123456789012:db:test-instance-3","StorageEncrypted":"true","Endpoint.Port":"6000","Identifier":"my-db-instance-3"}]`)
@@ -87,8 +87,8 @@ func TestCCAPIListResources(t *testing.T) {
 		MaxResults    int
 		ResourceModel *string
 	}
-	if err := json.Unmarshal([]byte(f.callsTo("ListResources")[0].body), &req); err != nil || req.TypeName != "AWS::RDS::DBInstance" || req.MaxResults != 100 || req.ResourceModel != nil {
-		t.Errorf("request = %s", f.callsTo("ListResources")[0].body)
+	if err := json.Unmarshal([]byte(f.CallsTo("ListResources")[0].Body), &req); err != nil || req.TypeName != "AWS::RDS::DBInstance" || req.MaxResults != 100 || req.ResourceModel != nil {
+		t.Errorf("request = %s", f.CallsTo("ListResources")[0].Body)
 	}
 
 	// A nested property.
@@ -98,12 +98,12 @@ func TestCCAPIListResources(t *testing.T) {
 	// The resource model is sent as JSON.stringify writes it.
 	f.wantValue(ccAPIProvider{}, `{"typeName":"AWS::RDS::DBInstance","propertyMatch":{"StorageEncrypted":"false"},"propertiesToReturn":["DBInstanceArn"],"resourceModel":{"b": 1.0, "a": "x"}}`,
 		`[{"DBInstanceArn":"arn:aws:rds:us-east-1:123456789012:db:test-instance-2","Identifier":"my-db-instance-2"}]`)
-	calls := f.callsTo("ListResources")
-	if err := json.Unmarshal([]byte(calls[len(calls)-1].body), &req); err != nil || req.ResourceModel == nil || *req.ResourceModel != `{"b":1,"a":"x"}` {
-		t.Errorf("request = %s", calls[len(calls)-1].body)
+	calls := f.CallsTo("ListResources")
+	if err := json.Unmarshal([]byte(calls[len(calls)-1].Body), &req); err != nil || req.ResourceModel == nil || *req.ResourceModel != `{"b":1,"a":"x"}` {
+		t.Errorf("request = %s", calls[len(calls)-1].Body)
 	}
 
-	f.onError("ListResources", http.StatusBadRequest, otherError)
+	f.OnError("ListResources", http.StatusBadRequest, otherError)
 	_, err := f.value(ccAPIProvider{}, `{"typeName":"AWS::RDS::DBInstance","propertyMatch":{"StorageEncrypted":"true"},"propertiesToReturn":["DBInstanceArn"]}`)
 	wantMessage(t, err, "CloudControlListFailed", `Encountered CC API error while listing AWS::RDS::DBInstance resources matching {"StorageEncrypted":"true"}`)
 	if err == nil || !regexp.MustCompile("Other error").MatchString(err.Error()) {
@@ -113,12 +113,12 @@ func TestCCAPIListResources(t *testing.T) {
 
 func TestCCAPIPaging(t *testing.T) {
 	f := newAWSFake(t)
-	f.on("ListResources", ccList("next-token", prefixLists[:2]...), ccList("", prefixLists[2]))
+	f.On("ListResources", ccList("next-token", prefixLists[:2]...), ccList("", prefixLists[2]))
 	f.wantValue(ccAPIProvider{}, `{"typeName":"AWS::EC2::PrefixList","propertiesToReturn":["PrefixListId"],"propertyMatch":{}}`,
 		`[{"PrefixListId":"pl-xxxx","Identifier":"pl-xxxx"},{"PrefixListId":"pl-yyyy","Identifier":"pl-yyyy"},{"PrefixListId":"pl-zzzz","Identifier":"pl-zzzz"}]`)
-	calls := f.callsTo("ListResources")
+	calls := f.CallsTo("ListResources")
 	var req struct{ NextToken string }
-	if len(calls) != 2 || json.Unmarshal([]byte(calls[1].body), &req) != nil || req.NextToken != "next-token" {
+	if len(calls) != 2 || json.Unmarshal([]byte(calls[1].Body), &req) != nil || req.NextToken != "next-token" {
 		t.Errorf("ListResources calls = %+v", calls)
 	}
 }
@@ -133,28 +133,28 @@ func TestCCAPIExpectedMatchCount(t *testing.T) {
 	}
 	for _, count := range []string{"", "any", "at-most-one"} {
 		f := newAWSFake(t)
-		f.on("ListResources", ccList("", prefixLists...))
+		f.On("ListResources", ccList("", prefixLists...))
 		f.wantValue(ccAPIProvider{}, query("name3", count), `[]`)
 	}
 	for _, count := range []string{"at-least-one", "exactly-one"} {
 		f := newAWSFake(t)
-		f.on("ListResources", ccList("", prefixLists...))
+		f.On("ListResources", ccList("", prefixLists...))
 		_, err := f.value(ccAPIProvider{}, query("name3", count))
 		wantError(t, err, cdkerr.CodeNoResultsFound, `^Could not find any resources matching \{"PrefixListName":"name3"\}; expected `)
 	}
 	for _, count := range []string{"at-most-one", "exactly-one"} {
 		f := newAWSFake(t)
-		f.on("ListResources", ccList("", prefixLists...))
+		f.On("ListResources", ccList("", prefixLists...))
 		_, err := f.value(ccAPIProvider{}, query("name1", count))
 		wantError(t, err, "TooManyMatches", `^Found 2 resources matching \{"PrefixListName":"name1"\}; expected (at most|exactly) one\. Please narrow the search criteria$`)
 
 		// More pages to come make it "at least".
-		f.on("ListResources", ccList("more", prefixLists...))
+		f.On("ListResources", ccList("more", prefixLists...))
 		_, err = f.value(ccAPIProvider{}, query("name1", count))
 		wantError(t, err, "TooManyMatches", `^Found at least 2 resources`)
 	}
 	f := newAWSFake(t)
-	f.on("ListResources", ccList("", prefixLists...))
+	f.On("ListResources", ccList("", prefixLists...))
 	f.wantValue(ccAPIProvider{}, query("name1", "at-least-one"), `[{"PrefixListId":"pl-xxxx","Identifier":"pl-xxxx"},{"PrefixListId":"pl-yyyy","Identifier":"pl-yyyy"}]`)
 }
 
@@ -170,8 +170,8 @@ func TestCCAPIQueryErrors(t *testing.T) {
 	wantError(t, err, "InvalidDummyValue", `^Provider protocol error: dummyValue must be an array of objects \(got \{"DBInstanceArn":"arn"\}\)$`)
 	_, err = f.value(ccAPIProvider{}, `{"typeName":"AWS::RDS::DBInstance","exactIdentifier":"x","propertiesToReturn":["DBInstanceArn"],"ignoreErrorOnMissingContext":true,"dummyValue":["not an object"]}`)
 	wantError(t, err, "InvalidDummyValue", "dummyValue must be an array of objects")
-	if len(f.calls) != 0 {
-		t.Errorf("a malformed query called AWS: %+v", f.calls)
+	if calls := append(f.CallsTo("GetResource"), f.CallsTo("ListResources")...); len(calls) != 0 {
+		t.Errorf("a malformed query called AWS: %+v", calls)
 	}
 }
 
@@ -181,7 +181,7 @@ func TestCCAPIDummyValue(t *testing.T) {
 		return `{"typeName":"AWS::RDS::DBInstance","exactIdentifier":"bad-identifier","propertiesToReturn":["DBInstanceArn","StorageEncrypted"]` + ignore + `,"dummyValue":` + dummy + `}`
 	}
 	f := newAWSFake(t)
-	f.onError("GetResource", http.StatusBadRequest, notFound)
+	f.OnError("GetResource", http.StatusBadRequest, notFound)
 	f.wantValue(ccAPIProvider{}, get(`,"ignoreErrorOnMissingContext":true`), dummy)
 	for _, ignore := range []string{"", `,"ignoreErrorOnMissingContext":false`} {
 		_, err := f.value(ccAPIProvider{}, get(ignore))
@@ -189,20 +189,20 @@ func TestCCAPIDummyValue(t *testing.T) {
 	}
 
 	// Other errors are not suppressed.
-	f.onError("GetResource", http.StatusBadRequest, otherError)
+	f.OnError("GetResource", http.StatusBadRequest, otherError)
 	_, err := f.value(ccAPIProvider{}, get(`,"ignoreErrorOnMissingContext":true`))
 	wantError(t, err, "CloudControlGetFailed", "")
-	f.onError("ListResources", http.StatusBadRequest, otherError)
+	f.OnError("ListResources", http.StatusBadRequest, otherError)
 	_, err = f.value(ccAPIProvider{}, `{"typeName":"AWS::RDS::DBInstance","propertyMatch":{"StorageEncrypted":"true"},"propertiesToReturn":["DBInstanceArn"],"ignoreErrorOnMissingContext":true,"dummyValue":`+dummy+`}`)
 	wantMessage(t, err, "CloudControlListFailed", `Encountered CC API error while listing AWS::RDS::DBInstance resources matching {"StorageEncrypted":"true"}`)
 
 	// No matches give the dummy value only when the expected count needs one, and too many matches are never suppressed.
 	const indifferent = `{"account":"123456789012","region":"us-east-1","typeName":"AWS::RDS::DBInstance","propertyMatch":{},"propertiesToReturn":["Index"],"ignoreErrorOnMissingContext":true,"dummyValue":[{"Dummy":true}]`
 	for _, count := range []string{"at-least-one", "exactly-one"} {
-		f.on("ListResources", ccList(""))
+		f.On("ListResources", ccList(""))
 		f.wantValue(ccAPIProvider{}, indifferent+`,"expectedMatchCount":"`+count+`"}`, `[{"Dummy":true}]`)
 	}
-	f.on("ListResources", ccList("", ccDescription{Properties: `{"Index":1}`}, ccDescription{Properties: `{"Index":2}`}))
+	f.On("ListResources", ccList("", ccDescription{Properties: `{"Index":1}`}, ccDescription{Properties: `{"Index":2}`}))
 	_, err = f.value(ccAPIProvider{}, indifferent+`,"expectedMatchCount":"at-most-one"}`)
 	wantError(t, err, "TooManyMatches", "^Found 2 resources matching")
 }
@@ -210,14 +210,14 @@ func TestCCAPIDummyValue(t *testing.T) {
 // Unlike upstream, which fails the lookup, a resource without a property the query matches on does not match.
 func TestCCAPIMissingMatchProperty(t *testing.T) {
 	f := newAWSFake(t)
-	f.on("ListResources", ccList("", ccDescription{"a", `{"Name":"x"}`}, ccDescription{"b", `{"Name":"x","Tag":{"Env":"prod"}}`}, ccDescription{"c", `{"Name":"x","Tag":null}`}))
+	f.On("ListResources", ccList("", ccDescription{"a", `{"Name":"x"}`}, ccDescription{"b", `{"Name":"x","Tag":{"Env":"prod"}}`}, ccDescription{"c", `{"Name":"x","Tag":null}`}))
 	f.wantValue(ccAPIProvider{}, `{"typeName":"T","propertyMatch":{"Tag.Env":"prod"},"propertiesToReturn":["Name"]}`, `[{"Name":"x","Identifier":"b"}]`)
 }
 
 // Matching is JavaScript's ===: numbers by value, no conversion between types, and objects never equal.
 func TestCCAPIStrictEquality(t *testing.T) {
 	f := newAWSFake(t)
-	f.on("ListResources", ccList("", ccDescription{"num", `{"V":1}`}, ccDescription{"str", `{"V":"1"}`}, ccDescription{"obj", `{"V":{}}`}, ccDescription{"null", `{"V":null}`}))
+	f.On("ListResources", ccList("", ccDescription{"num", `{"V":1}`}, ccDescription{"str", `{"V":"1"}`}, ccDescription{"obj", `{"V":{}}`}, ccDescription{"null", `{"V":null}`}))
 	f.wantValue(ccAPIProvider{}, `{"typeName":"T","propertyMatch":{"V":1.0},"propertiesToReturn":[]}`, `[{"Identifier":"num"}]`)
 	f.wantValue(ccAPIProvider{}, `{"typeName":"T","propertyMatch":{"V":"1"},"propertiesToReturn":[]}`, `[{"Identifier":"str"}]`)
 	f.wantValue(ccAPIProvider{}, `{"typeName":"T","propertyMatch":{"V":{}},"propertiesToReturn":[]}`, `[]`)
@@ -227,7 +227,7 @@ func TestCCAPIStrictEquality(t *testing.T) {
 // A property to return that a resource lacks fails the lookup, as upstream's does; a resource without an identifier gets upstream's placeholder.
 func TestCCAPIResultObjects(t *testing.T) {
 	f := newAWSFake(t)
-	f.on("ListResources", ccList("", ccDescription{Properties: `{"A":{"B":[10,20]}}`}))
+	f.On("ListResources", ccList("", ccDescription{Properties: `{"A":{"B":[10,20]}}`}))
 	f.wantValue(ccAPIProvider{}, `{"typeName":"T","propertyMatch":{},"propertiesToReturn":["A.B.1","A"]}`, `[{"A.B.1":20,"A":{"B":[10,20]},"Identifier":"*MISSING*"}]`)
 	_, err := f.value(ccAPIProvider{}, `{"typeName":"T","propertyMatch":{},"propertiesToReturn":["A.C"]}`)
 	if e, ok := errors.AsType[*cdkerr.Error](err); !ok || e.Msg != "Cannot read field A.C. C is not found." {

@@ -11,6 +11,7 @@ import (
 
 	"github.com/asteroid-computing/aws-cdk-toolkit/cdkerr"
 	"github.com/asteroid-computing/aws-cdk-toolkit/cloudassembly"
+	"github.com/asteroid-computing/aws-cdk-toolkit/internal/awsfake"
 	"github.com/asteroid-computing/aws-cdk-toolkit/internal/iohelper"
 	"github.com/asteroid-computing/aws-cdk-toolkit/iohost"
 	"github.com/asteroid-computing/aws-cdk-toolkit/toolkittest"
@@ -56,7 +57,7 @@ func TestQueryKeepsMemberOrder(t *testing.T) {
 // The dispatch hands a provider the query's lookup role, its ARN resolved, and without AWS access a provider's lookup fails.
 func TestLookupRole(t *testing.T) {
 	f := newAWSFake(t)
-	f.on("GetParameter", `{"Parameter": {"Value": "bar"}}`)
+	f.On("GetParameter", `{"Parameter": {"Value": "bar"}}`)
 	m := cloudassembly.MissingContext{Key: "k", Provider: cloudassembly.ContextProviderSSMParameter, Props: []byte(`{"account": "1234", "region": "us-east-1", "parameterName": "foo", "lookupRoleArn": "arn:${AWS::Partition}:iam::1234:role/lookup", "lookupRoleExternalId": "ext", "assumeRoleAdditionalOptions": {"Tags": []}}`)}
 	io := iohelper.New(&toolkittest.Recorder{}, iohost.ActionSynth)
 	updates, err := ProvideValues(t.Context(), io, []cloudassembly.MissingContext{m}, Options{Providers: Builtin(), AWS: f})
@@ -81,14 +82,14 @@ func TestLookupRole(t *testing.T) {
 
 func TestSSM(t *testing.T) {
 	f := newAWSFake(t)
-	f.on("GetParameter", `{"Parameter": {"Value": "bar"}}`)
+	f.On("GetParameter", `{"Parameter": {"Value": "bar"}}`)
 	f.wantValue(ssmProvider{}, `{"account": "1234", "region": "us-east-1", "parameterName": "foo"}`, `"bar"`)
 	var req struct{ Name string }
-	if err := json.Unmarshal([]byte(f.callsTo("GetParameter")[0].body), &req); err != nil || req.Name != "foo" {
-		t.Errorf("request = %s", f.callsTo("GetParameter")[0].body)
+	if err := json.Unmarshal([]byte(f.CallsTo("GetParameter")[0].Body), &req); err != nil || req.Name != "foo" {
+		t.Errorf("request = %s", f.CallsTo("GetParameter")[0].Body)
 	}
 
-	f.onError("GetParameter", http.StatusBadRequest, `{"__type": "ParameterNotFound", "message": "Parameter not found"}`)
+	f.OnError("GetParameter", http.StatusBadRequest, `{"__type": "ParameterNotFound", "message": "Parameter not found"}`)
 	_, err := f.value(ssmProvider{}, `{"account": "1234", "region": "us-east-1", "parameterName": "foo"}`)
 	wantError(t, err, "SsmParameterNotFound", "^SSM parameter not available in account 123456789012, region us-east-1: foo$")
 
@@ -98,7 +99,7 @@ func TestSSM(t *testing.T) {
 	wantError(t, err, "SsmParameterNotFound", "")
 
 	// Other errors are passed on.
-	f.onError("GetParameter", http.StatusBadRequest, `{"__type": "AccessDeniedException", "message": "denied"}`)
+	f.OnError("GetParameter", http.StatusBadRequest, `{"__type": "AccessDeniedException", "message": "denied"}`)
 	if _, err := f.value(ssmProvider{}, `{"account": "1234", "region": "us-east-1", "parameterName": "foo"}`); err == nil || !regexp.MustCompile("denied").MatchString(err.Error()) {
 		t.Errorf("access denied: error = %v", err)
 	}
@@ -119,10 +120,10 @@ type azXML struct {
 
 func TestAvailabilityZones(t *testing.T) {
 	f := newAWSFake(t)
-	f.on("DescribeAvailabilityZones", xmlBody(azsXML{}))
+	f.On("DescribeAvailabilityZones", awsfake.XMLBody(azsXML{}))
 	f.wantValue(azProvider{}, `{"account": "1234", "region": "asdf"}`, `[]`)
 
-	f.on("DescribeAvailabilityZones", xmlBody(azsXML{Zones: []azXML{{"us-east-1a", "available"}, {"us-east-1b", "impaired"}, {"", "available"}, {"us-east-1c", "available"}}}))
+	f.On("DescribeAvailabilityZones", awsfake.XMLBody(azsXML{Zones: []azXML{{"us-east-1a", "available"}, {"us-east-1b", "impaired"}, {"", "available"}, {"us-east-1c", "available"}}}))
 	f.wantValue(azProvider{}, `{"account": "1234", "region": "asdf"}`, `["us-east-1a", "us-east-1c"]`)
 }
 
@@ -139,18 +140,18 @@ type imageXML struct {
 
 func TestAMI(t *testing.T) {
 	f := newAWSFake(t)
-	f.on("DescribeImages", xmlBody(imagesXML{Images: []imageXML{{ImageID: "ami-1234"}}}))
+	f.On("DescribeImages", awsfake.XMLBody(imagesXML{Images: []imageXML{{ImageID: "ami-1234"}}}))
 	f.wantValue(amiProvider{}, `{"account": "1234", "region": "asdf", "owners": ["some-owner"], "filters": {"some-filter": ["filtered"]}}`, `"ami-1234"`)
-	wantParams(t, f.callsTo("DescribeImages")[0], map[string]string{"Owner.1": "some-owner", "Filter.1.Name": "some-filter", "Filter.1.Value.1": "filtered"})
+	awsfake.WantParams(t, f.CallsTo("DescribeImages")[0], map[string]string{"Owner.1": "some-owner", "Filter.1.Name": "some-filter", "Filter.1.Value.1": "filtered"})
 
 	// The newest image wins, across pages.
-	f.on("DescribeImages",
-		xmlBody(imagesXML{Images: []imageXML{{"ami-1234", "2016-06-22T08:39:59.000Z"}, {"ami-0000", ""}}, NextToken: "page2"}),
-		xmlBody(imagesXML{Images: []imageXML{{"ami-5678", "2019-06-22T08:39:59.000Z"}, {"ami-9999", "2017-01-01T00:00:00.000Z"}}}),
+	f.On("DescribeImages",
+		awsfake.XMLBody(imagesXML{Images: []imageXML{{"ami-1234", "2016-06-22T08:39:59.000Z"}, {"ami-0000", ""}}, NextToken: "page2"}),
+		awsfake.XMLBody(imagesXML{Images: []imageXML{{"ami-5678", "2019-06-22T08:39:59.000Z"}, {"ami-9999", "2017-01-01T00:00:00.000Z"}}}),
 	)
 	f.wantValue(amiProvider{}, `{"account": "1234", "region": "asdf", "filters": {}}`, `"ami-5678"`)
 
-	f.on("DescribeImages", xmlBody(imagesXML{}))
+	f.On("DescribeImages", awsfake.XMLBody(imagesXML{}))
 	_, err := f.value(amiProvider{}, `{"account": "1234", "region": "asdf", "filters": {}}`)
 	wantError(t, err, "AmiNotFound", "^No AMI found that matched the search criteria$")
 }
@@ -178,32 +179,32 @@ type getZoneXML struct {
 }
 
 func zones(z ...zoneXML) string {
-	return xmlBody(zonesByNameXML{Zones: z, MaxItems: 100})
+	return awsfake.XMLBody(zonesByNameXML{Zones: z, MaxItems: 100})
 }
 
 var yes = true
 
 func TestHostedZone(t *testing.T) {
 	f := newAWSFake(t)
-	f.on("ListHostedZonesByName", zones(zoneXML{"foo", "example.com.", "xyz", nil}))
+	f.On("ListHostedZonesByName", zones(zoneXML{"foo", "example.com.", "xyz", nil}))
 	f.wantValue(hostedZoneProvider{}, `{"domainName": "example.com", "account": "1234", "region": "rgn"}`, `{"Id": "foo", "Name": "example.com."}`)
-	wantParams(t, f.callsTo("ListHostedZonesByName")[0], map[string]string{"dnsname": "example.com"})
+	awsfake.WantParams(t, f.CallsTo("ListHostedZonesByName")[0], map[string]string{"dnsname": "example.com"})
 
 	private := zoneXML{"foo", "example.com.", "xyz", &yes}
-	f.on("ListHostedZonesByName", zones(private))
+	f.On("ListHostedZonesByName", zones(private))
 	f.wantValue(hostedZoneProvider{}, `{"domainName": "example.com", "account": "1234", "region": "rgn", "privateZone": true}`, `{"Id": "foo", "Name": "example.com."}`)
 
 	// A private zone in another VPC, or none, does not match.
-	f.on("GetHostedZone", xmlBody(getZoneXML{Zone: private}))
+	f.On("GetHostedZone", awsfake.XMLBody(getZoneXML{Zone: private}))
 	_, err := f.value(hostedZoneProvider{}, `{"domainName": "example.com", "account": "1234", "region": "rgn", "privateZone": true, "vpcId": "vpc-bla"}`)
 	wantError(t, err, "HostedZoneCountMismatch", `^Found zones: \[\] for dns:example.com, privateZone:true, vpcId:vpc-bla, but wanted exactly 1 zone$`)
 
-	f.on("GetHostedZone", xmlBody(getZoneXML{Zone: private, VPCs: []string{"vpc-bla"}}))
+	f.On("GetHostedZone", awsfake.XMLBody(getZoneXML{Zone: private, VPCs: []string{"vpc-bla"}}))
 	f.wantValue(hostedZoneProvider{}, `{"domainName": "example.com", "account": "1234", "region": "rgn", "privateZone": true, "vpcId": "vpc-bla"}`, `{"Id": "foo", "Name": "example.com."}`)
-	wantParams(t, f.callsTo("GetHostedZone")[1], map[string]string{"Id": "foo"})
+	awsfake.WantParams(t, f.CallsTo("GetHostedZone")[1], map[string]string{"Id": "foo"})
 
 	// A public query does not match a private zone, and the error names what was asked.
-	f.on("ListHostedZonesByName", zones(private))
+	f.On("ListHostedZonesByName", zones(private))
 	_, err = f.value(hostedZoneProvider{}, `{"domainName": "example.com", "account": "1234", "region": "rgn"}`)
 	wantError(t, err, "HostedZoneCountMismatch", `^Found zones: \[\] for dns:example.com, privateZone:undefined, vpcId:undefined, but wanted exactly 1 zone$`)
 
@@ -215,25 +216,25 @@ func TestHostedZone(t *testing.T) {
 func TestHostedZonePaging(t *testing.T) {
 	f := newAWSFake(t)
 	other := zoneXML{"other", "example.com.", "a", &yes}
-	f.on("ListHostedZonesByName",
-		xmlBody(zonesByNameXML{Zones: []zoneXML{other}, IsTruncated: true, NextDNSName: "example.com.", NextHostedZoneID: "Z2", MaxItems: 1}),
-		xmlBody(zonesByNameXML{Zones: []zoneXML{{"wanted", "example.com.", "b", &yes}}, IsTruncated: true, NextDNSName: "example.org.", NextHostedZoneID: "Z3", MaxItems: 1}),
+	f.On("ListHostedZonesByName",
+		awsfake.XMLBody(zonesByNameXML{Zones: []zoneXML{other}, IsTruncated: true, NextDNSName: "example.com.", NextHostedZoneID: "Z2", MaxItems: 1}),
+		awsfake.XMLBody(zonesByNameXML{Zones: []zoneXML{{"wanted", "example.com.", "b", &yes}}, IsTruncated: true, NextDNSName: "example.org.", NextHostedZoneID: "Z3", MaxItems: 1}),
 	)
-	f.on("GetHostedZone", xmlBody(getZoneXML{Zone: other, VPCs: []string{"vpc-other"}}), xmlBody(getZoneXML{Zone: other, VPCs: []string{"vpc-wanted"}}))
+	f.On("GetHostedZone", awsfake.XMLBody(getZoneXML{Zone: other, VPCs: []string{"vpc-other"}}), awsfake.XMLBody(getZoneXML{Zone: other, VPCs: []string{"vpc-wanted"}}))
 	f.wantValue(hostedZoneProvider{}, `{"domainName": "example.com", "account": "1234", "region": "rgn", "privateZone": true, "vpcId": "vpc-wanted"}`, `{"Id": "wanted", "Name": "example.com."}`)
-	calls := f.callsTo("ListHostedZonesByName")
+	calls := f.CallsTo("ListHostedZonesByName")
 	if len(calls) != 2 {
 		t.Fatalf("listed %d pages, want 2: the third starts with another name", len(calls))
 	}
-	wantParams(t, calls[1], map[string]string{"dnsname": "example.com.", "hostedzoneid": "Z2"})
+	awsfake.WantParams(t, calls[1], map[string]string{"dnsname": "example.com.", "hostedzoneid": "Z2"})
 }
 
 // The zone ID is returned as Route 53 gives it, with its /hostedzone/ prefix, and sent back without it, as the JavaScript SDK does.
 func TestHostedZoneID(t *testing.T) {
 	f := newAWSFake(t)
 	zone := zoneXML{"/hostedzone/Z123", "example.com.", "xyz", &yes}
-	f.on("ListHostedZonesByName", zones(zone))
-	f.on("GetHostedZone", xmlBody(getZoneXML{Zone: zone, VPCs: []string{"vpc-1"}}))
+	f.On("ListHostedZonesByName", zones(zone))
+	f.On("GetHostedZone", awsfake.XMLBody(getZoneXML{Zone: zone, VPCs: []string{"vpc-1"}}))
 	f.wantValue(hostedZoneProvider{}, `{"domainName": "example.com", "account": "1234", "region": "rgn", "privateZone": true, "vpcId": "vpc-1"}`, `{"Id": "/hostedzone/Z123", "Name": "example.com."}`)
-	wantParams(t, f.callsTo("GetHostedZone")[0], map[string]string{"Id": "Z123"})
+	awsfake.WantParams(t, f.CallsTo("GetHostedZone")[0], map[string]string{"Id": "Z123"})
 }

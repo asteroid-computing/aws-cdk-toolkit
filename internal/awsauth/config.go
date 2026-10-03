@@ -1,4 +1,4 @@
-// Package awsauth gives the toolkit its AWS access: the base configuration, and in later items the credentials and roles for each environment, retries, the user agent and SDK call logging.
+// Package awsauth gives the toolkit its AWS access: the base configuration and the settings of every client made from it, and in a later item the credentials and roles for each environment.
 //
 // The base configuration is the Go SDK's own default resolution, config.LoadDefaultConfig, as it is (Epic D's revised D.1).
 // It doesn't re-create the CDK CLI's extras: the AMAZON_* aliases, the EC2 check before using instance metadata, and the CLI's region fallbacks.
@@ -6,6 +6,13 @@
 //
 // Resolving credentials reads the process's environment and the shared AWS files, as the SDK does; ADR 0001 names this as one of the two places the library reads process globals.
 // A caller who wants none of it passes its own aws.Config.
+//
+// Every base configuration, a caller's included, gets the toolkit's client settings, as upstream applies them over custom credentials too:
+//   - retries as upstream's: 7 attempts with capped, equal-jitter exponential backoff from 300 ms, or from 1 s for CloudFormation through [CloudFormationOptions];
+//   - the user agent asteroid-computing-aws-cdk-toolkit/<version>, which callers add to per call with awsmiddleware.AddUserAgentKey, as upstream adds to it for deployments;
+//   - a CDK_SDK_I0100 trace of each API call, without its input, and of the SDK's warnings.
+//
+// Upstream's method tracing, which logs every SDK and provider method with a global indent, is not ported (Epic D's D.3-D4).
 package awsauth
 
 import (
@@ -29,14 +36,15 @@ type Options struct {
 	// Region overrides the resolved region.
 	Region string
 
-	// Config, when set, is used as it is instead of the default resolution: upstream's BaseCredentials.custom.
+	// Config, when set, is used instead of the default resolution: upstream's BaseCredentials.custom.
+	// The toolkit's client settings still apply, replacing its Retryer, RetryMaxAttempts and Logger.
 	Config *aws.Config
 
 	// HTTPClient is the client every AWS call goes through, for proxies, CA bundles and timeouts; nil means the SDK's default, which honours HTTPS_PROXY, NO_PROXY and AWS_CA_BUNDLE.
 	HTTPClient aws.HTTPClient
 }
 
-// BaseConfig returns the base AWS configuration: opts.Config, or the SDK's default resolution with opts applied, with the region defaulting to [DefaultRegion].
+// BaseConfig returns the base AWS configuration: opts.Config, or the SDK's default resolution with opts applied, with the region defaulting to [DefaultRegion] and the toolkit's client settings applied.
 //
 // It fails with a [cdkerr.Error] of Kind [cdkerr.KindAuthentication] when the shared configuration cannot be loaded, such as when the profile does not exist or AWS_CA_BUNDLE names no file.
 func BaseConfig(ctx context.Context, io *iohelper.Helper, opts Options) (aws.Config, error) {
@@ -74,6 +82,7 @@ func BaseConfig(ctx context.Context, io *iohelper.Helper, opts Options) (aws.Con
 			return aws.Config{}, err
 		}
 	}
+	configure(&cfg, io)
 	return cfg, nil
 }
 
