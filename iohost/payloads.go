@@ -158,8 +158,7 @@ type StackData struct {
 	// StringifiedJSON is Template as JSON, indented by two spaces, as JavaScript's JSON.stringify writes it.
 	StringifiedJSON string
 
-	// StringifiedYAML is Template as YAML.
-	// It is empty until the toolkit can write YAML as upstream does.
+	// StringifiedYAML is Template as YAML, as the CDK CLI writes it.
 	StringifiedYAML string
 }
 

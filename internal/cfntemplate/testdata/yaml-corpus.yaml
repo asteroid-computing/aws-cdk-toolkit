@@ -1,0 +1,225 @@
+Description: Corpus of awkward values for comparing YAML output with the CDK CLI 🚀
+Resources:
+  R:
+    Type: X::Y::Z
+    Properties:
+      tab: a	b
+      tabmulti: |-
+        a	b
+        c
+      ctrl: "a\x01b"
+      bell: "x\a"
+      del: "x"
+      nel: "xy"
+      bom: ﻿x
+      nbsp: a b
+      ls: a b
+      trailsp_multi: |-
+        line1 
+        line2
+      leadsp_multi: |-2
+         line1
+        line2
+      onlynl: "\n"
+      twonl: |+
+        a
+
+      crlf: "a\r\nb"
+      cr: "a\rb"
+      longdq: "x: yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy"
+      emoji: 😀
+      hashstart: "#x"
+      qmark: "? x"
+      colonend: "x:"
+      pipe: "|x"
+      gt: ">x"
+      dashonly: "-"
+      dash3: ---
+      dot3: ...
+      true_s: "true"
+      "True": "True"
+      "FALSE": "FALSE"
+      "Null": "Null"
+      "NULL": "NULL"
+      inf: ".inf"
+      nan: ".NaN"
+      plusnum: "+1"
+      neg: "-1"
+      under: "1_000"
+      binary: "0b101"
+      octo: 0o17
+      float2: "1."
+      float3: ".5"
+      exp2: "1E+3"
+      ytime: "2001-12-14t21:59:43.10-05:00"
+      "off": "Off"
+      "No": "No"
+      "Y": "Y"
+      sp: " "
+      ws2: a  b
+      json: '{"a": 1}'
+      sub: arn:${AWS::Partition}:s3:::b/*
+      lambda: |
+        def handler(event, context):
+            return {'statusCode': 200}
+      "keyneeds: colon": v
+      "": emptykey
+      "multi keyed\nkey": v
+      zero: 0
+      negz: 0
+      small: 1e-7
+      huge: 1e+21
+      frac: 0.1
+      pi: 3.141592653589793
+      int53: 9007199254740992
+      arr:
+        - "yes"
+        - 1
+        - null
+        - true
+        - []
+        - {}
+      deep:
+        a:
+          b:
+            c:
+              - d: e
+      s00: "yes"
+      s01: "on"
+      s02: "y"
+      s03: "n"
+      s04: "null"
+      s05: "~"
+      s06: ""
+      s07: "123"
+      s08: "0777"
+      s09: "0x1F"
+      s10: "1e3"
+      s11: "60:30"
+      s12: "2024-01-01"
+      s13: "a: b"
+      s14: "a #b"
+      s15: " lead"
+      s16: "trail "
+      s17: "- x"
+      s18: "*x"
+      s19: say "hi"
+      s20: it's "x"
+      s21: x:y
+      s22: x# y
+      s23: http://a.b/c?d=e#f
+      s24: "!bang"
+      s25: "@at"
+      s26: "`tick"
+      s27: "%pct"
+      s28: "&amp"
+      s29: "+.inf"
+      s30: "-.INF"
+      s31: ".NaN"
+      s32: "."
+      s33: _
+      s34: "1:2:3.5"
+      s35: "nO"
+      s36: "oFf"
+      s37: "2001-12-14 21:59:43.10 -5"
+      s38: "0b_1"
+      s39: "-0x1_F"
+Keys:
+  "10": 2
+  "n": 1
+  "a #b": 3
+  "- x": 4
+  say "hi": 5
+  "yes": 6
+  "x\x01": 7
+  "[k]": 8
+  "k,": 9
+Multi:
+  leadnl: |-
+    
+    x
+  leadnl_sp: |-2
+    
+      x
+    y
+  three_trailing: |+
+    a
+
+
+  one_trailing: |
+    a
+    b
+  inner_blank: |-
+    a
+
+    b
+  only_spaces: "   "
+  last_line_blank: "a\n  "
+  tab_line: |-
+    a
+    	b
+  long_ctrl: "line one is long enough to pass forty chars\x01
+
+    second line"
+  long_ctrl_sp: "line one is long enough to pass forty chars \x01
+
+    \ second line"
+  long_ctrl_nls: "line one is long enough to pass forty chars\e
+
+
+
+    end"
+  short_ctrl: "a\0b\vc\ed"
+  marker: |-
+    x
+    ---
+    y
+  percent: |-
+    x
+    %y
+  dq_and_nl: |-
+    say "hi"
+    bye
+  unicode: 日本語のテキスト — émoji 🚀
+  sub:
+    Fn::Sub: arn:${AWS::Partition}:s3:::${Bucket}/*
+  join:
+    Fn::Join:
+      - ""
+      - - a
+        - Ref: AWS::Region
+        - b
+Numbers:
+  max: 1.7976931348623157e+308
+  tiny: 5e-324
+  neg: -1.5
+  hundred: 100
+  big: 12345678901234567000
+  "e21": 1e+21
+  "e20": 100000000000000000000
+  frac: 0.30000000000000004
+Nested:
+  seqs:
+    - - 1
+      - - 2
+        - []
+    - []
+    - - {}
+    - - a:
+          - 1
+          - 2
+  allnull:
+    ? a
+    ? b
+  somenull:
+    a: null
+    b: 1
+  seq_allnull:
+    - ? x
+  emptymap: {}
+  emptyseq: []
+Long:
+  ? kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk
+  : v
+  ? kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk2
+  : a: 1
