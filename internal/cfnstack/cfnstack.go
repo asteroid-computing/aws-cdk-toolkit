@@ -3,6 +3,9 @@
 // Deploy, diff, drift, destroy and rollback all look stacks up through it, which is why it isn't part of a deploy package.
 // It reads templates with internal/cfntemplate, so a deployed template, YAML or JSON, has the values upstream's parser gives.
 //
+// [Stabilize], [WaitForDeploy] and [WaitForDelete] wait for an operation on a stack to finish, as upstream's stabilizeStack and its callers do.
+// Upstream waits as long as CloudFormation takes; here the caller's context bounds the wait, and a cancelled wait's error wraps the context's, not [cdkerr.KindAborted], which means a declined confirmation (G.3-D1).
+//
 // The CloudFormation client is an interface of the few operations used, which *cloudformation.Client satisfies, so tests run real SDK clients against internal/awsfake.
 package cfnstack
 
