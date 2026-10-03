@@ -8,6 +8,7 @@
 // Each fixture is written to <out>/<name>/cdk.out, replacing what was there.
 // The output is stable for a given aws-cdk-go version.
 // Version reporting, which embeds runtime details, is off, and the construct stack traces aws-cdk-lib records hold no file paths: it abbreviates every frame outside user code, and a jsii app has none.
+// Warnings are the exception: their stack traces keep every frame, with the jsii runtime's temporary directories, which differ on every run, so no fixture may raise one.
 //
 // This is its own Go module so that aws-cdk-go never reaches the library's go.mod.
 //

@@ -40,6 +40,7 @@ To refresh it after moving the pin, run the command below and review the diff:
 It pins the `aws-cdk-go` version in its `go.mod`, and synthesizes one cloud assembly per fixture into `synth/<name>/cdk.out/`.
 Its `go.mod` also requires the library, replaced by the checkout, for its opt-in test of in-process synthesis; see [development](../../docs/getting-started/development.md#fixtures).
 The output is stable: running it again with the same pins changes nothing.
+That holds only while no fixture raises an aws-cdk-lib warning, whose recorded stack trace holds the jsii runtime's temporary directories; `cross-stack-references` sets its reference strength for that reason.
 
 Do not edit `synth/` by hand.
 To regenerate it after changing the app or its pins, run the command below and review the diff:
