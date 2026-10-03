@@ -93,7 +93,6 @@ func run(out string, names []string) error {
 	return nil
 }
 
-// synth synthesizes one fixture into dir, as upstream's gen-fixture script does: into a fresh directory, without the lock files synthesis leaves behind.
 // runForToolkit synthesizes the one named fixture as a CDK app run by a toolkit: aws-cdk-lib reads the output directory and context from the environment the toolkit sets.
 func runForToolkit(names []string) error {
 	if len(names) != 1 {
@@ -109,6 +108,7 @@ func runForToolkit(names []string) error {
 	return nil
 }
 
+// synth synthesizes one fixture into dir, as upstream's gen-fixture script does: into a fresh directory, without the lock files synthesis leaves behind.
 func synth(build builder, dir string) error {
 	dir, err := filepath.Abs(dir)
 	if err != nil {

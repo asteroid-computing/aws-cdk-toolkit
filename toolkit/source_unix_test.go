@@ -65,12 +65,6 @@ const lookupApp = `case "$CDK_CONTEXT_JSON" in
 *) printf '{"version": "54.0.0", "artifacts": {}, "missing": [{"key": "good", "provider": "testprovider", "props": {}}, {"key": "bad", "provider": "testprovider", "props": {}}]}' ;;
 esac > "$CDK_OUTDIR/manifest.json"`
 
-type providerFunc func(ctx context.Context, q contextprovider.Query) (any, error)
-
-func (f providerFunc) Value(ctx context.Context, q contextprovider.Query) (any, error) {
-	return f(ctx, q)
-}
-
 func TestFromCdkAppLookups(t *testing.T) {
 	work := t.TempDir()
 	sv, _ := testServices()

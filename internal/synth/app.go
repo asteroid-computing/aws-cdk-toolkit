@@ -149,7 +149,9 @@ func FromApp(ctx context.Context, io *iohelper.Helper, opts AppOptions) (*Assemb
 		w.Release()
 		return nil, err
 	}
-	a.removeDir = opts.DisposeOutdir
+	if opts.DisposeOutdir {
+		a.remove = outdir
+	}
 	return a, nil
 }
 
@@ -227,21 +229,31 @@ func appEnv(ctx context.Context, io *iohelper.Helper, opts AppOptions, outdir st
 		env["PYTHONIOENCODING"] = "utf-8"
 	}
 
-	toolkitEnv := map[string]string{
-		envOutdir:          outdir,
-		envAssemblyVersion: cloudassembly.SchemaVersion,
-		envToolkitVersion:  modulePath + "@" + toolkitVersion(),
-		envErrorFile:       filepath.Join(outdir, "error.txt"),
-	}
-	if err := io.Notify(ctx, iohost.AssemblyI0010.Msg("outdir: "+outdir, nil)); err != nil {
-		return nil, err
-	}
-	if err := io.Notify(ctx, iohost.AssemblyI0010.Msg(fmt.Sprintf("env: %v", toolkitEnv), nil)); err != nil {
+	toolkitEnv := versionEnv(outdir)
+	toolkitEnv[envErrorFile] = filepath.Join(outdir, "error.txt")
+	if err := notifyEnv(ctx, io, outdir, toolkitEnv); err != nil {
 		return nil, err
 	}
 	maps.Copy(env, toolkitEnv)
 	opts.Synth.env(env)
 	return env, nil
+}
+
+// versionEnv returns the variables that tell an app its output directory and the versions of the toolkit and its assembly schema.
+func versionEnv(outdir string) map[string]string {
+	return map[string]string{
+		envOutdir:          outdir,
+		envAssemblyVersion: cloudassembly.SchemaVersion,
+		envToolkitVersion:  modulePath + "@" + toolkitVersion(),
+	}
+}
+
+// notifyEnv reports the output directory and the toolkit's variables to the host, as upstream's defaultEnvVars does.
+func notifyEnv(ctx context.Context, io *iohelper.Helper, outdir string, env map[string]string) error {
+	if err := io.Notify(ctx, iohost.AssemblyI0010.Msg("outdir: "+outdir, nil)); err != nil {
+		return err
+	}
+	return io.Notify(ctx, iohost.AssemblyI0010.Msg(fmt.Sprintf("env: %v", env), nil))
 }
 
 // toolkitVersion returns this module's version, without its "v", as the binary was built with it.

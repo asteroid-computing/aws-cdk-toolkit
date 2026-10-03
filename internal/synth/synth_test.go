@@ -175,7 +175,7 @@ func TestCloseRemovesTemporaryDirectory(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a.removeDir = true
+	a.remove = a.Dir
 	if err := a.Close(); err != nil {
 		t.Fatal(err)
 	}

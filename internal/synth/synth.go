@@ -24,21 +24,23 @@ import (
 type Assembly struct {
 	*cloudassembly.Assembly
 
-	lock      *lock.Lock
-	removeDir bool
+	lock *lock.Lock
+
+	// remove is the directory Close removes, if any: the output directory, which a builder's assembly need not be in.
+	remove string
 
 	closeOnce sync.Once
 	closeErr  error
 }
 
-// Close releases the read lock, and removes the directory if it was a temporary one.
+// Close releases the read lock, and removes the output directory if it was a temporary one.
 // Closing again does nothing.
 func (a *Assembly) Close() error {
 	a.closeOnce.Do(func() {
 		a.closeErr = a.lock.Release()
-		if a.removeDir {
-			if err := os.RemoveAll(a.Dir); err != nil {
-				a.closeErr = errors.Join(a.closeErr, &cdkerr.Error{Kind: cdkerr.KindToolkit, Msg: "removing " + a.Dir, Err: err})
+		if a.remove != "" {
+			if err := os.RemoveAll(a.remove); err != nil {
+				a.closeErr = errors.Join(a.closeErr, &cdkerr.Error{Kind: cdkerr.KindToolkit, Msg: "removing " + a.remove, Err: err})
 			}
 		}
 	})

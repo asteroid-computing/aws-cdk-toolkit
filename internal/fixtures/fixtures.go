@@ -10,6 +10,7 @@
 package fixtures
 
 import (
+	"bytes"
 	"embed"
 	"fmt"
 	"io/fs"
@@ -90,6 +91,52 @@ func assembly(name string) (fs.FS, error) {
 		}
 	}
 	return nil, fmt.Errorf("%q is not a cloud assembly fixture", name)
+}
+
+// CompareAssembly checks that dir holds the named fixture's cloud assembly byte for byte: the same files, ignoring lock files, with the same contents.
+// It is for tests that synthesize a fixture app's assembly again and expect what `./walle fixtures synth` wrote.
+func CompareAssembly(t testing.TB, name, dir string) {
+	t.Helper()
+	want, err := assembly(name)
+	if err != nil {
+		t.Fatalf("fixtures: %v", err)
+	}
+	got := os.DirFS(dir)
+	wantFiles, gotFiles := assemblyFiles(t, want), assemblyFiles(t, got)
+	t.Logf("%s: comparing %d files", name, len(wantFiles))
+	if !slices.Equal(wantFiles, gotFiles) {
+		t.Errorf("%s: files = %q, want %q", name, gotFiles, wantFiles)
+		return
+	}
+	for _, f := range wantFiles {
+		w, err := fs.ReadFile(want, f)
+		if err != nil {
+			t.Fatalf("fixtures: %v", err)
+		}
+		g, err := fs.ReadFile(got, f)
+		if err != nil {
+			t.Fatalf("fixtures: %v", err)
+		}
+		if !bytes.Equal(w, g) {
+			t.Errorf("%s: %s differs from the committed fixture", name, f)
+		}
+	}
+}
+
+// assemblyFiles returns the paths of the files in fsys, other than lock files, in lexical order.
+func assemblyFiles(t testing.TB, fsys fs.FS) []string {
+	t.Helper()
+	var files []string
+	err := fs.WalkDir(fsys, ".", func(p string, d fs.DirEntry, err error) error {
+		if err == nil && !d.IsDir() && path.Ext(p) != ".lock" {
+			files = append(files, p)
+		}
+		return err
+	})
+	if err != nil {
+		t.Fatalf("fixtures: %v", err)
+	}
+	return files
 }
 
 // ReadFile returns the contents of a file in the corpus, named by its slash-separated path relative to testdata, such as "nested-stack-templates/nested-template.json".

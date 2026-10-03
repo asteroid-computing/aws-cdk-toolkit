@@ -10,7 +10,7 @@ import (
 )
 
 // Source produces the cloud assembly an action works on: upstream's ICloudAssemblySource.
-// Make one with [FromAssemblyDirectory] or [FromCdkApp].
+// Make one with [FromAssemblyDirectory], [FromCdkApp] or [FromAssemblyBuilder].
 //
 // Its one method is unexported, so code outside this package cannot implement it; a source of one's own is a builder.
 type Source interface {
@@ -169,6 +169,86 @@ func (s appSource) produce(ctx context.Context, sv services) (*Assembly, error) 
 			DisposeOutdir:    s.opts.DisposeOutdir,
 			Env:              s.opts.Env,
 			UnsetEnv:         s.opts.UnsetEnv,
+			ReadContext:      store.Read,
+			Synth:            s.opts.Synth.internal(),
+			SkipVersionCheck: s.opts.SkipVersionCheck,
+		})
+	}
+	a, err := synth.WithLookups(ctx, sv.io, produce, lookupOptions(sv, store, s.opts.DisableLookups))
+	if err != nil {
+		return nil, err
+	}
+	return newAssembly(a), nil
+}
+
+// AssemblyBuilder synthesizes a CDK app in process, as an aws-cdk-go app does with awscdk.NewApp and App.Synth, and returns the directory it wrote the cloud assembly to.
+//
+// It must pass p.Outdir and p.Context to the app, as awscdk.AppProps's Outdir and Context, because the toolkit does not set them in the process's environment.
+// A [cdkerr.Error] it returns is passed on as it is; any other error is wrapped in one of Kind [cdkerr.KindAssembly] and Code "AssemblyError".
+type AssemblyBuilder func(ctx context.Context, p BuilderProps) (dir string, err error)
+
+// BuilderProps are what an [AssemblyBuilder] synthesizes with: upstream's AssemblyBuilderProps.
+type BuilderProps struct {
+	// Outdir is the directory to synthesize into, which the toolkit holds a write lock on.
+	Outdir string
+
+	// Context is the app's context: the context store's, with the synthesis settings' over it.
+	Context map[string]any
+
+	// Env holds the environment variables a CDK app run by a toolkit would see on top of the process's own, such as CDK_OUTDIR and those the synthesis settings call for.
+	Env map[string]string
+}
+
+// AssemblyBuilderOptions are the options for [FromAssemblyBuilder].
+// The zero value is upstream's default.
+type AssemblyBuilderOptions struct {
+	// Outdir is the directory the builder synthesizes into; empty means a new temporary directory, which is removed when the assembly is closed.
+	Outdir string
+
+	// DisposeOutdir removes Outdir when the assembly is closed.
+	DisposeOutdir bool
+
+	// ContextStore holds the app's context; nil means a MemoryContext of the source's own, which starts empty and keeps the values lookups find for as long as the source is used.
+	ContextStore ContextStore
+
+	// DisableLookups fails a synthesis that needs context the store lacks, rather than looking it up and building again.
+	DisableLookups bool
+
+	// SkipVersionCheck loads an assembly whose schema version is newer than this module reads.
+	SkipVersionCheck bool
+
+	Synth SynthOptions
+}
+
+// FromAssemblyBuilder returns a source that synthesizes an app in process by calling builder: upstream's fromAssemblyBuilder.
+// An aws-cdk-go builder still needs Node, which aws-cdk-go runs aws-cdk-lib in through jsii.
+//
+// Unlike upstream, it never sets the process's environment variables, which other goroutines share, so builders may run concurrently; upstream's clobberEnv is always false.
+// While the assembly reports context missing, the toolkit looks it up, saves it in the context store, and calls the builder again, unless opts.DisableLookups is set.
+//
+// Producing the assembly fails with the builder's error, wrapped as [AssemblyBuilder] describes, or with the errors of [FromAssemblyDirectory] when the result cannot be loaded.
+func FromAssemblyBuilder(builder AssemblyBuilder, opts AssemblyBuilderOptions) Source {
+	if opts.ContextStore == nil {
+		opts.ContextStore = MemoryContext(nil)
+	}
+	return builderSource{builder: builder, opts: opts}
+}
+
+type builderSource struct {
+	builder AssemblyBuilder
+	opts    AssemblyBuilderOptions
+}
+
+func (s builderSource) produce(ctx context.Context, sv services) (*Assembly, error) {
+	store := s.opts.ContextStore
+	build := func(ctx context.Context, outdir string, context map[string]any, env map[string]string) (string, error) {
+		return s.builder(ctx, BuilderProps{Outdir: outdir, Context: context, Env: env})
+	}
+	produce := func(ctx context.Context) (*synth.Assembly, error) {
+		return synth.FromBuilder(ctx, sv.io, synth.BuilderOptions{
+			Build:            build,
+			Outdir:           s.opts.Outdir,
+			DisposeOutdir:    s.opts.DisposeOutdir,
 			ReadContext:      store.Read,
 			Synth:            s.opts.Synth.internal(),
 			SkipVersionCheck: s.opts.SkipVersionCheck,

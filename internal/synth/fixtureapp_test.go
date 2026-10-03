@@ -1,12 +1,8 @@
 package synth
 
 import (
-	"bytes"
-	"io/fs"
 	"os"
 	"path/filepath"
-	"slices"
-	"strings"
 	"testing"
 
 	"github.com/asteroid-computing/aws-cdk-toolkit/internal/fixtures"
@@ -35,39 +31,7 @@ func TestFromAppFixtureApp(t *testing.T) {
 		if err != nil {
 			t.Fatalf("%s: %v", name, err)
 		}
-		compareTrees(t, name, fixtures.CloudAssembly(t, name), a.Dir)
+		fixtures.CompareAssembly(t, name, a.Dir)
 		a.Close()
-	}
-}
-
-// compareTrees checks that dirs want and got hold the same files with the same contents, ignoring lock files.
-func compareTrees(t *testing.T, name, want, got string) {
-	t.Helper()
-	files := func(dir string) []string {
-		var out []string
-		filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
-			if err == nil && !d.IsDir() && !strings.HasSuffix(path, ".lock") {
-				rel, _ := filepath.Rel(dir, path)
-				out = append(out, rel)
-			}
-			return nil
-		})
-		return out
-	}
-	wantFiles, gotFiles := files(want), files(got)
-	if !slices.Contains(wantFiles, "manifest.json") {
-		t.Fatalf("%s: the committed fixture has no manifest.json: %q", name, wantFiles)
-	}
-	t.Logf("%s: comparing %d files", name, len(wantFiles))
-	if !slices.Equal(wantFiles, gotFiles) {
-		t.Errorf("%s: files = %q, want %q", name, gotFiles, wantFiles)
-		return
-	}
-	for _, f := range wantFiles {
-		w, _ := os.ReadFile(filepath.Join(want, f))
-		g, _ := os.ReadFile(filepath.Join(got, f))
-		if !bytes.Equal(w, g) {
-			t.Errorf("%s: %s differs from the committed fixture", name, f)
-		}
 	}
 }
