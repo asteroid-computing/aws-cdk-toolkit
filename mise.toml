@@ -3,7 +3,8 @@
 # `mise install` from the repository root provisions everything below.
 # Go is pinned to the minor version both go.mod files require: 1.27 enables encoding/json/v2 by default, and the library depends on it.
 # Node is needed only to regenerate the fixtures (./walle fixtures synth), because aws-cdk-go runs aws-cdk-lib through jsii; the gate and CI never use it.
-# The CDK CLI joins this file when the TypeScript-interop work needs it.
+# The CDK CLI is the release the upstream pin matches (CLIVersion in cmd/walle/internal/upstream); ./walle compare runs it as the reference, and nothing else needs it.
 [tools]
 go = "1.27"
 node = "24"
+"npm:aws-cdk" = "2.1143.0"

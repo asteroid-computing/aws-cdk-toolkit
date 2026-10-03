@@ -1,7 +1,7 @@
 // Package upstream pins the aws/aws-cdk-cli commit the Go port is translated from, and copies that commit's test fixtures into this repository.
 //
 // The pin is the single source of truth for "which upstream are we tracking": docs/getting-started/upstream-baseline.md records the same commit for readers, and a change to either must change both.
-// Moving the pin is a deliberate act — bump [Commit] and [ToolkitLibVersion], run `./walle upstream fixtures`, and review the fixture diff in the same pull request.
+// Moving the pin is a deliberate act — bump [Commit], [ToolkitLibVersion] and [CLIVersion], run `./walle upstream fixtures`, and review the fixture diff in the same pull request.
 package upstream
 
 import (
@@ -28,6 +28,10 @@ const (
 
 	// ToolkitLibVersion is the @aws-cdk/toolkit-lib version at [Commit], recorded for readers; nothing resolves it.
 	ToolkitLibVersion = "1.42.0"
+
+	// CLIVersion is the aws-cdk CLI release at [Commit]: the commit is two past the aws-cdk@v2.1143.0 tag, and neither touches the CLI or toolkit-lib.
+	// `./walle compare` runs this CLI as the reference; mise.toml pins the same version.
+	CLIVersion = "2.1143.0"
 )
 
 // fixturesDir is where toolkit-lib keeps its test fixtures, relative to the upstream repository root.

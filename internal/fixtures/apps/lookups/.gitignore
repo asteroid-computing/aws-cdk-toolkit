@@ -1,0 +1,3 @@
+# Written by cdk synth when run here by hand; ./walle compare lookups runs it in a temporary copy.
+cdk.context.json
+cdk.out/

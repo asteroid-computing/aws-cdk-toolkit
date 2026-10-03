@@ -31,6 +31,7 @@ type CLI struct {
 
 	Upstream upstreamCmd `cmd:"" group:"upstream" help:"Work with the pinned aws/aws-cdk-cli commit the port is translated from."`
 	Fixtures fixturesCmd `cmd:"" group:"fixtures" help:"Work with the fixtures our own Go CDK app synthesizes."`
+	Compare  compareCmd  `cmd:"" group:"compare" help:"Compare the toolkit with the TypeScript CDK CLI against a real AWS account."`
 }
 
 func main() {
@@ -51,6 +52,7 @@ func main() {
 			"develop":  "Develop",
 			"upstream": "Upstream",
 			"fixtures": "Fixtures",
+			"compare":  "Compare",
 		},
 		kong.UsageOnError(),
 		kong.BindTo(ctx, (*context.Context)(nil)),

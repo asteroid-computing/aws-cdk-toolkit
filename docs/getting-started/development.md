@@ -60,3 +60,22 @@ It is in the fixture app's module, which requires the library through a `replace
 ```bash
 cd internal/fixtures/apps && SYNTH_FIXTURE_APP=1 go test -run FromBuilder
 ```
+
+## Comparing with the CDK CLI
+
+`./walle compare` checks the toolkit against the TypeScript CDK CLI on a real AWS account.
+It needs credentials, and the CLI release `mise.toml` pins: the one built from the [upstream baseline](upstream-baseline.md) commit, which `mise install` provides.
+`./walle check` never runs it.
+
+`./walle compare lookups` synthesizes the lookup fixture app in `internal/fixtures/apps/lookups` twice, once with the CLI and once with the toolkit's context providers, and fails if the context values they find differ:
+
+```bash
+./walle compare lookups --profile <profile> --region eu-west-2
+```
+
+- The region must be bootstrapped, and still have its default VPC.
+- Without `--profile`, the default credentials are used, which may come from instance metadata.
+  Off EC2, the CLI turns instance metadata off unless `AWS_EC2_METADATA_DISABLED` is set, so walle sets it to `false` when it is unset.
+  An endpoint other than `169.254.169.254` goes in `AWS_EC2_METADATA_SERVICE_ENDPOINT`.
+- Both runs happen in a temporary directory, so nothing is written to the repository.
+  On a mismatch, walle keeps the directory, with the CLI's `cdk.context.json` and the toolkit's `toolkit.context.json`, and prints its path.
