@@ -1,0 +1,95 @@
+// Package awsauth gives the toolkit its AWS access: the base configuration, and in later items the credentials and roles for each environment, retries, the user agent and SDK call logging.
+//
+// The base configuration is the Go SDK's own default resolution, config.LoadDefaultConfig, as it is (Epic D's revised D.1).
+// It doesn't re-create the CDK CLI's extras: the AMAZON_* aliases, the EC2 check before using instance metadata, and the CLI's region fallbacks.
+// Its one addition is the CLI's last resort: when no region is found, the region is us-east-1.
+//
+// Resolving credentials reads the process's environment and the shared AWS files, as the SDK does; ADR 0001 names this as one of the two places the library reads process globals.
+// A caller who wants none of it passes its own aws.Config.
+package awsauth
+
+import (
+	"context"
+	"fmt"
+
+	"github.com/asteroid-computing/aws-cdk-toolkit/cdkerr"
+	"github.com/asteroid-computing/aws-cdk-toolkit/internal/iohelper"
+	"github.com/aws/aws-sdk-go-v2/aws"
+	"github.com/aws/aws-sdk-go-v2/config"
+)
+
+// DefaultRegion is the region used when no other is configured, as the CDK CLI defaults.
+const DefaultRegion = "us-east-1"
+
+// Options are the options for [BaseConfig].
+type Options struct {
+	// Profile is the shared config profile to use, which beats credentials in the environment; empty means the SDK's default resolution, which honours AWS_PROFILE.
+	Profile string
+
+	// Region overrides the resolved region.
+	Region string
+
+	// Config, when set, is used as it is instead of the default resolution: upstream's BaseCredentials.custom.
+	Config *aws.Config
+
+	// HTTPClient is the client every AWS call goes through, for proxies, CA bundles and timeouts; nil means the SDK's default, which honours HTTPS_PROXY, NO_PROXY and AWS_CA_BUNDLE.
+	HTTPClient aws.HTTPClient
+}
+
+// BaseConfig returns the base AWS configuration: opts.Config, or the SDK's default resolution with opts applied, with the region defaulting to [DefaultRegion].
+//
+// It fails with a [cdkerr.Error] of Kind [cdkerr.KindAuthentication] when the shared configuration cannot be loaded, such as when the profile does not exist or AWS_CA_BUNDLE names no file.
+func BaseConfig(ctx context.Context, io *iohelper.Helper, opts Options) (aws.Config, error) {
+	var cfg aws.Config
+	defaulted := false
+	if opts.Config != nil {
+		cfg = opts.Config.Copy()
+		if cfg.Region == "" {
+			cfg.Region, defaulted = DefaultRegion, true
+		}
+	} else {
+		// The default region is a load option, rather than set afterwards, so that the clients the SDK makes while loading, such as the STS client of a profile that assumes a role, have it too.
+		load := []func(*config.LoadOptions) error{config.WithDefaultRegion(DefaultRegion)}
+		if opts.Profile != "" {
+			load = append(load, config.WithSharedConfigProfile(opts.Profile))
+		}
+		if opts.Region != "" {
+			load = append(load, config.WithRegion(opts.Region))
+		}
+		if opts.HTTPClient != nil {
+			load = append(load, config.WithHTTPClient(opts.HTTPClient))
+		}
+		var err error
+		if cfg, err = config.LoadDefaultConfig(ctx, load...); err != nil {
+			return aws.Config{}, &cdkerr.Error{Kind: cdkerr.KindAuthentication, Msg: "loading the AWS configuration", Err: err}
+		}
+		defaulted = opts.Region == "" && !regionConfigured(cfg.ConfigSources)
+	}
+	if defaulted {
+		profile := ""
+		if opts.Profile != "" {
+			profile = fmt.Sprintf(" (profile: %q)", opts.Profile)
+		}
+		if err := io.Debugf(ctx, "Unable to determine AWS region from environment or AWS configuration%s, defaulting to '%s'", profile, DefaultRegion); err != nil {
+			return aws.Config{}, err
+		}
+	}
+	return cfg, nil
+}
+
+// regionConfigured reports whether the environment or the shared files the SDK loaded set a region.
+func regionConfigured(sources []any) bool {
+	for _, s := range sources {
+		switch c := s.(type) {
+		case config.EnvConfig:
+			if c.Region != "" {
+				return true
+			}
+		case config.SharedConfig:
+			if c.Region != "" {
+				return true
+			}
+		}
+	}
+	return false
+}
