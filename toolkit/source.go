@@ -25,8 +25,8 @@ type services struct {
 	// providers look up missing context.
 	providers contextprovider.Options
 
-	// aws is the toolkit's AWS access, which gives apps their default environment; nil means none.
-	aws *awsauth.Provider
+	// aws returns the toolkit's AWS access, which gives apps their default environment, building it on first use; nil means none.
+	aws func(ctx context.Context) (*awsauth.Provider, error)
 }
 
 // Assembly is a cloud assembly a [Source] produced.
@@ -302,5 +302,9 @@ func appEnv(ctx context.Context, sv services, disable bool) (map[string]string, 
 	if disable || sv.aws == nil {
 		return nil, nil
 	}
-	return sv.aws.AppEnv(ctx)
+	p, err := sv.aws(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return p.AppEnv(ctx)
 }

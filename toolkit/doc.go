@@ -3,6 +3,23 @@
 // The package is being built.
 // Its design, and how it maps upstream's TypeScript API into Go, are recorded in docs/getting-started/adr-0001-port-toolkit-lib-to-go.md.
 //
+// # Toolkit
+//
+// A [Toolkit] runs actions on the cloud assemblies a [Source] produces.
+// [New] makes one; its [Options] choose the host that receives the toolkit's messages, whether their text keeps emojis and colour, and how the toolkit reaches AWS.
+// The toolkit reaches AWS only when an action needs it, such as to give a CDK app its default account or to look up context, and then keeps that access for its life.
+//
+// Upstream's other toolkit options arrive with the actions that use them.
+// Its plugin host is not ported: credential and context-provider plugins will be options of their own.
+// Neither is its list of unstable features: a feature still being settled says so in its documentation.
+//
+// # Ownership
+//
+//   - A Toolkit holds nothing that needs releasing, so it has no Close, and it is safe for concurrent use.
+//   - A Source is a value that can be shared and used again; each action produces its assembly afresh.
+//   - The toolkit never closes or reconfigures the caller's host.
+//   - Cancelling an action's context stops the action, and its cleanup, such as releasing locks and removing temporary directories, still runs.
+//
 // # Context
 //
 // A [ContextStore] holds the context an app is synthesized with, including the values context lookups find.
