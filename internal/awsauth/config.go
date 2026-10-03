@@ -41,10 +41,15 @@ type Options struct {
 // It fails with a [cdkerr.Error] of Kind [cdkerr.KindAuthentication] when the shared configuration cannot be loaded, such as when the profile does not exist or AWS_CA_BUNDLE names no file.
 func BaseConfig(ctx context.Context, io *iohelper.Helper, opts Options) (aws.Config, error) {
 	var cfg aws.Config
+	defaulted := false
 	if opts.Config != nil {
 		cfg = opts.Config.Copy()
+		if cfg.Region == "" {
+			cfg.Region, defaulted = DefaultRegion, true
+		}
 	} else {
-		var load []func(*config.LoadOptions) error
+		// The default region is a load option, rather than set afterwards, so that the clients the SDK makes while loading, such as the STS client of a profile that assumes a role, have it too.
+		load := []func(*config.LoadOptions) error{config.WithDefaultRegion(DefaultRegion)}
 		if opts.Profile != "" {
 			load = append(load, config.WithSharedConfigProfile(opts.Profile))
 		}
@@ -58,9 +63,9 @@ func BaseConfig(ctx context.Context, io *iohelper.Helper, opts Options) (aws.Con
 		if cfg, err = config.LoadDefaultConfig(ctx, load...); err != nil {
 			return aws.Config{}, &cdkerr.Error{Kind: cdkerr.KindAuthentication, Msg: "loading the AWS configuration", Err: err}
 		}
+		defaulted = opts.Region == "" && !regionConfigured(cfg.ConfigSources)
 	}
-	if cfg.Region == "" {
-		cfg.Region = DefaultRegion
+	if defaulted {
 		profile := ""
 		if opts.Profile != "" {
 			profile = fmt.Sprintf(" (profile: %q)", opts.Profile)
@@ -70,4 +75,21 @@ func BaseConfig(ctx context.Context, io *iohelper.Helper, opts Options) (aws.Con
 		}
 	}
 	return cfg, nil
+}
+
+// regionConfigured reports whether the environment or the shared files the SDK loaded set a region.
+func regionConfigured(sources []any) bool {
+	for _, s := range sources {
+		switch c := s.(type) {
+		case config.EnvConfig:
+			if c.Region != "" {
+				return true
+			}
+		case config.SharedConfig:
+			if c.Region != "" {
+				return true
+			}
+		}
+	}
+	return false
 }

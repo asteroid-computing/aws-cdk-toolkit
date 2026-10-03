@@ -200,3 +200,25 @@ func TestBaseConfigErrors(t *testing.T) {
 		t.Errorf("missing CA bundle: error = %v", err)
 	}
 }
+
+func TestRegionFallbackReachesRoleProfile(t *testing.T) {
+	// The SDK makes the STS client of a profile that assumes a role while it loads, so the fallback region must be in place by then.
+	isolate(t, "[profile assumable]\nrole_arn = arn:aws:iam::66666:role/Assumable\nsource_profile = assumer\n", "[assumer]\naws_access_key_id = assumer\naws_secret_access_key = secret\n")
+	var host string
+	client := roundTripper(func(r *http.Request) (*http.Response, error) {
+		host = r.URL.Host
+		return nil, errors.New("not sent")
+	})
+	cfg, rec := baseConfig(t, Options{Profile: "assumable", HTTPClient: &http.Client{Transport: client}})
+	cfg.Credentials.Retrieve(t.Context())
+	if host != "sts.us-east-1.amazonaws.com" {
+		t.Errorf("the role was assumed through %q, want sts.us-east-1.amazonaws.com", host)
+	}
+	if m := rec.Messages(); len(m) != 1 || !strings.Contains(m[0].Text, "defaulting to 'us-east-1'") {
+		t.Errorf("messages = %+v", m)
+	}
+}
+
+type roundTripper func(*http.Request) (*http.Response, error)
+
+func (f roundTripper) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
