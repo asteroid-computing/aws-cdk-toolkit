@@ -1,6 +1,7 @@
 package iohost
 
 import (
+	"encoding/json/jsontext"
 	"time"
 
 	"github.com/aws/aws-sdk-go-v2/service/cloudformation/types"
@@ -32,6 +33,24 @@ type Operation struct {
 
 	// Err is the failure, or nil if the operation succeeded.
 	Err error
+}
+
+// MissingContext is the payload of the messages that report a round of context lookups (CDK_ASSEMBLY_I0240 and CDK_ASSEMBLY_I0241).
+type MissingContext struct {
+	// MissingKeys are the keys of the context the app is missing.
+	MissingKeys []string
+}
+
+// UpdatedContext is the payload of the message that reports the context lookups found (CDK_ASSEMBLY_I0042).
+type UpdatedContext struct {
+	// Context holds the values found, by key; a lookup that failed holds a transient error value.
+	Context map[string]jsontext.Value
+}
+
+// ContextProviderMessageSource is the payload of a message a context provider sends (CDK_ASSEMBLY_I0300 and CDK_ASSEMBLY_I0301).
+type ContextProviderMessageSource struct {
+	// Provider names the context provider, such as "vpc-provider", or "plugin:<name>" for a plugin.
+	Provider string
 }
 
 // ErrorPayload is the payload of a message that reports an error the toolkit is about to return, such as an incompatible cloud assembly (CDK_ASSEMBLY_E1111).

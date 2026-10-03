@@ -4,6 +4,7 @@ import (
 	"context"
 
 	"github.com/asteroid-computing/aws-cdk-toolkit/cloudassembly"
+	"github.com/asteroid-computing/aws-cdk-toolkit/internal/contextprovider"
 	"github.com/asteroid-computing/aws-cdk-toolkit/internal/iohelper"
 	"github.com/asteroid-computing/aws-cdk-toolkit/internal/synth"
 )
@@ -19,6 +20,9 @@ type Source interface {
 // services are what a source needs from the toolkit to produce an assembly.
 type services struct {
 	io *iohelper.Helper
+
+	// providers look up missing context.
+	providers contextprovider.Options
 }
 
 // Assembly is a cloud assembly a [Source] produced.
@@ -123,6 +127,9 @@ type CdkAppOptions struct {
 	// ContextStore holds the app's context; nil means AppContext(WorkingDir), as the CLI keeps it.
 	ContextStore ContextStore
 
+	// DisableLookups fails a synthesis that needs context the store lacks, rather than looking it up and synthesizing again.
+	DisableLookups bool
+
 	// SkipVersionCheck loads an assembly whose schema version is newer than this module reads.
 	SkipVersionCheck bool
 
@@ -135,6 +142,7 @@ type CdkAppOptions struct {
 // If app, or its first word, names a file there, the file is quoted for the shell, and a JavaScript file that is not executable is run with node.
 //
 // The app receives its context and output directory through the environment variables aws-cdk-lib reads; context too large for the environment goes to a temporary file.
+// While the app reports context missing, the toolkit looks it up, saves it in the context store, and runs the app again, unless opts.DisableLookups is set.
 // Each line of its output is sent to the host as it comes, standard output as CDK_ASSEMBLY_I1001 and standard error as CDK_ASSEMBLY_E1002.
 // Cancelling the context kills the app and everything it started.
 //
@@ -153,19 +161,37 @@ func (s appSource) produce(ctx context.Context, sv services) (*Assembly, error) 
 	if store == nil {
 		store = AppContext(s.opts.WorkingDir, AppContextOptions{})
 	}
-	a, err := synth.FromApp(ctx, sv.io, synth.AppOptions{
-		App:              s.app,
-		WorkingDir:       s.opts.WorkingDir,
-		Outdir:           s.opts.Outdir,
-		DisposeOutdir:    s.opts.DisposeOutdir,
-		Env:              s.opts.Env,
-		UnsetEnv:         s.opts.UnsetEnv,
-		ReadContext:      store.Read,
-		Synth:            s.opts.Synth.internal(),
-		SkipVersionCheck: s.opts.SkipVersionCheck,
-	})
+	produce := func(ctx context.Context) (*synth.Assembly, error) {
+		return synth.FromApp(ctx, sv.io, synth.AppOptions{
+			App:              s.app,
+			WorkingDir:       s.opts.WorkingDir,
+			Outdir:           s.opts.Outdir,
+			DisposeOutdir:    s.opts.DisposeOutdir,
+			Env:              s.opts.Env,
+			UnsetEnv:         s.opts.UnsetEnv,
+			ReadContext:      store.Read,
+			Synth:            s.opts.Synth.internal(),
+			SkipVersionCheck: s.opts.SkipVersionCheck,
+		})
+	}
+	a, err := synth.WithLookups(ctx, sv.io, produce, lookupOptions(sv, store, s.opts.DisableLookups))
 	if err != nil {
 		return nil, err
 	}
 	return newAssembly(a), nil
+}
+
+// lookupOptions returns the options for the lookup loop around a source that synthesizes into store.
+func lookupOptions(sv services, store ContextStore, disable bool) synth.LookupOptions {
+	return synth.LookupOptions{
+		DisableLookups: disable,
+		UpdateContext: func(ctx context.Context, updates []contextprovider.Update) error {
+			u := make([]ContextUpdate, len(updates))
+			for i, v := range updates {
+				u[i] = ContextUpdate{Key: v.Key, Value: v.Value}
+			}
+			return store.Update(ctx, u)
+		},
+		Providers: sv.providers,
+	}
 }
