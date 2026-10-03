@@ -1,0 +1,297 @@
+package awsauth
+
+import (
+	"errors"
+	"net/http"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/asteroid-computing/aws-cdk-toolkit/internal/awsfake"
+	"github.com/asteroid-computing/aws-cdk-toolkit/iohost"
+	"github.com/asteroid-computing/aws-cdk-toolkit/toolkittest"
+	"github.com/aws/aws-sdk-go-v2/aws"
+	"github.com/aws/aws-sdk-go-v2/service/cloudformation"
+	"github.com/aws/aws-sdk-go-v2/service/ssm"
+	"github.com/aws/smithy-go/logging"
+	"github.com/aws/smithy-go/middleware"
+)
+
+// The backoff tests port upstream's sdk-retry tests.
+
+// scheduled is the delay before retry attempt before jitter, for a 1 s base and a 15 s cap.
+func scheduled(attempt int) time.Duration {
+	return min(time.Second<<attempt, 15*time.Second)
+}
+
+// topOfWindow returns the backoff with jitter pinned to the top of its window, which is the delay the schedule asks for.
+func topOfWindow(base, cap time.Duration) cappedBackoff {
+	return cappedBackoff{base: base, cap: cap, rand: func() float64 { return 1 }}
+}
+
+func delay(t *testing.T, b cappedBackoff, attempt int) time.Duration {
+	t.Helper()
+	d, err := b.BackoffDelay(attempt, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return d
+}
+
+func TestBackoffGrows(t *testing.T) {
+	b := topOfWindow(time.Second, 15*time.Second)
+	for attempt, want := range map[int]time.Duration{1: 2 * time.Second, 2: 4 * time.Second, 3: 8 * time.Second} {
+		if got := delay(t, b, attempt); got != want {
+			t.Errorf("delay(%d) = %v, want %v", attempt, got, want)
+		}
+	}
+}
+
+func TestBackoffCapped(t *testing.T) {
+	b := topOfWindow(time.Second, 15*time.Second)
+	for _, attempt := range []int{4, 5, 10, 20} {
+		if got := delay(t, b, attempt); got != 15*time.Second {
+			t.Errorf("delay(%d) = %v, want 15s", attempt, got)
+		}
+	}
+}
+
+func TestBackoffAtLeastHalf(t *testing.T) {
+	b := cappedBackoff{base: time.Second, cap: 15 * time.Second, rand: func() float64 { return 0 }}
+	for attempt, want := range map[int]time.Duration{1: time.Second, 4: 7500 * time.Millisecond, 20: 7500 * time.Millisecond} {
+		if got := delay(t, b, attempt); got != want {
+			t.Errorf("delay(%d) = %v, want %v", attempt, got, want)
+		}
+	}
+}
+
+func TestBackoffWindow(t *testing.T) {
+	b := cappedBackoff{base: time.Second, cap: 15 * time.Second}
+	for attempt := 1; attempt <= 10; attempt++ {
+		for range 100 {
+			if d := delay(t, b, attempt); d < scheduled(attempt)/2 || d >= scheduled(attempt) {
+				t.Fatalf("delay(%d) = %v, want in [%v, %v)", attempt, d, scheduled(attempt)/2, scheduled(attempt))
+			}
+		}
+	}
+}
+
+func TestBackoffDisperses(t *testing.T) {
+	b := cappedBackoff{base: time.Second, cap: 15 * time.Second}
+	seen := map[time.Duration]bool{}
+	for range 50 {
+		seen[delay(t, b, 4)] = true
+	}
+	if len(seen) < 2 {
+		t.Error("50 delays were all the same")
+	}
+}
+
+func TestBackoffCloudFormationTotal(t *testing.T) {
+	// Upstream's production configuration: 7 attempts, so 6 retries, from 1 s, capped at 15 s.
+	b := topOfWindow(time.Second, 15*time.Second)
+	var total time.Duration
+	for attempt := 1; attempt <= 6; attempt++ {
+		total += delay(t, b, attempt)
+	}
+	if total != 59*time.Second {
+		t.Errorf("total = %v, want 59s (2+4+8+15+15+15)", total)
+	}
+}
+
+func TestBackoffBase(t *testing.T) {
+	b := topOfWindow(100*time.Millisecond, 10*time.Second)
+	if got := delay(t, b, 1); got != 200*time.Millisecond {
+		t.Errorf("delay(1) = %v, want 200ms", got)
+	}
+	if got := delay(t, b, 2); got != 400*time.Millisecond {
+		t.Errorf("delay(2) = %v, want 400ms", got)
+	}
+}
+
+func TestRetryers(t *testing.T) {
+	cfg, _ := baseConfig(t, Options{Config: &aws.Config{Region: "eu-west-1"}})
+	var cfnOpts cloudformation.Options
+	CloudFormationOptions(&cfnOpts)
+	throttled := errors.New("throttled")
+	for _, tc := range []struct {
+		name     string
+		retryer  aws.Retryer
+		attempts int
+		min, max []time.Duration // the delay before retries 1, 2, ...
+	}{
+		{"default", cfg.Retryer(), 7, []time.Duration{300 * time.Millisecond, 600 * time.Millisecond, 7500 * time.Millisecond}, []time.Duration{600 * time.Millisecond, 1200 * time.Millisecond, 15 * time.Second}},
+		{"CloudFormation", cfnOpts.Retryer, 7, []time.Duration{time.Second, 2 * time.Second, 7500 * time.Millisecond}, []time.Duration{2 * time.Second, 4 * time.Second, 15 * time.Second}},
+		{"STS", stsRetryer(), 3, []time.Duration{200 * time.Millisecond, 400 * time.Millisecond}, []time.Duration{200 * time.Millisecond, 400 * time.Millisecond}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := tc.retryer.MaxAttempts(); got != tc.attempts {
+				t.Errorf("MaxAttempts() = %d, want %d", got, tc.attempts)
+			}
+			for i := range tc.min {
+				attempt := i + 1
+				if i == 2 && tc.attempts == 7 {
+					attempt = 6 // well past the cap
+				}
+				for range 20 {
+					d, err := tc.retryer.RetryDelay(attempt, throttled)
+					if err != nil {
+						t.Fatal(err)
+					}
+					if d < tc.min[i] || d > tc.max[i] || (tc.min[i] != tc.max[i] && d == tc.max[i]) {
+						t.Fatalf("RetryDelay(%d) = %v, want in [%v, %v)", attempt, d, tc.min[i], tc.max[i])
+					}
+				}
+			}
+		})
+	}
+}
+
+func TestMaxAttemptsSettingIgnored(t *testing.T) {
+	isolate(t, "[default]\nregion = eu-west-1\nmax_attempts = 2\n", "")
+	t.Setenv("AWS_MAX_ATTEMPTS", "2")
+	cfg, _ := baseConfig(t, Options{})
+	if cfg.RetryMaxAttempts != 0 || cfg.Retryer().MaxAttempts() != 7 {
+		t.Errorf("RetryMaxAttempts = %d, MaxAttempts() = %d, want 0 and 7", cfg.RetryMaxAttempts, cfg.Retryer().MaxAttempts())
+	}
+}
+
+// fakeSSM returns an SSM client that talks to the fake through the toolkit's client settings, and the recorder of the traces it sends.
+func fakeSSM(t *testing.T) (*ssm.Client, *awsfake.Server, *toolkittest.Recorder) {
+	t.Helper()
+	f := awsfake.New(t)
+	fakeCfg := f.ConfigFor("us-east-1")
+	cfg, rec := baseConfig(t, Options{Config: &fakeCfg})
+	return ssm.NewFromConfig(cfg), f, rec
+}
+
+// traces returns the texts of the CDK_SDK_I0100 messages rec received, checking their level and payload.
+func traces(t *testing.T, rec *toolkittest.Recorder) []string {
+	t.Helper()
+	var out []string
+	for _, m := range rec.WithCode("CDK_SDK_I0100") {
+		p, ok := m.Data.(iohost.SDKTrace)
+		if m.Level != iohost.LevelTrace || !ok || m.Text != "[SDK "+p.SDKLevel+"] "+p.Content {
+			t.Errorf("message = %+v, want a trace with an SDKTrace payload that matches its text", m)
+		}
+		out = append(out, m.Text)
+	}
+	return out
+}
+
+func TestCallTrace(t *testing.T) {
+	client, f, rec := fakeSSM(t)
+	f.On("GetParameter", `{"Parameter":{"Name":"foo","Value":"bar"}}`)
+	if _, err := client.GetParameter(t.Context(), &ssm.GetParameterInput{Name: aws.String("foo")}); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := traces(t, rec), []string{"[SDK info] SSM.GetParameter -> OK"}; !slices.Equal(got, want) {
+		t.Errorf("traces = %q, want %q", got, want)
+	}
+}
+
+func TestCallTraceError(t *testing.T) {
+	client, f, rec := fakeSSM(t)
+	f.OnError("GetParameter", http.StatusBadRequest, `{"__type":"ParameterNotFound","message":"Parameter foo not found."}`)
+	if _, err := client.GetParameter(t.Context(), &ssm.GetParameterInput{Name: aws.String("foo")}); err == nil {
+		t.Fatal("GetParameter succeeded")
+	}
+	if got, want := traces(t, rec), []string{"[SDK error] SSM.GetParameter -> ParameterNotFound: Parameter foo not found."}; !slices.Equal(got, want) {
+		t.Errorf("traces = %q, want %q", got, want)
+	}
+}
+
+func TestCallTraceRetried(t *testing.T) {
+	client, f, rec := fakeSSM(t)
+	f.OnError("GetParameter", http.StatusBadRequest, `{"__type":"ThrottlingException","message":"Rate exceeded"}`)
+	f.Then("GetParameter", http.StatusOK, `{"Parameter":{"Name":"foo","Value":"bar"}}`)
+	if _, err := client.GetParameter(t.Context(), &ssm.GetParameterInput{Name: aws.String("foo")}); err != nil {
+		t.Fatal(err)
+	}
+	got := traces(t, rec)
+	m := regexp.MustCompile(`^\[SDK info\] \[2 attempts, (\d+)ms retry\] SSM\.GetParameter -> OK$`).FindStringSubmatch(strings.Join(got, "\n"))
+	if m == nil {
+		t.Fatalf("traces = %q, want one line for two attempts", got)
+	}
+	// The first retry waits between 300 and 600 ms.
+	if ms, _ := strconv.Atoi(m[1]); ms < 300 || ms > 1500 {
+		t.Errorf("retry wait = %d ms, want at least 300 ms", ms)
+	}
+}
+
+func TestCallTraceOmitsInput(t *testing.T) {
+	client, f, rec := fakeSSM(t)
+	f.On("PutParameter", `{"Version":1}`)
+	if _, err := client.PutParameter(t.Context(), &ssm.PutParameterInput{Name: aws.String("db-password"), Value: aws.String("hunter2"), Type: "SecureString"}); err != nil {
+		t.Fatal(err)
+	}
+	got := traces(t, rec)
+	if len(got) != 1 {
+		t.Fatalf("traces = %q, want one", got)
+	}
+	for _, s := range []string{"hunter2", "db-password"} {
+		if strings.Contains(got[0], s) {
+			t.Errorf("trace %q holds the input %q", got[0], s)
+		}
+	}
+}
+
+func TestUserAgent(t *testing.T) {
+	client, f, _ := fakeSSM(t)
+	f.On("GetParameter", `{"Parameter":{"Name":"foo","Value":"bar"}}`)
+	if _, err := client.GetParameter(t.Context(), &ssm.GetParameterInput{Name: aws.String("foo")}); err != nil {
+		t.Fatal(err)
+	}
+	ua := f.CallsTo("GetParameter")[0].Header.Get("User-Agent")
+	if !regexp.MustCompile(`(^| )asteroid-computing-aws-cdk-toolkit/\S+`).MatchString(ua) {
+		t.Errorf("User-Agent = %q, want it to name asteroid-computing-aws-cdk-toolkit", ua)
+	}
+}
+
+func TestCallerConfigUntouched(t *testing.T) {
+	apiOptions := make([]func(*middleware.Stack) error, 0, 4)
+	caller := aws.Config{Region: "eu-west-1", APIOptions: apiOptions}
+	baseConfig(t, Options{Config: &caller})
+	if len(caller.APIOptions) != 0 || caller.Retryer != nil || caller.Logger != nil {
+		t.Errorf("the caller's configuration changed: %+v", caller)
+	}
+}
+
+func TestSDKLogger(t *testing.T) {
+	cfg, rec := baseConfig(t, Options{Config: &aws.Config{Region: "eu-west-1"}})
+	cfg.Logger.Logf(logging.Debug, "too much detail")
+	cfg.Logger.(logging.ContextLogger).WithContext(t.Context()).Logf(logging.Warn, "response has no %s", "checksum")
+	if got, want := traces(t, rec), []string{"[SDK warn] response has no checksum"}; !slices.Equal(got, want) {
+		t.Errorf("traces = %q, want %q", got, want)
+	}
+}
+
+// TestCallMessage ports upstream's sdk-logger formatting tests, without the input upstream's line holds.
+func TestCallMessage(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		attempts int
+		err      error
+		want     string
+	}{
+		{"success", 1, nil, "[SDK info] S3.GetBucketLocation -> OK"},
+		{"success after retries", 2, nil, "[SDK info] [2 attempts, 30ms retry] S3.GetBucketLocation -> OK"},
+		{"failure", 1, errors.New("it failed"), "[SDK error] S3.GetBucketLocation -> it failed"},
+		{"failure after retries", 2, errors.New("it failed"), "[SDK error] [2 attempts, 30ms retry] S3.GetBucketLocation -> it failed"},
+		{"service ID with spaces", 1, nil, "[SDK info] Route53.GetHostedZone -> OK"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			service, op := "S3", "GetBucketLocation"
+			if tc.name == "service ID with spaces" {
+				service, op = "Route 53", "GetHostedZone"
+			}
+			m := callMessage(service, op, tc.attempts, 30*time.Millisecond, tc.err)
+			if m.Text != tc.want || m.Code != "CDK_SDK_I0100" || m.Level != iohost.LevelTrace {
+				t.Errorf("message = %+v, want a trace %q", m, tc.want)
+			}
+		})
+	}
+}

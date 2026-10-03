@@ -1,0 +1,175 @@
+package awsauth
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"math"
+	"math/rand/v2"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/asteroid-computing/aws-cdk-toolkit/internal/buildinfo"
+	"github.com/asteroid-computing/aws-cdk-toolkit/internal/iohelper"
+	"github.com/asteroid-computing/aws-cdk-toolkit/iohost"
+	"github.com/aws/aws-sdk-go-v2/aws"
+	awsmiddleware "github.com/aws/aws-sdk-go-v2/aws/middleware"
+	"github.com/aws/aws-sdk-go-v2/aws/retry"
+	"github.com/aws/aws-sdk-go-v2/service/cloudformation"
+	"github.com/aws/smithy-go"
+	"github.com/aws/smithy-go/logging"
+	"github.com/aws/smithy-go/middleware"
+)
+
+// userAgentName is the name the toolkit's AWS calls carry in their user agent, followed by this module's version (Epic D's D.3-D2).
+const userAgentName = "asteroid-computing-aws-cdk-toolkit"
+
+// configure applies the toolkit's client settings to cfg, as upstream's SDK class does to every client it makes: retries, the user agent, a trace of each call, and the SDK's warnings.
+func configure(cfg *aws.Config, io *iohelper.Helper) {
+	cfg.Retryer = func() aws.Retryer {
+		return newRetryer(7, cappedBackoff{base: 300 * time.Millisecond, cap: 15 * time.Second})
+	}
+	// The SDK wraps the retryer to honour AWS_MAX_ATTEMPTS and max_attempts; upstream's explicit retry strategy beats them, and so does this.
+	cfg.RetryMaxAttempts = 0
+	cfg.APIOptions = append(slices.Clip(cfg.APIOptions), awsmiddleware.AddUserAgentKeyValue(userAgentName, buildinfo.Version()), callTrace(io))
+	cfg.Logger = sdkLogger{ctx: context.Background(), io: io}
+}
+
+// CloudFormationOptions sets a CloudFormation client's retries, which wait longer than other clients' do, as upstream's do.
+// Callers pass it to cloudformation.NewFromConfig.
+func CloudFormationOptions(o *cloudformation.Options) {
+	o.Retryer = newRetryer(7, cappedBackoff{base: time.Second, cap: 15 * time.Second})
+}
+
+// stsRetryer returns the retryer for the STS calls that check credentials and find the default account: three quick attempts, without jitter or cap, as upstream makes them.
+func stsRetryer() aws.Retryer {
+	return newRetryer(3, retry.BackoffDelayerFunc(func(attempt int, _ error) (time.Duration, error) {
+		return 100 * time.Millisecond << attempt, nil
+	}))
+}
+
+// newRetryer returns the SDK's standard retryer, whose retry quota matches the JavaScript SDK's, with attempts and backoff in place of its own.
+func newRetryer(attempts int, backoff retry.BackoffDelayer) aws.Retryer {
+	return retry.NewStandard(func(o *retry.StandardOptions) {
+		o.MaxAttempts = attempts
+		o.Backoff = backoff
+	})
+}
+
+// cappedBackoff is upstream's cappedExponentialBackoff.
+// The delay before retry n is base·2ⁿ, capped, with equal jitter: a random point in its upper half, so that callers throttled together disperse and no wait collapses to nothing.
+//
+// The SDK numbers the first retry 1, as the JavaScript SDK does.
+// Its opt-in AWS_NEW_RETRIES_2026 numbers it 0, which shortens every wait by one step.
+type cappedBackoff struct {
+	base, cap time.Duration
+
+	// rand returns a number in [0, 1); nil means math/rand/v2's.
+	rand func() float64
+}
+
+func (b cappedBackoff) BackoffDelay(attempt int, _ error) (time.Duration, error) {
+	r := rand.Float64
+	if b.rand != nil {
+		r = b.rand
+	}
+	ms := min(float64(b.base.Milliseconds())*math.Exp2(float64(attempt)), float64(b.cap.Milliseconds()))
+	return time.Duration(math.Floor(ms/2+r()*ms/2)) * time.Millisecond, nil
+}
+
+// callTrace returns the middleware that sends a CDK_SDK_I0100 trace for each API call: "Service.Op -> OK", or the error, preceded by the attempts and the time spent waiting between them when the call was retried.
+//
+// Upstream's line also holds the call's input, after the JavaScript SDK redacts the fields its models mark as sensitive.
+// The Go SDK has no such redaction, so the input is left out (Epic D's D.3-D1).
+func callTrace(io *iohelper.Helper) func(*middleware.Stack) error {
+	return func(stack *middleware.Stack) error {
+		// First in the finalize step, outside the retry loop, it sees the call as a whole.
+		err := stack.Finalize.Add(middleware.FinalizeMiddlewareFunc("CDKCallTrace", func(ctx context.Context, in middleware.FinalizeInput, next middleware.FinalizeHandler) (middleware.FinalizeOutput, middleware.Metadata, error) {
+			var c call
+			out, md, err := next.HandleFinalize(context.WithValue(ctx, callKey{}, &c), in)
+			attempts := 1
+			if r, ok := retry.GetAttemptResults(md); ok && len(r.Results) > 0 {
+				attempts = len(r.Results)
+			}
+			// A trace that can't be sent doesn't fail the call, as upstream doesn't wait for it.
+			_ = io.Notify(ctx, callMessage(awsmiddleware.GetServiceID(ctx), awsmiddleware.GetOperationName(ctx), attempts, c.waited, err))
+			return out, md, err
+		}), middleware.Before)
+		if err != nil {
+			return err
+		}
+		// Last in the finalize step, inside the retry loop, it sees each attempt; the gaps between attempts are the time spent waiting to retry.
+		return stack.Finalize.Add(middleware.FinalizeMiddlewareFunc("CDKCallTraceAttempt", func(ctx context.Context, in middleware.FinalizeInput, next middleware.FinalizeHandler) (middleware.FinalizeOutput, middleware.Metadata, error) {
+			c, _ := ctx.Value(callKey{}).(*call)
+			if c != nil && !c.ended.IsZero() {
+				c.waited += time.Since(c.ended)
+			}
+			out, md, err := next.HandleFinalize(ctx, in)
+			if c != nil {
+				c.ended = time.Now()
+			}
+			return out, md, err
+		}), middleware.After)
+	}
+}
+
+type callKey struct{}
+
+// call is what callTrace learns about one API call's attempts.
+type call struct {
+	ended  time.Time     // when the last attempt ended
+	waited time.Duration // the time between attempts
+}
+
+// callMessage returns the trace of an API call.
+// The service is the SDK's service ID without spaces, such as "Route53", which is the JavaScript client's name, as upstream prints it, for most services.
+func callMessage(service, op string, attempts int, waited time.Duration, err error) iohost.Message {
+	level, result := "info", "OK"
+	if err != nil {
+		level, result = "error", describe(err)
+	}
+	var b strings.Builder
+	if attempts > 1 {
+		fmt.Fprintf(&b, "[%d attempts, %dms retry] ", attempts, waited.Milliseconds())
+	}
+	fmt.Fprintf(&b, "%s.%s -> %s", strings.ReplaceAll(service, " ", ""), op, result)
+	return sdkMessage(level, b.String())
+}
+
+// describe returns an API call's error as the JavaScript SDK's errors print, "Code: message", when it is an AWS error, and as Go prints it otherwise.
+func describe(err error) string {
+	apiErr, ok := errors.AsType[smithy.APIError](err)
+	if !ok {
+		return err.Error()
+	}
+	if apiErr.ErrorMessage() == "" {
+		return apiErr.ErrorCode()
+	}
+	return apiErr.ErrorCode() + ": " + apiErr.ErrorMessage()
+}
+
+// sdkMessage returns a CDK_SDK_I0100 trace of content, which the SDK reported at level, as upstream's IoHostSdkLogger formats it.
+func sdkMessage(level, content string) iohost.Message {
+	return iohost.SDKI0100.Msg(fmt.Sprintf("[SDK %s] %s", level, content), iohost.SDKTrace{SDKLevel: level, Content: content})
+}
+
+// sdkLogger sends the SDK's warnings to the host as CDK_SDK_I0100 traces, synchronously, so they arrive in order (Epic D's ED-4).
+// The SDK's debug output is dropped, as upstream judges it too much detail.
+type sdkLogger struct {
+	ctx context.Context
+	io  *iohelper.Helper
+}
+
+func (l sdkLogger) Logf(c logging.Classification, format string, v ...any) {
+	if c != logging.Warn {
+		return
+	}
+	_ = l.io.Notify(l.ctx, sdkMessage("warn", fmt.Sprintf(format, v...)))
+}
+
+// WithContext returns the logger for one operation, whose messages carry its context.
+func (l sdkLogger) WithContext(ctx context.Context) logging.Logger {
+	l.ctx = ctx
+	return l
+}

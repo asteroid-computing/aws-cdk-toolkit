@@ -105,3 +105,15 @@ type StackProgress struct {
 	// Formatted is the progress as upstream prints it, such as "34/42", or just "34" when the total isn't known.
 	Formatted string
 }
+
+// SDKTrace is the payload of a trace from the AWS SDK (CDK_SDK_I0100): one line per API call, and the SDK's own warnings.
+//
+// Upstream's content is the JavaScript SDK's raw log arguments, which include each call's input and output.
+// This port's is the line as text, and never includes a call's input, which may hold secrets the Go SDK cannot redact.
+type SDKTrace struct {
+	// SDKLevel is the level the SDK reported at: "info" for a call that succeeded, "error" for one that failed, and "warn" for a warning.
+	SDKLevel string
+
+	// Content is the trace, such as "SSM.GetParameter -> OK".
+	Content string
+}

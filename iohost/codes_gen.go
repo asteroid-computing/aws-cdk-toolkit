@@ -708,8 +708,8 @@ var AssemblyE9999 = Code[any]{ID: "CDK_ASSEMBLY_E9999", Level: LevelError, Descr
 // SDKI0100 is CDK_SDK_I0100: An SDK trace. SDK traces are emitted as traces to the IoHost, but contain the original SDK logging level.
 //
 // It is sent at trace level.
-// Its payload is upstream's SdkTrace, which is not ported yet, so Data is untyped.
-var SDKI0100 = Code[any]{ID: "CDK_SDK_I0100", Level: LevelTrace, Description: "An SDK trace. SDK traces are emitted as traces to the IoHost, but contain the original SDK logging level."}
+// Its payload is [SDKTrace].
+var SDKI0100 = Code[SDKTrace]{ID: "CDK_SDK_I0100", Level: LevelTrace, Description: "An SDK trace. SDK traces are emitted as traces to the IoHost, but contain the original SDK logging level."}
 
 // SDKI1100 is CDK_SDK_I1100: Get an MFA token for an MFA device.
 //

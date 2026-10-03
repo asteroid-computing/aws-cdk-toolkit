@@ -13,7 +13,6 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
-	"runtime/debug"
 	"slices"
 	"strconv"
 	"strings"
@@ -22,6 +21,7 @@ import (
 
 	"github.com/asteroid-computing/aws-cdk-toolkit/cdkerr"
 	"github.com/asteroid-computing/aws-cdk-toolkit/cloudassembly"
+	"github.com/asteroid-computing/aws-cdk-toolkit/internal/buildinfo"
 	"github.com/asteroid-computing/aws-cdk-toolkit/internal/iohelper"
 	"github.com/asteroid-computing/aws-cdk-toolkit/internal/lock"
 	"github.com/asteroid-computing/aws-cdk-toolkit/iohost"
@@ -36,9 +36,6 @@ const (
 	envAssemblyVersion         = "CDK_CLI_ASM_VERSION"
 	envToolkitVersion          = "CDK_TOOLKIT_VERSION"
 )
-
-// modulePath is this module's path, which CDK_TOOLKIT_VERSION names.
-const modulePath = "github.com/asteroid-computing/aws-cdk-toolkit"
 
 // SynthOptions are the settings an app is synthesized with, sent to it through context and the environment: upstream's AppSynthOptions.
 // The zero value is upstream's default.
@@ -244,7 +241,7 @@ func versionEnv(outdir string) map[string]string {
 	return map[string]string{
 		envOutdir:          outdir,
 		envAssemblyVersion: cloudassembly.SchemaVersion,
-		envToolkitVersion:  modulePath + "@" + toolkitVersion(),
+		envToolkitVersion:  buildinfo.ModulePath + "@" + buildinfo.Version(),
 	}
 }
 
@@ -254,24 +251,6 @@ func notifyEnv(ctx context.Context, io *iohelper.Helper, outdir string, env map[
 		return err
 	}
 	return io.Notify(ctx, iohost.AssemblyI0010.Msg(fmt.Sprintf("env: %v", env), nil))
-}
-
-// toolkitVersion returns this module's version, without its "v", as the binary was built with it.
-func toolkitVersion() string {
-	info, ok := debug.ReadBuildInfo()
-	if !ok {
-		return "(unknown)"
-	}
-	mod := &info.Main
-	for _, d := range info.Deps {
-		if d.Path == modulePath {
-			mod = d
-		}
-	}
-	if mod.Path != modulePath || mod.Version == "" {
-		return "(unknown)"
-	}
-	return strings.TrimPrefix(mod.Version, "v")
 }
 
 // encodeContext returns c as a JSON object with its keys sorted, so the same context always encodes the same way.

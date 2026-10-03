@@ -4,6 +4,7 @@ import (
 	"encoding/xml"
 	"testing"
 
+	"github.com/asteroid-computing/aws-cdk-toolkit/internal/awsfake"
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/ec2/types"
 )
@@ -30,7 +31,7 @@ var allEgress = []permissionXML{{Protocol: "-1", V4: []string{"0.0.0.0/0"}}, {Pr
 
 func securityGroupFake(t *testing.T) *awsFake {
 	f := newAWSFake(t)
-	f.on("DescribeSecurityGroups", xmlBody(securityGroupsXML{Groups: []securityGroupXML{{"sg-1234", allEgress}}}))
+	f.On("DescribeSecurityGroups", awsfake.XMLBody(securityGroupsXML{Groups: []securityGroupXML{{"sg-1234", allEgress}}}))
 	return f
 }
 
@@ -49,21 +50,21 @@ func TestSecurityGroup(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			f := securityGroupFake(t)
 			f.wantValue(securityGroupProvider{}, tt.props, `{"securityGroupId":"sg-1234","allowAllOutbound":true}`)
-			wantParams(t, f.callsTo("DescribeSecurityGroups")[0], tt.params)
+			awsfake.WantParams(t, f.CallsTo("DescribeSecurityGroups")[0], tt.params)
 		})
 	}
 }
 
 func TestSecurityGroupErrors(t *testing.T) {
 	f := securityGroupFake(t)
-	f.on("DescribeSecurityGroups", xmlBody(securityGroupsXML{Groups: []securityGroupXML{{ID: "sg-1234", Egress: []permissionXML{{Protocol: "-1", V4: []string{"10.0.0.0/16"}}}}}}))
+	f.On("DescribeSecurityGroups", awsfake.XMLBody(securityGroupsXML{Groups: []securityGroupXML{{ID: "sg-1234", Egress: []permissionXML{{Protocol: "-1", V4: []string{"10.0.0.0/16"}}}}}}))
 	f.wantValue(securityGroupProvider{}, `{"securityGroupId":"sg-1234"}`, `{"securityGroupId":"sg-1234","allowAllOutbound":false}`)
 
-	f.on("DescribeSecurityGroups", xmlBody(securityGroupsXML{}))
+	f.On("DescribeSecurityGroups", awsfake.XMLBody(securityGroupsXML{}))
 	_, err := f.value(securityGroupProvider{}, `{"account":"1234","region":"us-east-1","securityGroupId":"sg-1234"}`)
 	wantError(t, err, "SecurityGroupNotFound", `^No security groups found matching \{"account":"1234","region":"us-east-1","securityGroupId":"sg-1234"\}$`)
 
-	f.on("DescribeSecurityGroups", xmlBody(securityGroupsXML{Groups: []securityGroupXML{{ID: "sg-1234"}, {ID: "sg-1234"}}}))
+	f.On("DescribeSecurityGroups", awsfake.XMLBody(securityGroupsXML{Groups: []securityGroupXML{{ID: "sg-1234"}, {ID: "sg-1234"}}}))
 	_, err = f.value(securityGroupProvider{}, `{"securityGroupId":"sg-1234"}`)
 	wantError(t, err, "MultipleSecurityGroupsFound", "^More than one security groups found matching ")
 

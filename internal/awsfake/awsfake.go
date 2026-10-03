@@ -1,0 +1,166 @@
+// Package awsfake is an httptest fake of AWS, for tests: real SDK clients talk to it, so tests need no mocks (ADR 0001, Epic D's ED-3).
+//
+// It speaks the protocols the toolkit's clients use: the JSON protocols (by X-Amz-Target), the query protocols (by the form's Action), and Route 53's REST-XML protocol.
+// Each operation is answered with the responses set for it, in turn, repeating the last, and every call is recorded.
+package awsfake
+
+import (
+	"context"
+	"encoding/xml"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"strings"
+	"sync"
+	"testing"
+
+	"github.com/aws/aws-sdk-go-v2/aws"
+)
+
+// Server is the fake.
+type Server struct {
+	t   testing.TB
+	srv *httptest.Server
+
+	mu        sync.Mutex
+	responses map[string][]response
+	calls     []Call
+}
+
+type response struct {
+	status int
+	body   string
+}
+
+// Call is one call the fake received.
+type Call struct {
+	// Op is the operation, such as "GetParameter".
+	Op string
+
+	// Params are the parameters of a query or REST call, from the form or the URL.
+	Params url.Values
+
+	// Body is the request body, which holds a JSON call's parameters.
+	Body string
+
+	// Header is the request's header.
+	Header http.Header
+}
+
+// New starts a fake that lives as long as the test.
+// A call to an operation with no responses set fails the test.
+func New(t testing.TB) *Server {
+	f := &Server{t: t, responses: map[string][]response{}}
+	f.srv = httptest.NewServer(http.HandlerFunc(f.serve))
+	t.Cleanup(f.srv.Close)
+	return f
+}
+
+// On sets the successful responses to op, replacing any set before.
+func (f *Server) On(op string, bodies ...string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.responses[op] = nil
+	for _, b := range bodies {
+		f.responses[op] = append(f.responses[op], response{http.StatusOK, b})
+	}
+}
+
+// OnError makes op fail with status and body, replacing any responses set before.
+func (f *Server) OnError(op string, status int, body string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.responses[op] = []response{{status, body}}
+}
+
+// Then adds a response with status and body after those already set for op.
+func (f *Server) Then(op string, status int, body string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.responses[op] = append(f.responses[op], response{status, body})
+}
+
+// CallsTo returns the calls to op.
+func (f *Server) CallsTo(op string) []Call {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var out []Call
+	for _, c := range f.calls {
+		if c.Op == op {
+			out = append(out, c)
+		}
+	}
+	return out
+}
+
+// ConfigFor returns a configuration in region that points clients at the fake, with static credentials and no retries.
+func (f *Server) ConfigFor(region string) aws.Config {
+	return aws.Config{
+		Region: region,
+		Credentials: aws.CredentialsProviderFunc(func(context.Context) (aws.Credentials, error) {
+			return aws.Credentials{AccessKeyID: "AKIDEXAMPLE", SecretAccessKey: "secret", Source: "awsfake"}, nil
+		}),
+		BaseEndpoint: aws.String(f.srv.URL),
+		HTTPClient:   f.srv.Client(),
+		Retryer:      func() aws.Retryer { return aws.NopRetryer{} },
+	}
+}
+
+func (f *Server) serve(w http.ResponseWriter, r *http.Request) {
+	body, _ := io.ReadAll(r.Body)
+	c := Call{Body: string(body), Header: r.Header.Clone()}
+	contentType := "text/xml"
+	switch {
+	case r.Header.Get("X-Amz-Target") != "":
+		_, c.Op, _ = strings.Cut(r.Header.Get("X-Amz-Target"), ".")
+		// The client names the JSON protocol version it speaks, 1.0 or 1.1, and expects the same back.
+		contentType = r.Header.Get("Content-Type")
+	case strings.HasPrefix(r.URL.Path, "/2013-04-01/hostedzonesbyname"):
+		c.Op, c.Params = "ListHostedZonesByName", r.URL.Query()
+	case strings.HasPrefix(r.URL.Path, "/2013-04-01/hostedzone/"):
+		c.Op, c.Params = "GetHostedZone", url.Values{"Id": {strings.TrimPrefix(r.URL.Path, "/2013-04-01/hostedzone/")}}
+	default:
+		c.Params, _ = url.ParseQuery(string(body))
+		c.Op = c.Params.Get("Action")
+	}
+
+	f.mu.Lock()
+	f.calls = append(f.calls, c)
+	queue := f.responses[c.Op]
+	var resp response
+	if len(queue) > 0 {
+		resp = queue[0]
+		if len(queue) > 1 {
+			f.responses[c.Op] = queue[1:]
+		}
+	}
+	f.mu.Unlock()
+	if len(queue) == 0 {
+		f.t.Errorf("awsfake: unexpected call to %q", c.Op)
+		http.Error(w, "unexpected call", http.StatusNotImplemented)
+		return
+	}
+	w.Header().Set("Content-Type", contentType)
+	w.WriteHeader(resp.status)
+	io.WriteString(w, resp.body)
+}
+
+// WantParams checks that c has the parameters in want, among others.
+func WantParams(t testing.TB, c Call, want map[string]string) {
+	t.Helper()
+	for k, v := range want {
+		if got := c.Params.Get(k); got != v {
+			t.Errorf("%s: parameter %s = %q, want %q", c.Op, k, got, v)
+		}
+	}
+}
+
+// XMLBody encodes v, the response of a query or REST-XML operation, as XML.
+func XMLBody(v any) string {
+	b, err := xml.Marshal(v)
+	if err != nil {
+		panic(err)
+	}
+	return string(b)
+}

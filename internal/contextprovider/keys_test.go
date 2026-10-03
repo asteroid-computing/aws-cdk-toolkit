@@ -3,6 +3,8 @@ package contextprovider
 import (
 	"encoding/xml"
 	"testing"
+
+	"github.com/asteroid-computing/aws-cdk-toolkit/internal/awsfake"
 )
 
 // The tests in this file port upstream's keys and endpoint-service-availability-zones tests.
@@ -25,26 +27,26 @@ func aliases(next string, pairs ...string) string {
 func TestKey(t *testing.T) {
 	const props = `{"account":"123456789012","region":"us-east-1","aliasName":"alias/foo"}`
 	f := newAWSFake(t)
-	f.on("ListAliases", aliases("", "alias/foo", "1234abcd-12ab-34cd-56ef-123456789000"))
+	f.On("ListAliases", aliases("", "alias/foo", "1234abcd-12ab-34cd-56ef-123456789000"))
 	f.wantValue(keyProvider{}, props, `{"keyId":"1234abcd-12ab-34cd-56ef-123456789000"}`)
 
-	f.on("ListAliases", aliases("", "alias/bar", "key-0", "alias/foo", "key-1", "alias/fooBar", "key-2"))
+	f.On("ListAliases", aliases("", "alias/bar", "key-0", "alias/foo", "key-1", "alias/fooBar", "key-2"))
 	f.wantValue(keyProvider{}, props, `{"keyId":"key-1"}`)
 
-	f.on("ListAliases", aliases("nextMarker", "alias/key1", "key-0", "alias/key2", "key-1", "alias/key3", "key-2"), aliases("", "alias/key4", "key-3", "alias/foo", "key-4", "alias/key5", "key-5"))
+	f.On("ListAliases", aliases("nextMarker", "alias/key1", "key-0", "alias/key2", "key-1", "alias/key3", "key-2"), aliases("", "alias/key4", "key-3", "alias/foo", "key-4", "alias/key5", "key-5"))
 	f.wantValue(keyProvider{}, props, `{"keyId":"key-4"}`)
-	if calls := f.callsTo("ListAliases"); len(calls) != 4 || calls[3].body != `{"Marker":"nextMarker"}` {
+	if calls := f.CallsTo("ListAliases"); len(calls) != 4 || calls[3].Body != `{"Marker":"nextMarker"}` {
 		t.Errorf("ListAliases calls = %+v", calls)
 	}
 
-	f.on("ListAliases", aliases(""))
+	f.On("ListAliases", aliases(""))
 	_, err := f.value(keyProvider{}, props)
 	wantError(t, err, "KeyNotFound", "^Could not find any key with alias named alias/foo$")
 
 	// A missing key gives the dummy value when the query ignores missing context.
-	f.on("ListAliases", `{}`)
+	f.On("ListAliases", `{}`)
 	f.wantValue(keyProvider{}, `{"account":"123456789012","region":"us-east-1","aliasName":"alias/foo","dummyValue":{"keyId":"1234abcd-12ab-34cd-56ef-1234567890ab"},"ignoreErrorOnMissingContext":true}`, `{"keyId":"1234abcd-12ab-34cd-56ef-1234567890ab"}`)
-	if body := f.callsTo("ListAliases")[len(f.callsTo("ListAliases"))-1].body; body != `{}` {
+	if body := f.CallsTo("ListAliases")[len(f.CallsTo("ListAliases"))-1].Body; body != `{}` {
 		t.Errorf("ListAliases request = %s, want no KeyId", body)
 	}
 	_, err = f.value(keyProvider{}, `{"aliasName":"alias/foo","dummyValue":{"keyId":"x"},"ignoreErrorOnMissingContext":false}`)
@@ -52,7 +54,7 @@ func TestKey(t *testing.T) {
 	_, err = f.value(keyProvider{}, `{"aliasName":"alias/foo","dummyValue":{"other":"x"},"ignoreErrorOnMissingContext":true}`)
 	wantError(t, err, "KeyNotFound", "")
 
-	f.on("ListAliases", `{"Aliases":[{"AliasName":"alias/foo"}]}`)
+	f.On("ListAliases", `{"Aliases":[{"AliasName":"alias/foo"}]}`)
 	_, err = f.value(keyProvider{}, props)
 	wantError(t, err, "KeyMissingTargetId", "^Could not find any key with alias named alias/foo$")
 }
@@ -69,14 +71,14 @@ type endpointServiceXML struct {
 func TestEndpointServiceAZs(t *testing.T) {
 	const props = `{"serviceName":"svc","account":"foo","region":"rgn"}`
 	f := newAWSFake(t)
-	f.on("DescribeVpcEndpointServices", xmlBody(endpointServicesXML{}))
+	f.On("DescribeVpcEndpointServices", awsfake.XMLBody(endpointServicesXML{}))
 	f.wantValue(endpointServiceAZProvider{}, props, `[]`)
 
-	f.on("DescribeVpcEndpointServices", xmlBody(endpointServicesXML{Services: []endpointServiceXML{{AZs: []string{"us-east-1a"}}}}))
+	f.On("DescribeVpcEndpointServices", awsfake.XMLBody(endpointServicesXML{Services: []endpointServiceXML{{AZs: []string{"us-east-1a"}}}}))
 	f.wantValue(endpointServiceAZProvider{}, props, `["us-east-1a"]`)
-	wantParams(t, f.callsTo("DescribeVpcEndpointServices")[1], map[string]string{"ServiceName.1": "svc"})
+	awsfake.WantParams(t, f.CallsTo("DescribeVpcEndpointServices")[1], map[string]string{"ServiceName.1": "svc"})
 
 	// Unlike upstream, which gives no value, a service whose details hold no zones gives an empty list.
-	f.on("DescribeVpcEndpointServices", xmlBody(endpointServicesXML{Services: []endpointServiceXML{{}}}))
+	f.On("DescribeVpcEndpointServices", awsfake.XMLBody(endpointServicesXML{Services: []endpointServiceXML{{}}}))
 	f.wantValue(endpointServiceAZProvider{}, props, `[]`)
 }
