@@ -2,6 +2,9 @@
 //
 // A provider that fails does not fail the synthesis: its error becomes the value, as {"$providerError": "...", "$dontSaveContext": true}, which the app reports, and which is never saved.
 // A provider name nobody registered does fail it, because that is a setup mistake rather than a failed lookup.
+//
+// [Builtin] holds the providers ported so far, of SSM parameters, availability zones, VPCs, AMIs and hosted zones; their files say where each differs from upstream.
+// A provider reads AWS with the configuration [Query.Config] returns for the query's environment and lookup role, which the toolkit's AWS access provides.
 package contextprovider
 
 import (
@@ -14,6 +17,7 @@ import (
 	"github.com/asteroid-computing/aws-cdk-toolkit/cloudassembly"
 	"github.com/asteroid-computing/aws-cdk-toolkit/internal/iohelper"
 	"github.com/asteroid-computing/aws-cdk-toolkit/iohost"
+	"github.com/aws/aws-sdk-go-v2/aws"
 )
 
 // ProviderErrorKey holds the error message in the value a failed lookup leaves, as aws-cdk-lib's cx-api names it.
@@ -38,6 +42,29 @@ type Query struct {
 
 	// Messages sends the provider's messages to the host.
 	Messages Messages
+
+	aws  AWS
+	role LookupRole
+}
+
+// LookupRole is the role a query names for reading its account: the lookup role of the stack's bootstrap, as aws-cdk-lib's ContextLookupRoleOptions describes it.
+type LookupRole struct {
+	// Arn is the role's ARN, with its placeholders resolved; empty means the base credentials.
+	Arn string
+
+	ExternalID string
+
+	// AdditionalOptions are further AssumeRole parameters, such as Tags, as a JSON object.
+	AdditionalOptions jsontext.Value
+}
+
+// Config returns the AWS configuration for reading the query's environment through its lookup role: upstream's initContextProviderSdk.
+// It fails with a [cdkerr.Error] of Kind [cdkerr.KindContextProvider] and Code "NoAWSAccess" when the toolkit has no AWS access to give.
+func (q Query) Config(ctx context.Context) (aws.Config, error) {
+	if q.aws == nil {
+		return aws.Config{}, &cdkerr.Error{Kind: cdkerr.KindContextProvider, Code: "NoAWSAccess", Msg: "context lookups need AWS access, and none is configured"}
+	}
+	return q.aws.Config(ctx, q.Environment, q.role)
 }
 
 // Messages sends a provider's messages to the host, naming the provider: upstream's IContextProviderMessages.
@@ -66,6 +93,9 @@ type AWS interface {
 
 	// Partition returns the partition, such as "aws", of the credentials for env.
 	Partition(ctx context.Context, env cloudassembly.Environment) (string, error)
+
+	// Config returns the AWS configuration for reading env, through role when it names one.
+	Config(ctx context.Context, env cloudassembly.Environment, role LookupRole) (aws.Config, error)
 }
 
 // Update is one value the lookups found.
@@ -82,7 +112,8 @@ type Options struct {
 	// Plugins are the plugin providers, by the plugin name a query of provider "plugin" names.
 	Plugins map[string]Provider
 
-	// AWS resolves query environments and the placeholders in lookup role ARNs; when nil, they are passed on as they are.
+	// AWS resolves query environments and the placeholders in lookup role ARNs, and gives providers their AWS configuration.
+	// When nil, environments and ARNs are passed on as they are, and a provider that reads AWS fails.
 	AWS AWS
 }
 
@@ -130,7 +161,7 @@ func provider(m cloudassembly.MissingContext, opts Options) (string, Provider, e
 }
 
 // lookup prepares the query for m and asks p for its value.
-func lookup(ctx context.Context, io *iohelper.Helper, m cloudassembly.MissingContext, name string, p Provider, aws AWS) (jsontext.Value, error) {
+func lookup(ctx context.Context, io *iohelper.Helper, m cloudassembly.MissingContext, name string, p Provider, awsAccess AWS) (jsontext.Value, error) {
 	var props map[string]jsontext.Value
 	if err := json.Unmarshal(m.Props, &props); err != nil {
 		return nil, fmt.Errorf("decoding the query: %w", err)
@@ -142,19 +173,23 @@ func lookup(ctx context.Context, io *iohelper.Helper, m cloudassembly.MissingCon
 	env := cloudassembly.Environment{Name: "?", Account: "?", Region: "?"}
 	if account != "" && region != "" {
 		env = cloudassembly.MakeEnvironment(account, region)
-		if aws != nil {
+		if awsAccess != nil {
 			var err error
-			if env, err = aws.ResolveEnvironment(ctx, env); err != nil {
+			if env, err = awsAccess.ResolveEnvironment(ctx, env); err != nil {
 				return nil, err
 			}
 		}
 	}
-	var arn string
-	if json.Unmarshal(props["lookupRoleArn"], &arn) == nil && arn != "" && aws != nil {
-		resolved, err := cloudassembly.ResolvePlaceholders(ctx, arn, placeholders{aws: aws, env: env})
+	var role LookupRole
+	json.Unmarshal(props["lookupRoleArn"], &role.Arn)
+	json.Unmarshal(props["lookupRoleExternalId"], &role.ExternalID)
+	role.AdditionalOptions = props["assumeRoleAdditionalOptions"]
+	if role.Arn != "" && awsAccess != nil {
+		resolved, err := cloudassembly.ResolvePlaceholders(ctx, role.Arn, placeholders{aws: awsAccess, env: env})
 		if err != nil {
 			return nil, err
 		}
+		role.Arn = resolved
 		b, _ := json.Marshal(resolved)
 		props["lookupRoleArn"] = b
 	}
@@ -163,7 +198,7 @@ func lookup(ctx context.Context, io *iohelper.Helper, m cloudassembly.MissingCon
 		return nil, err
 	}
 
-	v, err := p.Value(ctx, Query{Key: m.Key, Props: q, Environment: env, Messages: Messages{io: io, provider: name}})
+	v, err := p.Value(ctx, Query{Key: m.Key, Props: q, Environment: env, Messages: Messages{io: io, provider: name}, aws: awsAccess, role: role})
 	if err != nil {
 		return nil, err
 	}
