@@ -77,7 +77,7 @@ iohost/           Host interface, Message, Request, Level, message codes and pay
 iohost/console/   the default (non-interactive) host and the terminal host, with the activity printers
 cfndiff/          template diff model and rendering
 toolkittest/      recording Host and fixture helpers for tests
-internal/         iohelper (sending messages, spans), awsauth, deploy, assets, workgraph, bootstrap, contextprovider, cfntemplate, lock, spec
+internal/         iohelper (sending messages, spans), synth (producing assemblies), awsauth, deploy, assets, workgraph, bootstrap, contextprovider, cfntemplate, lock, jsonjs (JSON as JavaScript writes it), spec
 ```
 
 Imports run one way.

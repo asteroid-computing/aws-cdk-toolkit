@@ -34,6 +34,12 @@ type Operation struct {
 	Err error
 }
 
+// ErrorPayload is the payload of a message that reports an error the toolkit is about to return, such as an incompatible cloud assembly (CDK_ASSEMBLY_E1111).
+type ErrorPayload struct {
+	// Err is the error.
+	Err error
+}
+
 // StackMonitoringControlEvent is the payload of the messages that start and stop the monitoring of one stack's deployment events (CDK_TOOLKIT_I5501 and CDK_TOOLKIT_I5503).
 type StackMonitoringControlEvent struct {
 	// Deployment identifies the deployment being monitored.
