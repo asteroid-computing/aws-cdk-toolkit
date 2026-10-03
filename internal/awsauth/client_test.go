@@ -268,3 +268,30 @@ func TestSDKLogger(t *testing.T) {
 		t.Errorf("traces = %q, want %q", got, want)
 	}
 }
+
+// TestCallMessage ports upstream's sdk-logger formatting tests, without the input upstream's line holds.
+func TestCallMessage(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		attempts int
+		err      error
+		want     string
+	}{
+		{"success", 1, nil, "[SDK info] S3.GetBucketLocation -> OK"},
+		{"success after retries", 2, nil, "[SDK info] [2 attempts, 30ms retry] S3.GetBucketLocation -> OK"},
+		{"failure", 1, errors.New("it failed"), "[SDK error] S3.GetBucketLocation -> it failed"},
+		{"failure after retries", 2, errors.New("it failed"), "[SDK error] [2 attempts, 30ms retry] S3.GetBucketLocation -> it failed"},
+		{"service ID with spaces", 1, nil, "[SDK info] Route53.GetHostedZone -> OK"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			service, op := "S3", "GetBucketLocation"
+			if tc.name == "service ID with spaces" {
+				service, op = "Route 53", "GetHostedZone"
+			}
+			m := callMessage(service, op, tc.attempts, 30*time.Millisecond, tc.err)
+			if m.Text != tc.want || m.Code != "CDK_SDK_I0100" || m.Level != iohost.LevelTrace {
+				t.Errorf("message = %+v, want a trace %q", m, tc.want)
+			}
+		})
+	}
+}
