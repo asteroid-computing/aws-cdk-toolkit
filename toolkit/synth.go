@@ -4,15 +4,14 @@ import (
 	"context"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
-	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 
 	"github.com/asteroid-computing/aws-cdk-toolkit/cdkerr"
 	"github.com/asteroid-computing/aws-cdk-toolkit/cloudassembly"
+	"github.com/asteroid-computing/aws-cdk-toolkit/internal/cfntemplate"
 	"github.com/asteroid-computing/aws-cdk-toolkit/internal/iohelper"
-	"github.com/asteroid-computing/aws-cdk-toolkit/internal/jsonjs"
 	"github.com/asteroid-computing/aws-cdk-toolkit/internal/validation"
 	"github.com/asteroid-computing/aws-cdk-toolkit/iohost"
 )
@@ -111,29 +110,20 @@ func (t *Toolkit) reportSynth(ctx context.Context, io *iohelper.Helper, a *Assem
 // It returns the template decoded, and as JSON.stringify(template, undefined, 2) writes it.
 // Upstream removes the rule from the template the cloud assembly caches, so later actions on the same assembly see it gone; this reads the file afresh, and changes nothing but its own copy.
 func obscuredTemplate(s *cloudassembly.Stack) (map[string]any, string, error) {
-	b, err := os.ReadFile(s.TemplatePath())
+	obj, err := cfntemplate.ReadTemplateFile(s.TemplatePath())
 	if err != nil {
 		return nil, "", &cdkerr.Error{Kind: cdkerr.KindAssembly, Msg: "reading the template of stack " + s.DisplayName, Err: err}
 	}
-	obj, err := jsonjs.ParseObject(b)
-	if err != nil {
-		return nil, "", &cdkerr.Error{Kind: cdkerr.KindAssembly, Msg: "decoding " + s.TemplatePath(), Err: err}
-	}
 	if rules, ok := obj.Get("Rules"); ok {
-		if r, err := jsonjs.ParseObject(rules); err == nil {
+		if r, ok := rules.(*cfntemplate.Object); ok {
 			if _, ok := r.Get("CheckBootstrapVersion"); ok && r.Len() == 1 {
 				obj.Delete("Rules")
 			} else if ok {
 				r.Delete("CheckBootstrapVersion")
-				rest, err := r.Format(false)
-				if err != nil {
-					return nil, "", &cdkerr.Error{Kind: cdkerr.KindAssembly, Msg: "formatting the template of stack " + s.DisplayName, Err: err}
-				}
-				obj.Set("Rules", rest)
 			}
 		}
 	}
-	formatted, err := obj.Format(false)
+	formatted, err := cfntemplate.FormatJSON(obj, "  ")
 	if err != nil {
 		return nil, "", &cdkerr.Error{Kind: cdkerr.KindAssembly, Msg: "formatting the template of stack " + s.DisplayName, Err: err}
 	}

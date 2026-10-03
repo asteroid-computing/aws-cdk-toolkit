@@ -139,6 +139,24 @@ func assemblyFiles(t testing.TB, fsys fs.FS) []string {
 	return files
 }
 
+// Templates returns every CloudFormation template file in the corpus, upstream's and the fixture app's, keyed by its slash-separated path in the corpus, such as "synth/stages/cdk.out/assembly-Dev/DevNetwork50E7350E.template.json".
+func Templates(t testing.TB) map[string][]byte {
+	t.Helper()
+	templates := map[string][]byte{}
+	err := fs.WalkDir(corpus, ".", func(name string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() || !strings.HasSuffix(name, ".template.json") {
+			return err
+		}
+		b, err := corpus.ReadFile(name)
+		templates[name] = b
+		return err
+	})
+	if err != nil {
+		t.Fatalf("fixtures: %v", err)
+	}
+	return templates
+}
+
 // ReadFile returns the contents of a file in the corpus, named by its slash-separated path relative to testdata, such as "nested-stack-templates/nested-template.json".
 func ReadFile(t testing.TB, name string) []byte {
 	t.Helper()
