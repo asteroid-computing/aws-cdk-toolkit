@@ -1,4 +1,4 @@
-// Package awsauth gives the toolkit its AWS access: the base configuration and the settings of every client made from it, and in a later item the credentials and roles for each environment.
+// Package awsauth gives the toolkit its AWS access: the base configuration and the settings of every client made from it; the [Provider], which gives out configurations for environments, assuming the roles stack artifacts name; and the [Access] to stacks' environments built on it.
 //
 // The base configuration is the Go SDK's own default resolution, config.LoadDefaultConfig, as it is (Epic D's revised D.1).
 // It doesn't re-create the CDK CLI's extras: the AMAZON_* aliases, the EC2 check before using instance metadata, and the CLI's region fallbacks.
@@ -13,6 +13,8 @@
 //   - a CDK_SDK_I0100 trace of each API call, without its input, and of the SDK's warnings.
 //
 // Upstream's method tracing, which logs every SDK and provider method with a global indent, is not ported (Epic D's D.3-D4).
+//
+// Role sessions are named from CDK_ROLE_SESSION_NAME or the OS user name, as upstream names them; these are the other process globals the package reads.
 package awsauth
 
 import (
@@ -42,6 +44,10 @@ type Options struct {
 
 	// HTTPClient is the client every AWS call goes through, for proxies, CA bundles and timeouts; nil means the SDK's default, which honours HTTPS_PROXY, NO_PROXY and AWS_CA_BUNDLE.
 	HTTPClient aws.HTTPClient
+
+	// AccountCacheFile, when set, caches the default account by access key ID, in upstream's format, so a short-lived process saves an STS call; the CDK CLI uses ~/.cdk/cache/accounts_partitions.json.
+	// The toolkit reaches into no home directory on its own (Epic D's D.2-D3).
+	AccountCacheFile string
 }
 
 // BaseConfig returns the base AWS configuration: opts.Config, or the SDK's default resolution with opts applied, with the region defaulting to [DefaultRegion] and the toolkit's client settings applied.

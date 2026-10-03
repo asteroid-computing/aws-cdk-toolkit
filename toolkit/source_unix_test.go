@@ -95,3 +95,39 @@ func TestFromCdkAppLookups(t *testing.T) {
 		t.Errorf("lookups disabled: error = %v", err)
 	}
 }
+
+// envApp is a CDK app written in shell: it records its default environment, and writes an empty assembly.
+const envApp = `printf '%s %s' "${CDK_DEFAULT_REGION-unset}" "${CDK_DEFAULT_ACCOUNT-unset}" > "$CDK_OUTDIR/env.txt" && printf '{"version": "54.0.0", "artifacts": {}}' > "$CDK_OUTDIR/manifest.json"`
+
+func TestFromCdkAppDefaultEnvironment(t *testing.T) {
+	for _, k := range []string{"CDK_DEFAULT_REGION", "CDK_DEFAULT_ACCOUNT"} {
+		t.Setenv(k, "")
+		os.Unsetenv(k)
+	}
+	sv, f := awsServices(t)
+	for _, tc := range []struct {
+		name string
+		opts CdkAppOptions
+		want string
+	}{
+		{"default", CdkAppOptions{}, "eu-west-3 11111"},
+		{"the caller's Env wins", CdkAppOptions{Env: map[string]string{"CDK_DEFAULT_ACCOUNT": "99999"}}, "eu-west-3 99999"},
+		{"disabled", CdkAppOptions{DisableDefaultEnvironment: true}, "unset unset"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tc.opts.WorkingDir = t.TempDir()
+			a, err := FromCdkApp(envApp, tc.opts).produce(t.Context(), sv)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer a.Close()
+			b, err := os.ReadFile(filepath.Join(a.Dir, "env.txt"))
+			if err != nil || string(b) != tc.want {
+				t.Errorf("the app saw %q, %v, want %q", b, err, tc.want)
+			}
+		})
+	}
+	if n := len(f.CallsTo("GetCallerIdentity")); n != 1 {
+		t.Errorf("GetCallerIdentity called %d times, want 1", n)
+	}
+}

@@ -4,6 +4,7 @@ import (
 	"context"
 
 	"github.com/asteroid-computing/aws-cdk-toolkit/cloudassembly"
+	"github.com/asteroid-computing/aws-cdk-toolkit/internal/awsauth"
 	"github.com/asteroid-computing/aws-cdk-toolkit/internal/contextprovider"
 	"github.com/asteroid-computing/aws-cdk-toolkit/internal/iohelper"
 	"github.com/asteroid-computing/aws-cdk-toolkit/internal/synth"
@@ -23,6 +24,9 @@ type services struct {
 
 	// providers look up missing context.
 	providers contextprovider.Options
+
+	// aws is the toolkit's AWS access, which gives apps their default environment; nil means none.
+	aws *awsauth.Provider
 }
 
 // Assembly is a cloud assembly a [Source] produced.
@@ -118,7 +122,8 @@ type CdkAppOptions struct {
 	DisposeOutdir bool
 
 	// Env holds environment variables to set for the app.
-	// The app also inherits the process's environment, which it needs for PATH, HOME and AWS credentials; this is the one place the toolkit reads process globals.
+	// The app also inherits the process's environment, which it needs for PATH, HOME and AWS credentials; ADR 0001 names this as one of the two places the toolkit reads process globals, with AWS credential resolution.
+	// Env overrides the CDK_DEFAULT_REGION and CDK_DEFAULT_ACCOUNT the toolkit sets.
 	Env map[string]string
 
 	// UnsetEnv names environment variables of the process's that the app must not see.
@@ -129,6 +134,9 @@ type CdkAppOptions struct {
 
 	// DisableLookups fails a synthesis that needs context the store lacks, rather than looking it up and synthesizing again.
 	DisableLookups bool
+
+	// DisableDefaultEnvironment leaves out CDK_DEFAULT_REGION and CDK_DEFAULT_ACCOUNT, which otherwise give the app the default region and account of the toolkit's AWS access, and saves the STS call that finds the account: upstream's resolveDefaultEnvironment false.
+	DisableDefaultEnvironment bool
 
 	// SkipVersionCheck loads an assembly whose schema version is newer than this module reads.
 	SkipVersionCheck bool
@@ -161,12 +169,17 @@ func (s appSource) produce(ctx context.Context, sv services) (*Assembly, error) 
 	if store == nil {
 		store = AppContext(s.opts.WorkingDir, AppContextOptions{})
 	}
+	defaultEnv, err := appEnv(ctx, sv, s.opts.DisableDefaultEnvironment)
+	if err != nil {
+		return nil, err
+	}
 	produce := func(ctx context.Context) (*synth.Assembly, error) {
 		return synth.FromApp(ctx, sv.io, synth.AppOptions{
 			App:              s.app,
 			WorkingDir:       s.opts.WorkingDir,
 			Outdir:           s.opts.Outdir,
 			DisposeOutdir:    s.opts.DisposeOutdir,
+			DefaultEnv:       defaultEnv,
 			Env:              s.opts.Env,
 			UnsetEnv:         s.opts.UnsetEnv,
 			ReadContext:      store.Read,
@@ -214,6 +227,9 @@ type AssemblyBuilderOptions struct {
 	// DisableLookups fails a synthesis that needs context the store lacks, rather than looking it up and building again.
 	DisableLookups bool
 
+	// DisableDefaultEnvironment leaves CDK_DEFAULT_REGION and CDK_DEFAULT_ACCOUNT out of [BuilderProps].Env, and saves the STS call that finds the account: upstream's resolveDefaultEnvironment false.
+	DisableDefaultEnvironment bool
+
 	// SkipVersionCheck loads an assembly whose schema version is newer than this module reads.
 	SkipVersionCheck bool
 
@@ -241,6 +257,10 @@ type builderSource struct {
 
 func (s builderSource) produce(ctx context.Context, sv services) (*Assembly, error) {
 	store := s.opts.ContextStore
+	defaultEnv, err := appEnv(ctx, sv, s.opts.DisableDefaultEnvironment)
+	if err != nil {
+		return nil, err
+	}
 	build := func(ctx context.Context, outdir string, context map[string]any, env map[string]string) (string, error) {
 		return s.builder(ctx, BuilderProps{Outdir: outdir, Context: context, Env: env})
 	}
@@ -249,6 +269,7 @@ func (s builderSource) produce(ctx context.Context, sv services) (*Assembly, err
 			Build:            build,
 			Outdir:           s.opts.Outdir,
 			DisposeOutdir:    s.opts.DisposeOutdir,
+			DefaultEnv:       defaultEnv,
 			ReadContext:      store.Read,
 			Synth:            s.opts.Synth.internal(),
 			SkipVersionCheck: s.opts.SkipVersionCheck,
@@ -274,4 +295,12 @@ func lookupOptions(sv services, store ContextStore, disable bool) synth.LookupOp
 		},
 		Providers: sv.providers,
 	}
+}
+
+// appEnv returns the default environment an app gets from the toolkit's AWS access, unless disabled.
+func appEnv(ctx context.Context, sv services, disable bool) (map[string]string, error) {
+	if disable || sv.aws == nil {
+		return nil, nil
+	}
+	return sv.aws.AppEnv(ctx)
 }

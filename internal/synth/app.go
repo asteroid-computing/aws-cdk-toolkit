@@ -108,6 +108,9 @@ type AppOptions struct {
 	// DisposeOutdir removes Outdir when the assembly is closed.
 	DisposeOutdir bool
 
+	// DefaultEnv holds CDK_DEFAULT_REGION and CDK_DEFAULT_ACCOUNT, which override the process's and which Env overrides.
+	DefaultEnv map[string]string
+
 	// Env holds environment variables to set for the app, on top of the process's own.
 	Env map[string]string
 
@@ -209,7 +212,7 @@ func synthesize(ctx context.Context, io *iohelper.Helper, opts AppOptions, outdi
 	return a, nil
 }
 
-// appEnv returns the app's environment: the process's, then opts.Env and opts.UnsetEnv, then the toolkit's own variables, then those the synthesis settings call for.
+// appEnv returns the app's environment: the process's, then opts.DefaultEnv, opts.Env and opts.UnsetEnv, then the toolkit's own variables, then those the synthesis settings call for.
 func appEnv(ctx context.Context, io *iohelper.Helper, opts AppOptions, outdir string) (map[string]string, error) {
 	env := map[string]string{}
 	for _, kv := range os.Environ() {
@@ -217,6 +220,7 @@ func appEnv(ctx context.Context, io *iohelper.Helper, opts AppOptions, outdir st
 			env[k] = v
 		}
 	}
+	maps.Copy(env, opts.DefaultEnv)
 	maps.Copy(env, opts.Env)
 	for _, k := range opts.UnsetEnv {
 		delete(env, k)
