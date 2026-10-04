@@ -1,0 +1,199 @@
+package stackevents
+
+import (
+	"regexp"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/aws/aws-sdk-go-v2/aws"
+	"github.com/aws/aws-sdk-go-v2/service/cloudformation/types"
+
+	"github.com/asteroid-computing/aws-cdk-toolkit/cdkerr"
+)
+
+// ResourceError is a resource's failure, as a stack event reports it: upstream's ResourceError.
+type ResourceError struct {
+	// StackARN is the ID, an ARN, of the stack the resource is in.
+	StackARN string
+
+	// ParentStackLogicalIDs are the logical IDs of the nested stacks the resource's stack is in, outermost first.
+	ParentStackLogicalIDs []string
+
+	LogicalID    string
+	ResourceType string
+	PhysicalID   string
+
+	// Message is CloudFormation's reason for the failure.
+	Message string
+
+	// ErrorCode is the failure's code, as [ErrorCode] gives it.
+	ErrorCode string
+
+	// Timestamp is when the failure was reported.
+	Timestamp time.Time
+
+	// HookFailures are the failed hooks that caused the failure.
+	HookFailures []HookFailure
+}
+
+// HookFailure is a CloudFormation hook's failed invocation on a resource: upstream's ResourceHookFailure.
+type HookFailure struct {
+	// HookType is the hook's type name, such as Private::Guard::TestHook.
+	HookType string
+
+	// HookInvocationID identifies the invocation, whose details GetHookResult gives.
+	HookInvocationID string
+
+	// HookStatusReason is the reason on the hook's stack event, usually a terse summary.
+	HookStatusReason string
+}
+
+// ResourceErrors collects the resource failures in a stack's events, to find their root cause: upstream's ResourceErrors.
+// Cancellations, failures of stacks, and nested stacks' own failures are left out: a nested stack's poller reports the failure that caused them.
+// The zero value is ready to use.
+type ResourceErrors struct {
+	errs []ResourceError
+
+	// hooks are the failed hooks seen, by stack ID and logical ID, which the resource failures they cause name; a hook's failure comes before its resource's.
+	hooks map[string][]HookFailure
+}
+
+// All returns the errors, oldest first.
+func (r *ResourceErrors) All() []ResourceError {
+	return r.errs
+}
+
+// Empty reports whether there are no errors.
+func (r *ResourceErrors) Empty() bool {
+	return len(r.errs) == 0
+}
+
+// Messages returns the errors' messages, oldest first.
+func (r *ResourceErrors) Messages() []string {
+	var out []string
+	for _, e := range r.errs {
+		out = append(out, e.Message)
+	}
+	return out
+}
+
+// RootCauseErrorCode returns the code of the oldest error, the likely root cause, or "" when there are none.
+func (r *ResourceErrors) RootCauseErrorCode() string {
+	if len(r.errs) == 0 {
+		return ""
+	}
+	return r.errs[0].ErrorCode
+}
+
+// update adds the failures among events, which come oldest first.
+func (r *ResourceErrors) update(events ...ResourceEvent) {
+	for _, e := range events {
+		r.trackHookFailure(e.Event)
+		if isErrorEvent(e.Event) && !isCancellationEvent(e.Event) && isRegularResourceEvent(e.Event) {
+			r.errs = append(r.errs, errorFromEvent(e, r.hookFailuresFor(e.Event)))
+		}
+	}
+}
+
+func (r *ResourceErrors) trackHookFailure(e types.StackEvent) {
+	if !isFailedHookStatus(e.HookStatus) || aws.ToString(e.HookType) == "" || aws.ToString(e.LogicalResourceId) == "" || aws.ToString(e.StackId) == "" {
+		return
+	}
+	if r.hooks == nil {
+		r.hooks = map[string][]HookFailure{}
+	}
+	k := hookFailureKey(e)
+	r.hooks[k] = append(r.hooks[k], HookFailure{
+		HookType:         aws.ToString(e.HookType),
+		HookInvocationID: aws.ToString(e.HookInvocationId),
+		HookStatusReason: aws.ToString(e.HookStatusReason),
+	})
+}
+
+// hookFailuresFor returns the failed hooks recorded for e's resource that e's reason names, as in "The following hook(s) failed: [Private::Guard::TestHook]".
+func (r *ResourceErrors) hookFailuresFor(e types.StackEvent) []HookFailure {
+	reason := aws.ToString(e.ResourceStatusReason)
+	var out []HookFailure
+	for _, h := range r.hooks[hookFailureKey(e)] {
+		if strings.Contains(reason, h.HookType) {
+			out = append(out, h)
+		}
+	}
+	return out
+}
+
+func hookFailureKey(e types.StackEvent) string {
+	return aws.ToString(e.StackId) + "|" + aws.ToString(e.LogicalResourceId)
+}
+
+func errorFromEvent(e ResourceEvent, hooks []HookFailure) ResourceError {
+	ev := e.Event
+	return ResourceError{
+		StackARN:              aws.ToString(ev.StackId),
+		ParentStackLogicalIDs: e.ParentStackLogicalIDs,
+		LogicalID:             aws.ToString(ev.LogicalResourceId),
+		ResourceType:          aws.ToString(ev.ResourceType),
+		PhysicalID:            aws.ToString(ev.PhysicalResourceId),
+		Message:               aws.ToString(ev.ResourceStatusReason),
+		ErrorCode:             ErrorCode(ev),
+		Timestamp:             timestamp(ev),
+		HookFailures:          hooks,
+	}
+}
+
+var handlerErrorCode = regexp.MustCompile(`(?:HandlerErrorCode:|Error Code:) ([a-zA-Z0-9:-]+)`)
+
+// ErrorCode returns the code of the failure e reports, the resource type without its "AWS::" and colons, a colon, and the handler's error code from the reason, as in "S3Bucket:AlreadyExists": upstream's extractErrorCode.
+// The handler's code is [cdkerr.DeploymentUnknownError] when the reason has none.
+// A resource whose type isn't an AWS type is [cdkerr.DeploymentPrivateResourceError], unless it is one of the custom resources the CDK's own library creates, whose type is kept whole, as in "CustomS3AutoDeleteObjects:UnknownError".
+func ErrorCode(e types.StackEvent) string {
+	t := aws.ToString(e.ResourceType)
+	ours := slices.Contains(cdkCustomResourceTypes, t)
+	parts := strings.Split(t, "::")
+	if parts[0] != "AWS" && !ours {
+		return cdkerr.DeploymentPrivateResourceError
+	}
+	resourceType := strings.Join(parts[1:], "")
+	if ours {
+		resourceType = strings.Join(parts, "")
+	}
+	code := cdkerr.DeploymentUnknownError
+	if m := handlerErrorCode.FindStringSubmatch(aws.ToString(e.ResourceStatusReason)); m != nil {
+		code = m[1]
+	}
+	return resourceType + ":" + code
+}
+
+// cdkCustomResourceTypes are the custom resource types that the CDK's library creates, whose failures upstream wants to tell apart.
+var cdkCustomResourceTypes = []string{
+	"Custom::AWS",
+	"Custom::AWSCDK-EKS-Cluster",
+	"Custom::AWSCDK-EKS-FargateProfile",
+	"Custom::AWSCDK-EKS-HelmChart",
+	"Custom::AWSCDK-EKS-KubernetesObjectValue",
+	"Custom::AWSCDK-EKS-KubernetesPatch",
+	"Custom::AWSCDK-EKS-KubernetesResource",
+	"Custom::AWSCDKCfnJson",
+	"Custom::AWSCDKCfnJsonStringify",
+	"Custom::AWSCDKOpenIdConnectProvider",
+	"Custom::CDKBucketDeployment",
+	"Custom::CloudwatchLogResourcePolicy",
+	"Custom::CrossAccountZoneDelegation",
+	"Custom::CrossRegionExportReader",
+	"Custom::CrossRegionExportWriter",
+	"Custom::CrossRegionStringParameterReader",
+	"Custom::DeleteExistingRecordSet",
+	"Custom::DescribeCognitoUserPoolClient",
+	"Custom::DynamoDBReplica",
+	"Custom::ECRAutoDeleteImages",
+	"Custom::ElasticsearchAccessPolicy",
+	"Custom::LogRetention",
+	"Custom::OpenSearchAccessPolicy",
+	"Custom::S3AutoDeleteObjects",
+	"Custom::S3BucketNotifications",
+	"Custom::SyntheticsAutoDeleteUnderlyingResources",
+	"Custom::Trigger",
+	"Custom::UserPoolCloudFrontDomainName",
+	"Custom::VpcRestrictDefaultSG",
+}
