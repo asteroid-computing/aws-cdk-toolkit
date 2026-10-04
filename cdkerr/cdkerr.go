@@ -15,6 +15,8 @@
 // Codes are byte-for-byte upstream and stable, but most are not exported as constants: compare [Error.Code] after [errors.As] when a finer distinction than the Kind is needed.
 // Constants and sentinels exist only for the codes a caller is expected to act on.
 //
+// The Error of a failed deployment carries, as [Error.Diagnosis], what a diagnosis found to be the problem: the failed resources, traced to the constructs that define them, where upstream's error carries only the diagnosis as text.
+//
 // Functions in this module return these errors as the error interface, never as *Error, and document the kinds and codes they can return.
 //
 // Messages follow Go's convention for error strings: lowercase unless they begin with a proper noun or acronym, and no trailing punctuation.
@@ -132,6 +134,100 @@ type Error struct {
 	// SynthesisCode is the error code a CDK app wrote when its synthesis failed, such as one naming a failed validation: upstream's synthErrorCode.
 	// It is set for KindAssembly only, and only when the app wrote one.
 	SynthesisCode string
+
+	// Diagnosis is what a diagnosis of a failed deployment found to be the problem.
+	// It is set for KindDeployment only, when a diagnosis found the problem; Msg is then the diagnosis formatted for people to read.
+	// Upstream's error carries only that text (G.9-D2).
+	Diagnosis *Diagnosis
+}
+
+// Diagnosis is what a diagnosis of a failed deployment, or of a change set that failed to be created, found: upstream's StackDiagnosis of type "problem".
+type Diagnosis struct {
+	// Source is what found the problem.
+	Source ProblemSource
+
+	// Problems are the failures that explain it, oldest first, which can be none when CloudFormation names no resource.
+	Problems []ResourceProblem
+}
+
+// ProblemSourceKind is what found a problem.
+type ProblemSourceKind string
+
+// The kinds of [ProblemSource], with upstream's names.
+const (
+	// ProblemSourceDeployment is a deployment that failed; StackStatus and StatusReason are set.
+	ProblemSourceDeployment ProblemSourceKind = "deployment"
+
+	// ProblemSourceChangeSet is a change set that failed to be created; ChangeSetName, ChangeSetStatus and StatusReason are set.
+	ProblemSourceChangeSet ProblemSourceKind = "change-set"
+
+	// ProblemSourceChangeSetNotReady is a change set that can't be executed, though it didn't fail; ChangeSetName, ChangeSetStatus and StatusReason are set.
+	ProblemSourceChangeSetNotReady ProblemSourceKind = "change-set-not-ready"
+
+	// ProblemSourceEarlyValidation is a change set that failed CloudFormation's early validation; ChangeSetName is set.
+	ProblemSourceEarlyValidation ProblemSourceKind = "early-validation"
+)
+
+// ProblemSource is what found a problem: upstream's StackProblemSource.
+type ProblemSource struct {
+	Kind ProblemSourceKind
+
+	StackStatus     string
+	ChangeSetName   string
+	ChangeSetStatus string
+	StatusReason    string
+}
+
+// ResourceProblem is a failure that explains a problem, traced to the code that defines it where that is known: upstream's TracedResourceError.
+type ResourceProblem struct {
+	// StackARN is the ID of the stack the failure is in.
+	StackARN string
+
+	// TopLevelStackHierarchicalID is the hierarchical ID of the top-level stack the failure was found in.
+	TopLevelStackHierarchicalID string
+
+	// ParentStackLogicalIDs are the logical IDs of the nested stacks the failure's stack is in, outermost first.
+	ParentStackLogicalIDs []string
+
+	// LogicalID is the failed resource's logical ID, or empty when the failure is the stack's own.
+	LogicalID    string
+	ResourceType string
+	PhysicalID   string
+
+	// Message is the failure's reason.
+	Message string
+
+	// ErrorCode is the failure's code, if it has one, such as "S3Bucket:AlreadyExists" or "HookFailed".
+	ErrorCode string
+
+	// SourceTrace locates the construct that defines the resource, or is nil when it couldn't be found.
+	SourceTrace *SourceTrace
+
+	// AdditionalContext is more information about the failure, such as the details of the hooks that caused it.
+	AdditionalContext []DiagnosticContext
+}
+
+// SourceTrace locates a resource in a CDK app: upstream's SourceTrace.
+// Upstream's mutationStackTraces is left out, because nothing sets it (G.9-D3).
+type SourceTrace struct {
+	// ConstructPath is the path of the construct that defines the resource.
+	ConstructPath string
+
+	// CreationStackTrace is the stack trace of the code that created it, when synthesis recorded one.
+	CreationStackTrace []string
+}
+
+// DiagnosticContext is more information about a failure, from somewhere other than its event: upstream's AdditionalDiagnosticContext.
+type DiagnosticContext struct {
+	// Source says where it came from, such as "CloudFormation Hook (Private::Guard::TestHook)".
+	Source string
+
+	// Messages are the lines of information.
+	Messages []string
+
+	// Link is a console link for investigating further, and LinkLabel a word written before it.
+	Link      string
+	LinkLabel string
 }
 
 // Error returns the message, followed by the cause's message when there is a cause.

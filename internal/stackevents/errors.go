@@ -97,7 +97,7 @@ func (r *ResourceErrors) update(events ...ResourceEvent) {
 }
 
 func (r *ResourceErrors) trackHookFailure(e types.StackEvent) {
-	if !isFailedHookStatus(e.HookStatus) || aws.ToString(e.HookType) == "" || aws.ToString(e.LogicalResourceId) == "" || aws.ToString(e.StackId) == "" {
+	if !IsFailedHookStatus(e.HookStatus) || aws.ToString(e.HookType) == "" || aws.ToString(e.LogicalResourceId) == "" || aws.ToString(e.StackId) == "" {
 		return
 	}
 	if r.hooks == nil {

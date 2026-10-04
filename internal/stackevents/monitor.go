@@ -163,8 +163,8 @@ func (m *Monitor) read(ctx context.Context) error {
 	for _, e := range events {
 		m.progress.process(e)
 		ev := e.Event
-		if id := aws.ToString(ev.HookInvocationId); id != "" && isFailedHookStatus(ev.HookStatus) {
-			d, ok, err := hookResultDetails(ctx, m.cfn, m.io, id)
+		if id := aws.ToString(ev.HookInvocationId); id != "" && IsFailedHookStatus(ev.HookStatus) {
+			d, ok, err := HookResultDetails(ctx, m.cfn, m.io, id)
 			if err != nil {
 				return err
 			}

@@ -16,8 +16,8 @@ import (
 // maxHookMessage is how many characters of a hook's message are kept, in UTF-16 code units, as JavaScript counts them.
 const maxHookMessage = 400
 
-// isFailedHookStatus reports whether a hook in status s failed.
-func isFailedHookStatus(s types.HookStatus) bool {
+// IsFailedHookStatus reports whether a hook in status s failed.
+func IsFailedHookStatus(s types.HookStatus) bool {
 	return s == types.HookStatusHookCompleteFailed || s == types.HookStatusHookFailed
 }
 
@@ -39,24 +39,24 @@ func FormatHookResult(status types.HookStatus, reason string, annotations []type
 			lines = append(lines, "["+name+"]")
 		}
 		if msg := aws.ToString(a.StatusMessage); msg != "" {
-			lines = append(lines, "• "+normalizeHookMessage(msg))
+			lines = append(lines, "• "+NormalizeHookMessage(msg))
 		}
 		if msg := aws.ToString(a.RemediationMessage); msg != "" {
-			lines = append(lines, "Remediation: "+normalizeHookMessage(msg))
+			lines = append(lines, "Remediation: "+NormalizeHookMessage(msg))
 		}
 		lines = append(lines, "")
 	}
 	if lines != nil {
 		return strings.TrimRightFunc(strings.Join(lines, "\n"), isJSSpace), true
 	}
-	if isFailedHookStatus(status) && reason != "" {
-		return normalizeHookMessage(reason), true
+	if IsFailedHookStatus(status) && reason != "" {
+		return NormalizeHookMessage(reason), true
 	}
 	return "", false
 }
 
-// normalizeHookMessage trims msg, collapses its runs of white space to one space, and cuts it at 400 characters, marking the cut: upstream's normalizeHookMessage.
-func normalizeHookMessage(msg string) string {
+// NormalizeHookMessage trims msg, collapses its runs of white space to one space, and cuts it at 400 characters, marking the cut: upstream's normalizeHookMessage.
+func NormalizeHookMessage(msg string) string {
 	msg = strings.Join(strings.FieldsFunc(msg, isJSSpace), " ")
 	n := 0
 	for i, r := range msg {
@@ -73,9 +73,9 @@ func isJSSpace(r rune) bool {
 	return r == '\ufeff' || unicode.Is(unicode.Zs, r) || strings.ContainsRune("\t\n\v\f\r\u2028\u2029", r)
 }
 
-// hookResultDetails fetches the failure details of a hook's invocation with GetHookResult, and formats them: upstream's fetchHookResultDetails.
+// HookResultDetails fetches the failure details of a hook's invocation with GetHookResult, and formats them: upstream's fetchHookResultDetails.
 // When the fetch fails it warns, so that people know more detail exists, and returns false, as it does when the result has no details.
-func hookResultDetails(ctx context.Context, cfn CloudFormation, io *iohelper.Helper, invocationID string) (string, bool, error) {
+func HookResultDetails(ctx context.Context, cfn CloudFormation, io *iohelper.Helper, invocationID string) (string, bool, error) {
 	out, err := cfn.GetHookResult(ctx, &cloudformation.GetHookResultInput{HookResultId: aws.String(invocationID)})
 	if err != nil {
 		if ctx.Err() != nil {
