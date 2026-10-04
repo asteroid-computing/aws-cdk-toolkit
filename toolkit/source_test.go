@@ -126,7 +126,7 @@ func awsServices(t *testing.T) (services, *awsfake.Server) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	sv.aws = p
+	sv.aws = func(context.Context) (*awsauth.Provider, error) { return p, nil }
 	return sv, f
 }
 
