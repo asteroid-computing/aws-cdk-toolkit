@@ -1,0 +1,1196 @@
+package awsfake_test
+
+import (
+	"errors"
+	"net/http"
+	"reflect"
+	"slices"
+	"strings"
+	"testing"
+	"testing/synctest"
+	"time"
+
+	"github.com/aws/aws-sdk-go-v2/aws"
+	"github.com/aws/aws-sdk-go-v2/service/cloudformation"
+	"github.com/aws/aws-sdk-go-v2/service/cloudformation/types"
+	"github.com/aws/smithy-go"
+
+	"github.com/asteroid-computing/aws-cdk-toolkit/internal/awsfake"
+	"github.com/asteroid-computing/aws-cdk-toolkit/internal/cfntemplate"
+)
+
+// The tests from upstream's fake-cloudformation.test.ts, against the model through a real SDK client, then tests of what the port adds.
+
+const (
+	templateWithResource        = `{"Resources":{"Res":{"Type":"Test::Fake::Resource"}}}`
+	templateWithTwoResources    = `{"Resources":{"First":{"Type":"Test::Fake::Resource"},"Second":{"Type":"Test::Fake::Resource"}}}`
+	templateWithFailingResource = `{"Resources":{"Good":{"Type":"Test::Fake::Resource"},"Bad":{"Type":"Test::Fake::Resource","Properties":{"Fail":true}}}}`
+)
+
+// run runs test in a synctest bubble, with a model and a client of it; the fake starts outside the bubble, so that its server isn't part of it.
+func run(t *testing.T, test func(t *testing.T, m *awsfake.CloudFormation, cfn *cloudformation.Client)) {
+	t.Helper()
+	runWith(t, awsfake.CloudFormationOptions{}, test)
+}
+
+func runWith(t *testing.T, opts awsfake.CloudFormationOptions, test func(t *testing.T, m *awsfake.CloudFormation, cfn *cloudformation.Client)) {
+	t.Helper()
+	f := awsfake.New(t)
+	m := awsfake.NewCloudFormation(f, opts)
+	cfn := cloudformation.NewFromConfig(f.ConfigFor("us-east-1"))
+	synctest.Test(t, func(t *testing.T) { test(t, m, cfn) })
+}
+
+// flush lets every pending step finish: upstream's flush.
+func flush() {
+	time.Sleep(100 * time.Millisecond)
+}
+
+func createStack(t *testing.T, cfn *cloudformation.Client, name, template string) *cloudformation.CreateStackOutput {
+	t.Helper()
+	out, err := cfn.CreateStack(t.Context(), &cloudformation.CreateStackInput{StackName: aws.String(name), TemplateBody: aws.String(template)})
+	if err != nil {
+		t.Fatalf("CreateStack: %v", err)
+	}
+	flush()
+	return out
+}
+
+func describeStack(t *testing.T, cfn *cloudformation.Client, name string) types.Stack {
+	t.Helper()
+	out, err := cfn.DescribeStacks(t.Context(), &cloudformation.DescribeStacksInput{StackName: aws.String(name)})
+	if err != nil {
+		t.Fatalf("DescribeStacks: %v", err)
+	}
+	if len(out.Stacks) != 1 {
+		t.Fatalf("DescribeStacks returned %d stacks, want 1", len(out.Stacks))
+	}
+	return out.Stacks[0]
+}
+
+func wantStatus(t *testing.T, cfn *cloudformation.Client, name string, want types.StackStatus) {
+	t.Helper()
+	if got := describeStack(t, cfn, name).StackStatus; got != want {
+		t.Errorf("stack %s status = %s, want %s", name, got, want)
+	}
+}
+
+func describeChangeSet(t *testing.T, cfn *cloudformation.Client, stack, name string) *cloudformation.DescribeChangeSetOutput {
+	t.Helper()
+	out, err := cfn.DescribeChangeSet(t.Context(), &cloudformation.DescribeChangeSetInput{StackName: aws.String(stack), ChangeSetName: aws.String(name)})
+	if err != nil {
+		t.Fatalf("DescribeChangeSet: %v", err)
+	}
+	return out
+}
+
+func createChangeSet(t *testing.T, cfn *cloudformation.Client, in *cloudformation.CreateChangeSetInput) *cloudformation.CreateChangeSetOutput {
+	t.Helper()
+	out, err := cfn.CreateChangeSet(t.Context(), in)
+	if err != nil {
+		t.Fatalf("CreateChangeSet: %v", err)
+	}
+	return out
+}
+
+func executeChangeSet(t *testing.T, cfn *cloudformation.Client, in *cloudformation.ExecuteChangeSetInput) {
+	t.Helper()
+	if _, err := cfn.ExecuteChangeSet(t.Context(), in); err != nil {
+		t.Fatalf("ExecuteChangeSet: %v", err)
+	}
+}
+
+func deleteStack(t *testing.T, cfn *cloudformation.Client, name string) {
+	t.Helper()
+	if _, err := cfn.DeleteStack(t.Context(), &cloudformation.DeleteStackInput{StackName: aws.String(name)}); err != nil {
+		t.Fatalf("DeleteStack: %v", err)
+	}
+}
+
+func stackEvents(t *testing.T, cfn *cloudformation.Client, in *cloudformation.DescribeStackEventsInput) *cloudformation.DescribeStackEventsOutput {
+	t.Helper()
+	out, err := cfn.DescribeStackEvents(t.Context(), in)
+	if err != nil {
+		t.Fatalf("DescribeStackEvents: %v", err)
+	}
+	return out
+}
+
+func getTemplate(t *testing.T, cfn *cloudformation.Client, in *cloudformation.GetTemplateInput) string {
+	t.Helper()
+	out, err := cfn.GetTemplate(t.Context(), in)
+	if err != nil {
+		t.Fatalf("GetTemplate: %v", err)
+	}
+	return aws.ToString(out.TemplateBody)
+}
+
+// wantAPIError checks that err is the error CloudFormation sends with code, with a message containing msg.
+func wantAPIError(t *testing.T, err error, code, msg string) {
+	t.Helper()
+	apiErr, ok := errors.AsType[smithy.APIError](err)
+	if !ok {
+		t.Fatalf("error = %v, want a %s error", err, code)
+	}
+	if apiErr.ErrorCode() != code || !strings.Contains(apiErr.ErrorMessage(), msg) {
+		t.Errorf("error = %s %q, want %s containing %q", apiErr.ErrorCode(), apiErr.ErrorMessage(), code, msg)
+	}
+}
+
+func mustTemplate(t *testing.T, body string) *cfntemplate.Object {
+	t.Helper()
+	v, err := cfntemplate.ParseJSON([]byte(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return v.(*cfntemplate.Object)
+}
+
+func TestCreateStack(t *testing.T) {
+	t.Run("returns StackId immediately", func(t *testing.T) {
+		run(t, func(t *testing.T, m *awsfake.CloudFormation, cfn *cloudformation.Client) {
+			out, err := cfn.CreateStack(t.Context(), &cloudformation.CreateStackInput{StackName: aws.String("S"), TemplateBody: aws.String(templateWithResource)})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !strings.Contains(aws.ToString(out.StackId), "arn:aws:cloudformation") {
+				t.Errorf("StackId = %q, want an ARN", aws.ToString(out.StackId))
+			}
+		})
+	})
+	t.Run("stack is CREATE_IN_PROGRESS before timer fires", func(t *testing.T) {
+		run(t, func(t *testing.T, m *awsfake.CloudFormation, cfn *cloudformation.Client) {
+			if _, err := cfn.CreateStack(t.Context(), &cloudformation.CreateStackInput{StackName: aws.String("S"), TemplateBody: aws.String(templateWithResource)}); err != nil {
+				t.Fatal(err)
+			}
+			wantStatus(t, cfn, "S", types.StackStatusCreateInProgress)
+		})
+	})
+	t.Run("stack reaches CREATE_COMPLETE after timer", func(t *testing.T) {
+		run(t, func(t *testing.T, m *awsfake.CloudFormation, cfn *cloudformation.Client) {
+			createStack(t, cfn, "S", templateWithResource)
+			wantStatus(t, cfn, "S", types.StackStatusCreateComplete)
+		})
+	})
+	t.Run("generates per-resource events on success", func(t *testing.T) {
+		run(t, func(t *testing.T, m *awsfake.CloudFormation, cfn *cloudformation.Client) {
+			createStack(t, cfn, "S", templateWithTwoResources)
+			events := stackEvents(t, cfn, &cloudformation.DescribeStackEventsInput{StackName: aws.String("S")}).StackEvents
+			resourceEvents := slices.DeleteFunc(events, func(e types.StackEvent) bool { return aws.ToString(e.ResourceType) == "AWS::CloudFormation::Stack" })
+			// Two resources, with CREATE_IN_PROGRESS and CREATE_COMPLETE each.
+			if len(resourceEvents) != 4 {
+				t.Errorf("got %d resource events, want 4", len(resourceEvents))
+			}
+		})
+	})
+	t.Run("failing resource causes ROLLBACK_COMPLETE with rollback events", func(t *testing.T) {
+		run(t, func(t *testing.T, m *awsfake.CloudFormation, cfn *cloudformation.Client) {
+			createStack(t, cfn, "S", templateWithFailingResource)
+			// Good succeeds and Bad fails, so the stack rolls back.
+			wantStatus(t, cfn, "S", types.StackStatusRollbackComplete)
+			events := stackEvents(t, cfn, &cloudformation.DescribeStackEventsInput{StackName: aws.String("S")}).StackEvents
+			var deleted []string
+			for _, e := range events {
+				if aws.ToString(e.ResourceType) != "AWS::CloudFormation::Stack" && e.ResourceStatus == types.ResourceStatusDeleteComplete {
+					deleted = append(deleted, aws.ToString(e.LogicalResourceId))
+				}
+			}
+			if !slices.Equal(deleted, []string{"Good"}) {
+				t.Errorf("deleted resources = %q, want [Good]", deleted)
+			}
+		})
+	})
+	t.Run("failing resource with DisableRollback causes CREATE_FAILED", func(t *testing.T) {
+		run(t, func(t *testing.T, m *awsfake.CloudFormation, cfn *cloudformation.Client) {
+			if _, err := cfn.CreateStack(t.Context(), &cloudformation.CreateStackInput{StackName: aws.String("S"), TemplateBody: aws.String(templateWithFailingResource), DisableRollback: aws.Bool(true)}); err != nil {
+				t.Fatal(err)
+			}
+			flush()
+			wantStatus(t, cfn, "S", types.StackStatusCreateFailed)
+		})
+	})
+	t.Run("throws AlreadyExistsException if stack exists", func(t *testing.T) {
+		run(t, func(t *testing.T, m *awsfake.CloudFormation, cfn *cloudformation.Client) {
+			createStack(t, cfn, "S", templateWithResource)
+			_, err := cfn.CreateStack(t.Context(), &cloudformation.CreateStackInput{StackName: aws.String("S"), TemplateBody: aws.String(templateWithResource)})
+			wantAPIError(t, err, "AlreadyExistsException", "already exists")
+		})
+	})
+	t.Run("can recreate a DELETE_COMPLETE stack", func(t *testing.T) {
+		run(t, func(t *testing.T, m *awsfake.CloudFormation, cfn *cloudformation.Client) {
+			createStack(t, cfn, "S", templateWithResource)
+			deleteStack(t, cfn, "S")
+			flush()
+			createStack(t, cfn, "S", templateWithResource)
+			wantStatus(t, cfn, "S", types.StackStatusCreateComplete)
+		})
+	})
+}
+
+func TestUpdateStack(t *testing.T) {
+	t.Run("updates stack to UPDATE_COMPLETE", func(t *testing.T) {
+		run(t, func(t *testing.T, m *awsfake.CloudFormation, cfn *cloudformation.Client) {
+			createStack(t, cfn, "S", templateWithResource)
+			if _, err := cfn.UpdateStack(t.Context(), &cloudformation.UpdateStackInput{StackName: aws.String("S"), TemplateBody: aws.String(templateWithTwoResources)}); err != nil {
+				t.Fatal(err)
+			}
+			flush()
+			wantStatus(t, cfn, "S", types.StackStatusUpdateComplete)
+		})
+	})
+	t.Run("throws ValidationError if stack does not exist", func(t *testing.T) {
+		run(t, func(t *testing.T, m *awsfake.CloudFormation, cfn *cloudformation.Client) {
+			_, err := cfn.UpdateStack(t.Context(), &cloudformation.UpdateStackInput{StackName: aws.String("Nope"), TemplateBody: aws.String(templateWithResource)})
+			wantAPIError(t, err, "ValidationError", "does not exist")
+		})
+	})
+	t.Run("throws ValidationError if stack is in progress", func(t *testing.T) {
+		run(t, func(t *testing.T, m *awsfake.CloudFormation, cfn *cloudformation.Client) {
+			if _, err := cfn.CreateStack(t.Context(), &cloudformation.CreateStackInput{StackName: aws.String("S"), TemplateBody: aws.String(templateWithResource)}); err != nil {
+				t.Fatal(err)
+			}
+			// No flush, so the stack is still CREATE_IN_PROGRESS.
+			_, err := cfn.UpdateStack(t.Context(), &cloudformation.UpdateStackInput{StackName: aws.String("S"), TemplateBody: aws.String(templateWithTwoResources)})
+			wantAPIError(t, err, "ValidationError", "IN_PROGRESS")
+		})
+	})
+	t.Run("throws ValidationError if template and params unchanged", func(t *testing.T) {
+		run(t, func(t *testing.T, m *awsfake.CloudFormation, cfn *cloudformation.Client) {
+			createStack(t, cfn, "S", templateWithResource)
+			_, err := cfn.UpdateStack(t.Context(), &cloudformation.UpdateStackInput{StackName: aws.String("S")})
+			wantAPIError(t, err, "ValidationError", "No updates are to be performed")
+		})
+	})
+	t.Run("proceeds if parameters differ even with same template", func(t *testing.T) {
+		run(t, func(t *testing.T, m *awsfake.CloudFormation, cfn *cloudformation.Client) {
+			createStack(t, cfn, "S", templateWithResource)
+			if _, err := cfn.UpdateStack(t.Context(), &cloudformation.UpdateStackInput{StackName: aws.String("S"), Parameters: []types.Parameter{{ParameterKey: aws.String("P"), ParameterValue: aws.String("V")}}}); err != nil {
+				t.Fatal(err)
+			}
+			flush()
+			wantStatus(t, cfn, "S", types.StackStatusUpdateComplete)
+		})
+	})
+	t.Run("failing resource with rollback reaches UPDATE_ROLLBACK_COMPLETE", func(t *testing.T) {
+		run(t, func(t *testing.T, m *awsfake.CloudFormation, cfn *cloudformation.Client) {
+			createStack(t, cfn, "S", templateWithResource)
+			if _, err := cfn.UpdateStack(t.Context(), &cloudformation.UpdateStackInput{StackName: aws.String("S"), TemplateBody: aws.String(templateWithFailingResource)}); err != nil {
+				t.Fatal(err)
+			}
+			flush() // UPDATE_ROLLBACK_IN_PROGRESS
+			flush() // UPDATE_ROLLBACK_COMPLETE
+			wantStatus(t, cfn, "S", types.StackStatusUpdateRollbackComplete)
+		})
+	})
+	t.Run("failing resource with DisableRollback reaches UPDATE_FAILED", func(t *testing.T) {
+		run(t, func(t *testing.T, m *awsfake.CloudFormation, cfn *cloudformation.Client) {
+			createStack(t, cfn, "S", templateWithResource)
+			if _, err := cfn.UpdateStack(t.Context(), &cloudformation.UpdateStackInput{StackName: aws.String("S"), TemplateBody: aws.String(templateWithFailingResource), DisableRollback: aws.Bool(true)}); err != nil {
+				t.Fatal(err)
+			}
+			flush()
+			wantStatus(t, cfn, "S", types.StackStatusUpdateFailed)
+		})
+	})
+}
+
+func TestDeleteStack(t *testing.T) {
+	t.Run("transitions to DELETE_COMPLETE", func(t *testing.T) {
+		run(t, func(t *testing.T, m *awsfake.CloudFormation, cfn *cloudformation.Client) {
+			createStack(t, cfn, "S", templateWithResource)
+			deleteStack(t, cfn, "S")
+			flush()
+			// A deleted stack isn't found by name.
+			_, err := cfn.DescribeStacks(t.Context(), &cloudformation.DescribeStacksInput{StackName: aws.String("S")})
+			wantAPIError(t, err, "ValidationError", "does not exist")
+		})
+	})
+	t.Run("is a no-op if stack does not exist", func(t *testing.T) {
+		run(t, func(t *testing.T, m *awsfake.CloudFormation, cfn *cloudformation.Client) {
+			deleteStack(t, cfn, "Nope")
+		})
+	})
+	t.Run("is a no-op if stack is already DELETE_COMPLETE", func(t *testing.T) {
+		run(t, func(t *testing.T, m *awsfake.CloudFormation, cfn *cloudformation.Client) {
+			createStack(t, cfn, "S", templateWithResource)
+			deleteStack(t, cfn, "S")
+			flush()
+			list, err := cfn.ListStacks(t.Context(), &cloudformation.ListStacksInput{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			deleteStack(t, cfn, aws.ToString(list.StackSummaries[0].StackId))
+		})
+	})
+	t.Run("throws ValidationError if termination protection is enabled", func(t *testing.T) {
+		run(t, func(t *testing.T, m *awsfake.CloudFormation, cfn *cloudformation.Client) {
+			createStack(t, cfn, "S", templateWithResource)
+			if _, err := cfn.UpdateTerminationProtection(t.Context(), &cloudformation.UpdateTerminationProtectionInput{StackName: aws.String("S"), EnableTerminationProtection: aws.Bool(true)}); err != nil {
+				t.Fatal(err)
+			}
+			_, err := cfn.DeleteStack(t.Context(), &cloudformation.DeleteStackInput{StackName: aws.String("S")})
+			wantAPIError(t, err, "ValidationError", "TerminationProtection")
+		})
+	})
+}
+
+func TestContinueUpdateRollback(t *testing.T) {
+	t.Run("transitions from UPDATE_ROLLBACK_FAILED to UPDATE_ROLLBACK_COMPLETE", func(t *testing.T) {
+		run(t, func(t *testing.T, m *awsfake.CloudFormation, cfn *cloudformation.Client) {
+			m.CreateStackSync(awsfake.StackSetup{Name: "S", Status: "UPDATE_ROLLBACK_FAILED"})
+			if _, err := cfn.ContinueUpdateRollback(t.Context(), &cloudformation.ContinueUpdateRollbackInput{StackName: aws.String("S")}); err != nil {
+				t.Fatal(err)
+			}
+			flush()
+			wantStatus(t, cfn, "S", types.StackStatusUpdateRollbackComplete)
+		})
+	})
+	t.Run("throws if stack is not in UPDATE_ROLLBACK_FAILED", func(t *testing.T) {
+		run(t, func(t *testing.T, m *awsfake.CloudFormation, cfn *cloudformation.Client) {
+			createStack(t, cfn, "S", templateWithResource)
+			_, err := cfn.ContinueUpdateRollback(t.Context(), &cloudformation.ContinueUpdateRollbackInput{StackName: aws.String("S")})
+			wantAPIError(t, err, "ValidationError", "can not be continued")
+		})
+	})
+}
+
+func TestCreateChangeSet(t *testing.T) {
+	t.Run("CREATE type creates stack in REVIEW_IN_PROGRESS", func(t *testing.T) {
+		run(t, func(t *testing.T, m *awsfake.CloudFormation, cfn *cloudformation.Client) {
+			createChangeSet(t, cfn, &cloudformation.CreateChangeSetInput{StackName: aws.String("S"), ChangeSetName: aws.String("CS"), ChangeSetType: types.ChangeSetTypeCreate, TemplateBody: aws.String(templateWithResource)})
+			wantStatus(t, cfn, "S", types.StackStatusReviewInProgress)
+		})
+	})
+	t.Run("UPDATE type requires existing stack", func(t *testing.T) {
+		run(t, func(t *testing.T, m *awsfake.CloudFormation, cfn *cloudformation.Client) {
+			_, err := cfn.CreateChangeSet(t.Context(), &cloudformation.CreateChangeSetInput{StackName: aws.String("Nope"), ChangeSetName: aws.String("CS"), ChangeSetType: types.ChangeSetTypeUpdate, TemplateBody: aws.String(templateWithResource)})
+			wantAPIError(t, err, "ValidationError", "does not exist")
+		})
+	})
+	t.Run("starts in CREATE_PENDING, transitions through CREATE_IN_PROGRESS to CREATE_COMPLETE", func(t *testing.T) {
+		run(t, func(t *testing.T, m *awsfake.CloudFormation, cfn *cloudformation.Client) {
+			m.CreateStackSync(awsfake.StackSetup{Name: "S"})
+			createChangeSet(t, cfn, &cloudformation.CreateChangeSetInput{StackName: aws.String("S"), ChangeSetName: aws.String("CS"), TemplateBody: aws.String(templateWithResource)})
+			if got := describeChangeSet(t, cfn, "S", "CS").Status; got != types.ChangeSetStatusCreatePending {
+				t.Errorf("status before the timer = %s, want CREATE_PENDING", got)
+			}
+			flush()
+			cs := describeChangeSet(t, cfn, "S", "CS")
+			if cs.Status != types.ChangeSetStatusCreateComplete || cs.ExecutionStatus != types.ExecutionStatusAvailable {
+				t.Errorf("status after the timer = %s, %s, want CREATE_COMPLETE, AVAILABLE", cs.Status, cs.ExecutionStatus)
+			}
+		})
+	})
+	t.Run("computes Add/Remove/Modify changes", func(t *testing.T) {
+		run(t, func(t *testing.T, m *awsfake.CloudFormation, cfn *cloudformation.Client) {
+			m.CreateStackSync(awsfake.StackSetup{Name: "S"})
+			m.EditStack("S", func(st *awsfake.FakeStack) {
+				st.Template = mustTemplate(t, `{"Resources":{"Keep":{"Type":"Test::Fake::Resource","Properties":{"Id":"old"}},"Remove":{"Type":"Test::Fake::Resource"}}}`)
+			})
+			createChangeSet(t, cfn, &cloudformation.CreateChangeSetInput{StackName: aws.String("S"), ChangeSetName: aws.String("CS"), TemplateBody: aws.String(`{"Resources":{"Keep":{"Type":"Test::Fake::Resource","Properties":{"Id":"new"}},"Added":{"Type":"Test::Fake::Resource"}}}`)})
+			flush()
+			var actions []string
+			for _, c := range describeChangeSet(t, cfn, "S", "CS").Changes {
+				actions = append(actions, string(c.ResourceChange.Action)+":"+aws.ToString(c.ResourceChange.LogicalResourceId))
+			}
+			slices.Sort(actions)
+			if want := []string{"Add:Added", "Modify:Keep", "Remove:Remove"}; !slices.Equal(actions, want) {
+				t.Errorf("changes = %q, want %q", actions, want)
+			}
+		})
+	})
+	t.Run("no-changes change set ends in FAILED", func(t *testing.T) {
+		run(t, func(t *testing.T, m *awsfake.CloudFormation, cfn *cloudformation.Client) {
+			m.CreateStackSync(awsfake.StackSetup{Name: "S"})
+			m.EditStack("S", func(st *awsfake.FakeStack) { st.Template = mustTemplate(t, `{"Resources":{"R":{"Type":"T"}}}`) })
+			createChangeSet(t, cfn, &cloudformation.CreateChangeSetInput{StackName: aws.String("S"), ChangeSetName: aws.String("CS"), TemplateBody: aws.String(`{"Resources":{"R":{"Type":"T"}}}`)})
+			flush()
+			cs := describeChangeSet(t, cfn, "S", "CS")
+			if cs.Status != types.ChangeSetStatusFailed || !strings.Contains(aws.ToString(cs.StatusReason), "didn't contain changes") || cs.ExecutionStatus != types.ExecutionStatusUnavailable {
+				t.Errorf("change set = %s %q %s, want FAILED, no changes, UNAVAILABLE", cs.Status, aws.ToString(cs.StatusReason), cs.ExecutionStatus)
+			}
+		})
+	})
+	t.Run("throws AlreadyExistsException for duplicate change set name", func(t *testing.T) {
+		run(t, func(t *testing.T, m *awsfake.CloudFormation, cfn *cloudformation.Client) {
+			m.CreateStackSync(awsfake.StackSetup{Name: "S"})
+			in := &cloudformation.CreateChangeSetInput{StackName: aws.String("S"), ChangeSetName: aws.String("CS"), TemplateBody: aws.String(templateWithResource)}
+			createChangeSet(t, cfn, in)
+			_, err := cfn.CreateChangeSet(t.Context(), in)
+			wantAPIError(t, err, "AlreadyExistsException", "already exists")
+		})
+	})
+	t.Run("CREATE type on REVIEW_IN_PROGRESS stack reuses the stack", func(t *testing.T) {
+		run(t, func(t *testing.T, m *awsfake.CloudFormation, cfn *cloudformation.Client) {
+			createChangeSet(t, cfn, &cloudformation.CreateChangeSetInput{StackName: aws.String("S"), ChangeSetName: aws.String("CS1"), ChangeSetType: types.ChangeSetTypeCreate, TemplateBody: aws.String(templateWithResource)})
+			createChangeSet(t, cfn, &cloudformation.CreateChangeSetInput{StackName: aws.String("S"), ChangeSetName: aws.String("CS2"), ChangeSetType: types.ChangeSetTypeCreate, TemplateBody: aws.String(templateWithTwoResources)})
+			wantStatus(t, cfn, "S", types.StackStatusReviewInProgress)
+		})
+	})
+}
+
+func TestDescribeChangeSet(t *testing.T) {
+	t.Run("throws ChangeSetNotFoundException if not found", func(t *testing.T) {
+		run(t, func(t *testing.T, m *awsfake.CloudFormation, cfn *cloudformation.Client) {
+			m.CreateStackSync(awsfake.StackSetup{Name: "S"})
+			_, err := cfn.DescribeChangeSet(t.Context(), &cloudformation.DescribeChangeSetInput{StackName: aws.String("S"), ChangeSetName: aws.String("Nope")})
+			wantAPIError(t, err, "ChangeSetNotFound", "does not exist")
+		})
+	})
+	t.Run("can resolve change set by ARN without StackName", func(t *testing.T) {
+		run(t, func(t *testing.T, m *awsfake.CloudFormation, cfn *cloudformation.Client) {
+			m.CreateStackSync(awsfake.StackSetup{Name: "S"})
+			created := createChangeSet(t, cfn, &cloudformation.CreateChangeSetInput{StackName: aws.String("S"), ChangeSetName: aws.String("CS"), TemplateBody: aws.String(templateWithResource)})
+			flush()
+			out, err := cfn.DescribeChangeSet(t.Context(), &cloudformation.DescribeChangeSetInput{ChangeSetName: created.Id})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if aws.ToString(out.ChangeSetName) != "CS" || aws.ToString(out.StackName) != "S" {
+				t.Errorf("got change set %s of stack %s, want CS of S", aws.ToString(out.ChangeSetName), aws.ToString(out.StackName))
+			}
+		})
+	})
+}
+
+func TestExecuteChangeSet(t *testing.T) {
+	t.Run("applies template and transitions to CREATE_COMPLETE for CREATE type", func(t *testing.T) {
+		run(t, func(t *testing.T, m *awsfake.CloudFormation, cfn *cloudformation.Client) {
+			createChangeSet(t, cfn, &cloudformation.CreateChangeSetInput{StackName: aws.String("S"), ChangeSetName: aws.String("CS"), ChangeSetType: types.ChangeSetTypeCreate, TemplateBody: aws.String(templateWithResource)})
+			flush()
+			executeChangeSet(t, cfn, &cloudformation.ExecuteChangeSetInput{StackName: aws.String("S"), ChangeSetName: aws.String("CS")})
+			flush()
+			wantStatus(t, cfn, "S", types.StackStatusCreateComplete)
+			if got := getTemplate(t, cfn, &cloudformation.GetTemplateInput{StackName: aws.String("S")}); got != templateWithResource {
+				t.Errorf("template = %s, want %s", got, templateWithResource)
+			}
+		})
+	})
+	t.Run("transitions to UPDATE_COMPLETE for UPDATE type", func(t *testing.T) {
+		run(t, func(t *testing.T, m *awsfake.CloudFormation, cfn *cloudformation.Client) {
+			createStack(t, cfn, "S", templateWithResource)
+			createChangeSet(t, cfn, &cloudformation.CreateChangeSetInput{StackName: aws.String("S"), ChangeSetName: aws.String("CS"), TemplateBody: aws.String(templateWithTwoResources)})
+			flush()
+			executeChangeSet(t, cfn, &cloudformation.ExecuteChangeSetInput{StackName: aws.String("S"), ChangeSetName: aws.String("CS")})
+			flush()
+			wantStatus(t, cfn, "S", types.StackStatusUpdateComplete)
+		})
+	})
+	t.Run("throws InvalidChangeSetStatus if not AVAILABLE", func(t *testing.T) {
+		run(t, func(t *testing.T, m *awsfake.CloudFormation, cfn *cloudformation.Client) {
+			m.CreateStackSync(awsfake.StackSetup{Name: "S"})
+			createChangeSet(t, cfn, &cloudformation.CreateChangeSetInput{StackName: aws.String("S"), ChangeSetName: aws.String("CS"), TemplateBody: aws.String(templateWithResource)})
+			// No flush, so the change set is still CREATE_PENDING.
+			_, err := cfn.ExecuteChangeSet(t.Context(), &cloudformation.ExecuteChangeSetInput{StackName: aws.String("S"), ChangeSetName: aws.String("CS")})
+			wantAPIError(t, err, "InvalidChangeSetStatus", "cannot be executed")
+		})
+	})
+	t.Run("removes executed change set from stack", func(t *testing.T) {
+		run(t, func(t *testing.T, m *awsfake.CloudFormation, cfn *cloudformation.Client) {
+			m.CreateStackSync(awsfake.StackSetup{Name: "S"})
+			createChangeSet(t, cfn, &cloudformation.CreateChangeSetInput{StackName: aws.String("S"), ChangeSetName: aws.String("CS"), TemplateBody: aws.String(templateWithResource)})
+			flush()
+			executeChangeSet(t, cfn, &cloudformation.ExecuteChangeSetInput{StackName: aws.String("S"), ChangeSetName: aws.String("CS")})
+			_, err := cfn.DescribeChangeSet(t.Context(), &cloudformation.DescribeChangeSetInput{StackName: aws.String("S"), ChangeSetName: aws.String("CS")})
+			wantAPIError(t, err, "ChangeSetNotFound", "does not exist")
+		})
+	})
+	t.Run("can resolve by ARN without StackName", func(t *testing.T) {
+		run(t, func(t *testing.T, m *awsfake.CloudFormation, cfn *cloudformation.Client) {
+			m.CreateStackSync(awsfake.StackSetup{Name: "S"})
+			created := createChangeSet(t, cfn, &cloudformation.CreateChangeSetInput{StackName: aws.String("S"), ChangeSetName: aws.String("CS"), TemplateBody: aws.String(templateWithResource)})
+			flush()
+			executeChangeSet(t, cfn, &cloudformation.ExecuteChangeSetInput{ChangeSetName: created.Id})
+			flush()
+			wantStatus(t, cfn, "S", types.StackStatusUpdateComplete)
+		})
+	})
+}
+
+func TestDeleteChangeSet(t *testing.T) {
+	t.Run("removes change set from stack", func(t *testing.T) {
+		run(t, func(t *testing.T, m *awsfake.CloudFormation, cfn *cloudformation.Client) {
+			m.CreateStackSync(awsfake.StackSetup{Name: "S"})
+			createChangeSet(t, cfn, &cloudformation.CreateChangeSetInput{StackName: aws.String("S"), ChangeSetName: aws.String("CS"), TemplateBody: aws.String(templateWithResource)})
+			flush()
+			if _, err := cfn.DeleteChangeSet(t.Context(), &cloudformation.DeleteChangeSetInput{StackName: aws.String("S"), ChangeSetName: aws.String("CS")}); err != nil {
+				t.Fatal(err)
+			}
+			_, err := cfn.DescribeChangeSet(t.Context(), &cloudformation.DescribeChangeSetInput{StackName: aws.String("S"), ChangeSetName: aws.String("CS")})
+			wantAPIError(t, err, "ChangeSetNotFound", "does not exist")
+		})
+	})
+	t.Run("is a no-op if change set does not exist but stack does", func(t *testing.T) {
+		run(t, func(t *testing.T, m *awsfake.CloudFormation, cfn *cloudformation.Client) {
+			m.CreateStackSync(awsfake.StackSetup{Name: "S"})
+			if _, err := cfn.DeleteChangeSet(t.Context(), &cloudformation.DeleteChangeSetInput{StackName: aws.String("S"), ChangeSetName: aws.String("Nope")}); err != nil {
+				t.Fatal(err)
+			}
+		})
+	})
+	t.Run("REVIEW_IN_PROGRESS stack remains after deleting its only change set", func(t *testing.T) {
+		run(t, func(t *testing.T, m *awsfake.CloudFormation, cfn *cloudformation.Client) {
+			createChangeSet(t, cfn, &cloudformation.CreateChangeSetInput{StackName: aws.String("S"), ChangeSetName: aws.String("CS"), ChangeSetType: types.ChangeSetTypeCreate, TemplateBody: aws.String(templateWithResource)})
+			flush()
+			if _, err := cfn.DeleteChangeSet(t.Context(), &cloudformation.DeleteChangeSetInput{StackName: aws.String("S"), ChangeSetName: aws.String("CS")}); err != nil {
+				t.Fatal(err)
+			}
+			wantStatus(t, cfn, "S", types.StackStatusReviewInProgress)
+		})
+	})
+}
+
+func TestDescribeStacks(t *testing.T) {
+	t.Run("throws ValidationError for non-existent stack", func(t *testing.T) {
+		run(t, func(t *testing.T, m *awsfake.CloudFormation, cfn *cloudformation.Client) {
+			_, err := cfn.DescribeStacks(t.Context(), &cloudformation.DescribeStacksInput{StackName: aws.String("Nope")})
+			wantAPIError(t, err, "ValidationError", "does not exist")
+		})
+	})
+	t.Run("returns stack by name", func(t *testing.T) {
+		run(t, func(t *testing.T, m *awsfake.CloudFormation, cfn *cloudformation.Client) {
+			createStack(t, cfn, "S", templateWithResource)
+			if got := aws.ToString(describeStack(t, cfn, "S").StackName); got != "S" {
+				t.Errorf("StackName = %q, want S", got)
+			}
+		})
+	})
+	t.Run("returns stack by stack ID (ARN)", func(t *testing.T) {
+		run(t, func(t *testing.T, m *awsfake.CloudFormation, cfn *cloudformation.Client) {
+			out := createStack(t, cfn, "S", templateWithResource)
+			if got := aws.ToString(describeStack(t, cfn, aws.ToString(out.StackId)).StackName); got != "S" {
+				t.Errorf("StackName = %q, want S", got)
+			}
+		})
+	})
+	t.Run("DELETE_COMPLETE stack is only findable by ARN", func(t *testing.T) {
+		run(t, func(t *testing.T, m *awsfake.CloudFormation, cfn *cloudformation.Client) {
+			out := createStack(t, cfn, "S", templateWithResource)
+			deleteStack(t, cfn, "S")
+			flush()
+			_, err := cfn.DescribeStacks(t.Context(), &cloudformation.DescribeStacksInput{StackName: aws.String("S")})
+			wantAPIError(t, err, "ValidationError", "does not exist")
+			wantStatus(t, cfn, aws.ToString(out.StackId), types.StackStatusDeleteComplete)
+		})
+	})
+	t.Run("without StackName returns all non-deleted stacks", func(t *testing.T) {
+		run(t, func(t *testing.T, m *awsfake.CloudFormation, cfn *cloudformation.Client) {
+			createStack(t, cfn, "A", templateWithResource)
+			createStack(t, cfn, "B", templateWithResource)
+			createStack(t, cfn, "C", templateWithResource)
+			deleteStack(t, cfn, "B")
+			flush()
+			out, err := cfn.DescribeStacks(t.Context(), &cloudformation.DescribeStacksInput{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			var names []string
+			for _, s := range out.Stacks {
+				names = append(names, aws.ToString(s.StackName))
+			}
+			slices.Sort(names)
+			if !slices.Equal(names, []string{"A", "C"}) {
+				t.Errorf("stacks = %q, want [A C]", names)
+			}
+		})
+	})
+}
+
+func TestListStacks(t *testing.T) {
+	t.Run("returns all stacks including deleted", func(t *testing.T) {
+		run(t, func(t *testing.T, m *awsfake.CloudFormation, cfn *cloudformation.Client) {
+			createStack(t, cfn, "A", templateWithResource)
+			createStack(t, cfn, "B", templateWithResource)
+			deleteStack(t, cfn, "A")
+			flush()
+			out, err := cfn.ListStacks(t.Context(), &cloudformation.ListStacksInput{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(out.StackSummaries) != 2 {
+				t.Errorf("got %d stacks, want 2", len(out.StackSummaries))
+			}
+		})
+	})
+	t.Run("filters by StackStatusFilter", func(t *testing.T) {
+		run(t, func(t *testing.T, m *awsfake.CloudFormation, cfn *cloudformation.Client) {
+			createStack(t, cfn, "A", templateWithResource)
+			createStack(t, cfn, "B", templateWithResource)
+			deleteStack(t, cfn, "A")
+			flush()
+			out, err := cfn.ListStacks(t.Context(), &cloudformation.ListStacksInput{StackStatusFilter: []types.StackStatus{types.StackStatusDeleteComplete}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(out.StackSummaries) != 1 || aws.ToString(out.StackSummaries[0].StackName) != "A" {
+				t.Errorf("got %d stacks, want only A", len(out.StackSummaries))
+			}
+		})
+	})
+}
+
+func TestGetTemplate(t *testing.T) {
+	t.Run("returns stack template as JSON string", func(t *testing.T) {
+		run(t, func(t *testing.T, m *awsfake.CloudFormation, cfn *cloudformation.Client) {
+			createStack(t, cfn, "S", templateWithResource)
+			if got := getTemplate(t, cfn, &cloudformation.GetTemplateInput{StackName: aws.String("S")}); got != templateWithResource {
+				t.Errorf("template = %s, want %s", got, templateWithResource)
+			}
+		})
+	})
+	t.Run("throws if stack does not exist", func(t *testing.T) {
+		run(t, func(t *testing.T, m *awsfake.CloudFormation, cfn *cloudformation.Client) {
+			_, err := cfn.GetTemplate(t.Context(), &cloudformation.GetTemplateInput{StackName: aws.String("Nope")})
+			wantAPIError(t, err, "ValidationError", "does not exist")
+		})
+	})
+	t.Run("returns change set template when ChangeSetName is provided", func(t *testing.T) {
+		run(t, func(t *testing.T, m *awsfake.CloudFormation, cfn *cloudformation.Client) {
+			m.CreateStackSync(awsfake.StackSetup{Name: "S"})
+			createChangeSet(t, cfn, &cloudformation.CreateChangeSetInput{StackName: aws.String("S"), ChangeSetName: aws.String("CS"), TemplateBody: aws.String(templateWithTwoResources)})
+			flush()
+			// Byte for byte, so the resources keep their order.
+			if got := getTemplate(t, cfn, &cloudformation.GetTemplateInput{StackName: aws.String("S"), ChangeSetName: aws.String("CS")}); got != templateWithTwoResources {
+				t.Errorf("template = %s, want %s", got, templateWithTwoResources)
+			}
+		})
+	})
+	t.Run("resolves change set by ARN without StackName", func(t *testing.T) {
+		run(t, func(t *testing.T, m *awsfake.CloudFormation, cfn *cloudformation.Client) {
+			m.CreateStackSync(awsfake.StackSetup{Name: "S"})
+			created := createChangeSet(t, cfn, &cloudformation.CreateChangeSetInput{StackName: aws.String("S"), ChangeSetName: aws.String("CS"), TemplateBody: aws.String(templateWithResource)})
+			if got := getTemplate(t, cfn, &cloudformation.GetTemplateInput{ChangeSetName: created.Id}); got != templateWithResource {
+				t.Errorf("template = %s, want %s", got, templateWithResource)
+			}
+		})
+	})
+}
+
+func TestGetTemplateSummary(t *testing.T) {
+	t.Run("returns parameters and resource types from TemplateBody", func(t *testing.T) {
+		run(t, func(t *testing.T, m *awsfake.CloudFormation, cfn *cloudformation.Client) {
+			out, err := cfn.GetTemplateSummary(t.Context(), &cloudformation.GetTemplateSummaryInput{TemplateBody: aws.String(`{"Parameters":{"P":{"Type":"String","Default":"x"}},"Resources":{"R":{"Type":"AWS::S3::Bucket"}}}`)})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(out.Parameters) == 0 || aws.ToString(out.Parameters[0].ParameterKey) != "P" {
+				t.Errorf("parameters = %v, want P first", out.Parameters)
+			}
+			if !slices.Equal(out.ResourceTypes, []string{"AWS::S3::Bucket"}) {
+				t.Errorf("resource types = %q, want [AWS::S3::Bucket]", out.ResourceTypes)
+			}
+		})
+	})
+	t.Run("uses stack template when StackName is provided", func(t *testing.T) {
+		run(t, func(t *testing.T, m *awsfake.CloudFormation, cfn *cloudformation.Client) {
+			createStack(t, cfn, "S", templateWithResource)
+			out, err := cfn.GetTemplateSummary(t.Context(), &cloudformation.GetTemplateSummaryInput{StackName: aws.String("S")})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !slices.Equal(out.ResourceTypes, []string{"Test::Fake::Resource"}) {
+				t.Errorf("resource types = %q, want [Test::Fake::Resource]", out.ResourceTypes)
+			}
+		})
+	})
+}
+
+func TestDescribeStackEvents(t *testing.T) {
+	t.Run("returns events in reverse chronological order", func(t *testing.T) {
+		run(t, func(t *testing.T, m *awsfake.CloudFormation, cfn *cloudformation.Client) {
+			createStack(t, cfn, "S", templateWithResource)
+			events := stackEvents(t, cfn, &cloudformation.DescribeStackEventsInput{StackName: aws.String("S")}).StackEvents
+			if first, last := events[0].ResourceStatus, events[len(events)-1].ResourceStatus; first != types.ResourceStatusCreateComplete || last != types.ResourceStatusCreateInProgress {
+				t.Errorf("newest and oldest events = %s, %s, want CREATE_COMPLETE, CREATE_IN_PROGRESS", first, last)
+			}
+		})
+	})
+	t.Run("includes stack-level and resource-level events", func(t *testing.T) {
+		run(t, func(t *testing.T, m *awsfake.CloudFormation, cfn *cloudformation.Client) {
+			createStack(t, cfn, "S", templateWithResource)
+			events := stackEvents(t, cfn, &cloudformation.DescribeStackEventsInput{StackName: aws.String("S")}).StackEvents
+			var resourceTypes []string
+			for _, e := range events {
+				resourceTypes = append(resourceTypes, aws.ToString(e.ResourceType))
+			}
+			if !slices.Contains(resourceTypes, "AWS::CloudFormation::Stack") || !slices.Contains(resourceTypes, "Test::Fake::Resource") {
+				t.Errorf("event resource types = %q, want the stack's and the resource's", resourceTypes)
+			}
+		})
+	})
+}
+
+func TestUpdateTerminationProtection(t *testing.T) {
+	t.Run("sets and returns StackId", func(t *testing.T) {
+		run(t, func(t *testing.T, m *awsfake.CloudFormation, cfn *cloudformation.Client) {
+			created := createStack(t, cfn, "S", templateWithResource)
+			out, err := cfn.UpdateTerminationProtection(t.Context(), &cloudformation.UpdateTerminationProtectionInput{StackName: aws.String("S"), EnableTerminationProtection: aws.Bool(true)})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if aws.ToString(out.StackId) != aws.ToString(created.StackId) {
+				t.Errorf("StackId = %q, want %q", aws.ToString(out.StackId), aws.ToString(created.StackId))
+			}
+			if !aws.ToBool(describeStack(t, cfn, "S").EnableTerminationProtection) {
+				t.Error("EnableTerminationProtection = false, want true")
+			}
+		})
+	})
+}
+
+func TestPagination(t *testing.T) {
+	t.Run("DescribeStacks paginates", func(t *testing.T) {
+		run(t, func(t *testing.T, m *awsfake.CloudFormation, cfn *cloudformation.Client) {
+			m.Reset(awsfake.CloudFormationOptions{PageSize: 2})
+			for _, name := range []string{"S0", "S1", "S2", "S3", "S4"} {
+				createStack(t, cfn, name, templateWithResource)
+			}
+			var sizes []int
+			var token *string
+			for range 3 {
+				page, err := cfn.DescribeStacks(t.Context(), &cloudformation.DescribeStacksInput{NextToken: token})
+				if err != nil {
+					t.Fatal(err)
+				}
+				sizes, token = append(sizes, len(page.Stacks)), page.NextToken
+			}
+			if !slices.Equal(sizes, []int{2, 2, 1}) || token != nil {
+				t.Errorf("page sizes = %v, last token %v, want [2 2 1] and none", sizes, aws.ToString(token))
+			}
+		})
+	})
+	t.Run("ListStacks paginates", func(t *testing.T) {
+		run(t, func(t *testing.T, m *awsfake.CloudFormation, cfn *cloudformation.Client) {
+			m.Reset(awsfake.CloudFormationOptions{PageSize: 2})
+			for _, name := range []string{"S0", "S1", "S2"} {
+				createStack(t, cfn, name, templateWithResource)
+			}
+			page1, err := cfn.ListStacks(t.Context(), &cloudformation.ListStacksInput{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			page2, err := cfn.ListStacks(t.Context(), &cloudformation.ListStacksInput{NextToken: page1.NextToken})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(page1.StackSummaries) != 2 || page1.NextToken == nil || len(page2.StackSummaries) != 1 || page2.NextToken != nil {
+				t.Errorf("pages of %d and %d stacks, tokens %q and %q, want 2 with a token and 1 without", len(page1.StackSummaries), len(page2.StackSummaries), aws.ToString(page1.NextToken), aws.ToString(page2.NextToken))
+			}
+		})
+	})
+	t.Run("DescribeStackEvents paginates", func(t *testing.T) {
+		run(t, func(t *testing.T, m *awsfake.CloudFormation, cfn *cloudformation.Client) {
+			m.Reset(awsfake.CloudFormationOptions{PageSize: 2})
+			createStack(t, cfn, "S", templateWithTwoResources)
+			page := stackEvents(t, cfn, &cloudformation.DescribeStackEventsInput{StackName: aws.String("S")})
+			if len(page.StackEvents) != 2 || page.NextToken == nil {
+				t.Errorf("first page has %d events and token %q, want 2 and a token", len(page.StackEvents), aws.ToString(page.NextToken))
+			}
+		})
+	})
+	t.Run("DescribeChangeSet paginates over Changes", func(t *testing.T) {
+		run(t, func(t *testing.T, m *awsfake.CloudFormation, cfn *cloudformation.Client) {
+			m.Reset(awsfake.CloudFormationOptions{PageSize: 1})
+			m.CreateStackSync(awsfake.StackSetup{Name: "S"})
+			createChangeSet(t, cfn, &cloudformation.CreateChangeSetInput{StackName: aws.String("S"), ChangeSetName: aws.String("CS"), TemplateBody: aws.String(templateWithTwoResources)})
+			flush()
+			page1 := describeChangeSet(t, cfn, "S", "CS")
+			page2, err := cfn.DescribeChangeSet(t.Context(), &cloudformation.DescribeChangeSetInput{StackName: aws.String("S"), ChangeSetName: aws.String("CS"), NextToken: page1.NextToken})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(page1.Changes) != 1 || page1.NextToken == nil || len(page2.Changes) != 1 || page2.NextToken != nil {
+				t.Errorf("pages of %d and %d changes, tokens %q and %q, want 1 with a token and 1 without", len(page1.Changes), len(page2.Changes), aws.ToString(page1.NextToken), aws.ToString(page2.NextToken))
+			}
+		})
+	})
+}
+
+// The SDK's typed errors replace upstream's checks of the error's name (L.1-D8).
+func TestErrorBehavior(t *testing.T) {
+	t.Run("errors have .name matching AWS error code", func(t *testing.T) {
+		run(t, func(t *testing.T, m *awsfake.CloudFormation, cfn *cloudformation.Client) {
+			_, err := cfn.DescribeStacks(t.Context(), &cloudformation.DescribeStacksInput{StackName: aws.String("Nope")})
+			wantAPIError(t, err, "ValidationError", "")
+		})
+	})
+	t.Run("ChangeSetNotFoundException has correct name", func(t *testing.T) {
+		run(t, func(t *testing.T, m *awsfake.CloudFormation, cfn *cloudformation.Client) {
+			m.CreateStackSync(awsfake.StackSetup{Name: "S"})
+			_, err := cfn.DescribeChangeSet(t.Context(), &cloudformation.DescribeChangeSetInput{StackName: aws.String("S"), ChangeSetName: aws.String("Nope")})
+			if _, ok := errors.AsType[*types.ChangeSetNotFoundException](err); !ok {
+				t.Errorf("error = %v, want a ChangeSetNotFoundException", err)
+			}
+		})
+	})
+	t.Run("AlreadyExistsException has correct name", func(t *testing.T) {
+		run(t, func(t *testing.T, m *awsfake.CloudFormation, cfn *cloudformation.Client) {
+			createStack(t, cfn, "S", templateWithResource)
+			_, err := cfn.CreateStack(t.Context(), &cloudformation.CreateStackInput{StackName: aws.String("S"), TemplateBody: aws.String(templateWithResource)})
+			if _, ok := errors.AsType[*types.AlreadyExistsException](err); !ok {
+				t.Errorf("error = %v, want an AlreadyExistsException", err)
+			}
+		})
+	})
+}
+
+func TestTestControl(t *testing.T) {
+	t.Run("reset clears all state", func(t *testing.T) {
+		run(t, func(t *testing.T, m *awsfake.CloudFormation, cfn *cloudformation.Client) {
+			createStack(t, cfn, "S", templateWithResource)
+			m.Reset(awsfake.CloudFormationOptions{})
+			_, err := cfn.DescribeStacks(t.Context(), &cloudformation.DescribeStacksInput{StackName: aws.String("S")})
+			wantAPIError(t, err, "ValidationError", "does not exist")
+		})
+	})
+	t.Run("alwaysFailResources causes all deploys to fail", func(t *testing.T) {
+		runWith(t, awsfake.CloudFormationOptions{AlwaysFailResources: true}, func(t *testing.T, m *awsfake.CloudFormation, cfn *cloudformation.Client) {
+			createStack(t, cfn, "S", templateWithResource)
+			wantStatus(t, cfn, "S", types.StackStatusRollbackComplete)
+		})
+	})
+	t.Run("failFirstDeploy fails first deploy then auto-clears", func(t *testing.T) {
+		runWith(t, awsfake.CloudFormationOptions{FailFirstDeploy: true}, func(t *testing.T, m *awsfake.CloudFormation, cfn *cloudformation.Client) {
+			createStack(t, cfn, "S1", templateWithResource)
+			wantStatus(t, cfn, "S1", types.StackStatusRollbackComplete)
+			createStack(t, cfn, "S2", templateWithResource)
+			wantStatus(t, cfn, "S2", types.StackStatusCreateComplete)
+		})
+	})
+	t.Run("overrideChangeSetChanges overrides computed changes", func(t *testing.T) {
+		run(t, func(t *testing.T, m *awsfake.CloudFormation, cfn *cloudformation.Client) {
+			m.CreateStackSync(awsfake.StackSetup{Name: "S"})
+			m.OverrideNextChangeSetChanges([]types.Change{{Type: types.ChangeTypeResource, ResourceChange: &types.ResourceChange{Action: types.ChangeActionAdd, LogicalResourceId: aws.String("Custom")}}})
+			createChangeSet(t, cfn, &cloudformation.CreateChangeSetInput{StackName: aws.String("S"), ChangeSetName: aws.String("CS"), TemplateBody: aws.String(templateWithResource)})
+			flush()
+			changes := describeChangeSet(t, cfn, "S", "CS").Changes
+			if len(changes) != 1 || aws.ToString(changes[0].ResourceChange.LogicalResourceId) != "Custom" {
+				t.Errorf("changes = %v, want only Custom", changes)
+			}
+			if m.PendingOverrides() {
+				t.Error("the override is still pending, want it used up")
+			}
+		})
+	})
+	t.Run("overrideChangeSetChanges=[] forces FAILED status", func(t *testing.T) {
+		run(t, func(t *testing.T, m *awsfake.CloudFormation, cfn *cloudformation.Client) {
+			m.CreateStackSync(awsfake.StackSetup{Name: "S"})
+			m.OverrideNextChangeSetChanges([]types.Change{})
+			createChangeSet(t, cfn, &cloudformation.CreateChangeSetInput{StackName: aws.String("S"), ChangeSetName: aws.String("CS"), TemplateBody: aws.String(templateWithResource)})
+			flush()
+			if got := describeChangeSet(t, cfn, "S", "CS").Status; got != types.ChangeSetStatusFailed {
+				t.Errorf("status = %s, want FAILED", got)
+			}
+		})
+	})
+	t.Run("overrideChangeSetStatus overrides entire status", func(t *testing.T) {
+		run(t, func(t *testing.T, m *awsfake.CloudFormation, cfn *cloudformation.Client) {
+			m.CreateStackSync(awsfake.StackSetup{Name: "S"})
+			m.OverrideNextChangeSetStatus("FAILED", "Custom reason", "UNAVAILABLE")
+			createChangeSet(t, cfn, &cloudformation.CreateChangeSetInput{StackName: aws.String("S"), ChangeSetName: aws.String("CS"), TemplateBody: aws.String(templateWithResource)})
+			flush()
+			cs := describeChangeSet(t, cfn, "S", "CS")
+			if cs.Status != types.ChangeSetStatusFailed || aws.ToString(cs.StatusReason) != "Custom reason" {
+				t.Errorf("change set = %s %q, want FAILED \"Custom reason\"", cs.Status, aws.ToString(cs.StatusReason))
+			}
+			if m.PendingOverrides() {
+				t.Error("the override is still pending, want it used up")
+			}
+		})
+	})
+}
+
+func TestOperationID(t *testing.T) {
+	t.Run("all events from createStack share the same OperationId", func(t *testing.T) {
+		run(t, func(t *testing.T, m *awsfake.CloudFormation, cfn *cloudformation.Client) {
+			createStack(t, cfn, "S", templateWithTwoResources)
+			events := stackEvents(t, cfn, &cloudformation.DescribeStackEventsInput{StackName: aws.String("S")}).StackEvents
+			for _, e := range events {
+				if e.OperationId == nil || aws.ToString(e.OperationId) != aws.ToString(events[0].OperationId) {
+					t.Errorf("event %s has OperationId %q, want %q", aws.ToString(e.EventId), aws.ToString(e.OperationId), aws.ToString(events[0].OperationId))
+				}
+			}
+		})
+	})
+	t.Run("different operations get different OperationIds", func(t *testing.T) {
+		run(t, func(t *testing.T, m *awsfake.CloudFormation, cfn *cloudformation.Client) {
+			createStack(t, cfn, "S", templateWithResource)
+			createOp := stackEvents(t, cfn, &cloudformation.DescribeStackEventsInput{StackName: aws.String("S")}).StackEvents[0].OperationId
+			if _, err := cfn.UpdateStack(t.Context(), &cloudformation.UpdateStackInput{StackName: aws.String("S"), TemplateBody: aws.String(templateWithTwoResources)}); err != nil {
+				t.Fatal(err)
+			}
+			flush()
+			updateOp := stackEvents(t, cfn, &cloudformation.DescribeStackEventsInput{StackName: aws.String("S")}).StackEvents[0].OperationId
+			if createOp == nil || updateOp == nil || *createOp == *updateOp {
+				t.Errorf("OperationIds %q and %q, want two different ones", aws.ToString(createOp), aws.ToString(updateOp))
+			}
+		})
+	})
+	t.Run("executeChangeSet events have OperationId", func(t *testing.T) {
+		run(t, func(t *testing.T, m *awsfake.CloudFormation, cfn *cloudformation.Client) {
+			createStack(t, cfn, "S", templateWithResource)
+			createChangeSet(t, cfn, &cloudformation.CreateChangeSetInput{StackName: aws.String("S"), ChangeSetName: aws.String("CS"), TemplateBody: aws.String(templateWithTwoResources)})
+			flush()
+			executeChangeSet(t, cfn, &cloudformation.ExecuteChangeSetInput{StackName: aws.String("S"), ChangeSetName: aws.String("CS")})
+			flush()
+			if events := stackEvents(t, cfn, &cloudformation.DescribeStackEventsInput{StackName: aws.String("S")}).StackEvents; events[0].OperationId == nil {
+				t.Error("the newest event has no OperationId")
+			}
+		})
+	})
+}
+
+func TestDescribeEvents(t *testing.T) {
+	failedEvents := func(cfn *cloudformation.Client, t *testing.T, changeSet string) []types.OperationEvent {
+		t.Helper()
+		out, err := cfn.DescribeEvents(t.Context(), &cloudformation.DescribeEventsInput{StackName: aws.String("S"), ChangeSetName: aws.String(changeSet), Filters: &types.EventFilter{FailedEvents: aws.Bool(true)}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return out.OperationEvents
+	}
+	t.Run("returns primed early validation errors", func(t *testing.T) {
+		run(t, func(t *testing.T, m *awsfake.CloudFormation, cfn *cloudformation.Client) {
+			m.CreateStackSync(awsfake.StackSetup{Name: "S"})
+			m.OverrideNextEarlyValidationErrors(awsfake.EarlyValidationError{LogicalID: "MyBucket", ResourceType: "AWS::S3::Bucket", StatusReason: "Resource already exists", Path: "/Resources/MyBucket", Name: "NAME_CONFLICT_VALIDATION"})
+			createChangeSet(t, cfn, &cloudformation.CreateChangeSetInput{StackName: aws.String("S"), ChangeSetName: aws.String("CS"), TemplateBody: aws.String(templateWithResource)})
+			flush()
+			cs := describeChangeSet(t, cfn, "S", "CS")
+			if cs.Status != types.ChangeSetStatusFailed || !strings.Contains(aws.ToString(cs.StatusReason), "EarlyValidation") {
+				t.Errorf("change set = %s %q, want FAILED for early validation", cs.Status, aws.ToString(cs.StatusReason))
+			}
+			events := failedEvents(cfn, t, "CS")
+			if len(events) != 1 {
+				t.Fatalf("got %d events, want 1", len(events))
+			}
+			if e := events[0]; aws.ToString(e.LogicalResourceId) != "MyBucket" || aws.ToString(e.ValidationStatusReason) != "Resource already exists" || aws.ToString(e.ValidationPath) != "/Resources/MyBucket" {
+				t.Errorf("event = %s %q %s, want MyBucket's validation error", aws.ToString(e.LogicalResourceId), aws.ToString(e.ValidationStatusReason), aws.ToString(e.ValidationPath))
+			}
+		})
+	})
+	t.Run("auto-clears overrideEarlyValidationErrors after use", func(t *testing.T) {
+		run(t, func(t *testing.T, m *awsfake.CloudFormation, cfn *cloudformation.Client) {
+			m.CreateStackSync(awsfake.StackSetup{Name: "S"})
+			m.OverrideNextEarlyValidationErrors(awsfake.EarlyValidationError{LogicalID: "X", StatusReason: "err", Path: "/Resources/X"})
+			createChangeSet(t, cfn, &cloudformation.CreateChangeSetInput{StackName: aws.String("S"), ChangeSetName: aws.String("CS1"), TemplateBody: aws.String(templateWithResource)})
+			flush()
+			if m.PendingOverrides() {
+				t.Error("the override is still pending, want it used up")
+			}
+		})
+	})
+	t.Run("throws on unsupported query (no ChangeSetName)", func(t *testing.T) {
+		run(t, func(t *testing.T, m *awsfake.CloudFormation, cfn *cloudformation.Client) {
+			m.CreateStackSync(awsfake.StackSetup{Name: "S"})
+			_, err := cfn.DescribeEvents(t.Context(), &cloudformation.DescribeEventsInput{StackName: aws.String("S")})
+			wantAPIError(t, err, "ValidationError", "only supports")
+		})
+	})
+	t.Run("throws on unsupported query (no FailedEvents filter)", func(t *testing.T) {
+		run(t, func(t *testing.T, m *awsfake.CloudFormation, cfn *cloudformation.Client) {
+			m.CreateStackSync(awsfake.StackSetup{Name: "S"})
+			_, err := cfn.DescribeEvents(t.Context(), &cloudformation.DescribeEventsInput{StackName: aws.String("S"), ChangeSetName: aws.String("CS")})
+			wantAPIError(t, err, "ValidationError", "only supports")
+		})
+	})
+
+	// Upstream's override sets the failure, then lets the computed status replace it (L.1-D5).
+	t.Run("a failure-events override keeps the change set FAILED", func(t *testing.T) {
+		run(t, func(t *testing.T, m *awsfake.CloudFormation, cfn *cloudformation.Client) {
+			m.CreateStackSync(awsfake.StackSetup{Name: "S"})
+			m.OverrideNextChangeSetFailureEvents(types.OperationEvent{EventId: aws.String("e1"), LogicalResourceId: aws.String("Res"), ResourceStatusReason: aws.String("boom")})
+			createChangeSet(t, cfn, &cloudformation.CreateChangeSetInput{StackName: aws.String("S"), ChangeSetName: aws.String("CS"), TemplateBody: aws.String(templateWithResource)})
+			flush()
+			if cs := describeChangeSet(t, cfn, "S", "CS"); cs.Status != types.ChangeSetStatusFailed || cs.ExecutionStatus != types.ExecutionStatusUnavailable {
+				t.Errorf("change set = %s, %s, want FAILED, UNAVAILABLE", cs.Status, cs.ExecutionStatus)
+			}
+			if events := failedEvents(cfn, t, "CS"); len(events) != 1 || aws.ToString(events[0].EventId) != "e1" {
+				t.Errorf("events = %v, want e1", events)
+			}
+		})
+	})
+}
+
+// Tests of the fixes L.1-D5 made to upstream's model, and of what the port adds.
+func TestModelFixes(t *testing.T) {
+	t.Run("a rolled-back change set execution restores the template", func(t *testing.T) {
+		run(t, func(t *testing.T, m *awsfake.CloudFormation, cfn *cloudformation.Client) {
+			createStack(t, cfn, "S", templateWithResource)
+			createChangeSet(t, cfn, &cloudformation.CreateChangeSetInput{StackName: aws.String("S"), ChangeSetName: aws.String("CS"), TemplateBody: aws.String(templateWithFailingResource), Tags: []types.Tag{{Key: aws.String("k"), Value: aws.String("v")}}})
+			flush()
+			executeChangeSet(t, cfn, &cloudformation.ExecuteChangeSetInput{StackName: aws.String("S"), ChangeSetName: aws.String("CS")})
+			flush()
+			flush()
+			wantStatus(t, cfn, "S", types.StackStatusUpdateRollbackComplete)
+			if got := getTemplate(t, cfn, &cloudformation.GetTemplateInput{StackName: aws.String("S")}); got != templateWithResource {
+				t.Errorf("template = %s, want the one before the update, %s", got, templateWithResource)
+			}
+			if tags := describeStack(t, cfn, "S").Tags; len(tags) != 0 {
+				t.Errorf("tags = %v, want none", tags)
+			}
+		})
+	})
+	t.Run("event pages don't shift as events arrive", func(t *testing.T) {
+		run(t, func(t *testing.T, m *awsfake.CloudFormation, cfn *cloudformation.Client) {
+			m.Reset(awsfake.CloudFormationOptions{PageSize: 2})
+			createStack(t, cfn, "S", templateWithTwoResources)
+			before, _ := m.Stack("S")
+			page1 := stackEvents(t, cfn, &cloudformation.DescribeStackEventsInput{StackName: aws.String("S")})
+			// A new event arrives at the front between pages.
+			if _, err := cfn.UpdateStack(t.Context(), &cloudformation.UpdateStackInput{StackName: aws.String("S"), TemplateBody: aws.String(templateWithResource)}); err != nil {
+				t.Fatal(err)
+			}
+			var got []string
+			for _, e := range page1.StackEvents {
+				got = append(got, aws.ToString(e.EventId))
+			}
+			for token := page1.NextToken; token != nil; {
+				page := stackEvents(t, cfn, &cloudformation.DescribeStackEventsInput{StackName: aws.String("S"), NextToken: token})
+				for _, e := range page.StackEvents {
+					got = append(got, aws.ToString(e.EventId))
+				}
+				token = page.NextToken
+			}
+			var want []string
+			for _, e := range before.Events {
+				want = append(want, aws.ToString(e.EventId))
+			}
+			if !slices.Equal(got, want) {
+				t.Errorf("paged events = %q, want each event before the update once, %q", got, want)
+			}
+		})
+	})
+	t.Run("a recreated stack leaves the deleted one findable by ID", func(t *testing.T) {
+		run(t, func(t *testing.T, m *awsfake.CloudFormation, cfn *cloudformation.Client) {
+			first := createStack(t, cfn, "S", templateWithResource)
+			deleteStack(t, cfn, "S")
+			flush()
+			second := createStack(t, cfn, "S", templateWithTwoResources)
+			wantStatus(t, cfn, aws.ToString(first.StackId), types.StackStatusDeleteComplete)
+			if got := describeStack(t, cfn, "S").StackId; aws.ToString(got) != aws.ToString(second.StackId) {
+				t.Errorf("stack S has ID %q, want the new stack's, %q", aws.ToString(got), aws.ToString(second.StackId))
+			}
+		})
+	})
+	t.Run("IDs are deterministic and ARNs name the call's region", func(t *testing.T) {
+		var ids []string
+		for range 2 {
+			f := awsfake.New(t)
+			awsfake.NewCloudFormation(f, awsfake.CloudFormationOptions{})
+			cfn := cloudformation.NewFromConfig(f.ConfigFor("eu-west-2"))
+			out, err := cfn.CreateStack(t.Context(), &cloudformation.CreateStackInput{StackName: aws.String("S"), TemplateBody: aws.String(templateWithResource)})
+			if err != nil {
+				t.Fatal(err)
+			}
+			ids = append(ids, aws.ToString(out.StackId))
+		}
+		if ids[0] != ids[1] || !strings.HasPrefix(ids[0], "arn:aws:cloudformation:eu-west-2:123456789012:stack/S/") {
+			t.Errorf("stack IDs = %q, want two equal IDs in eu-west-2", ids)
+		}
+	})
+	t.Run("setup can give a stack outputs", func(t *testing.T) {
+		run(t, func(t *testing.T, m *awsfake.CloudFormation, cfn *cloudformation.Client) {
+			outputs := []types.Output{{OutputKey: aws.String("Url"), OutputValue: aws.String("https://example.com"), Description: aws.String("The URL")}}
+			m.CreateStackSync(awsfake.StackSetup{Name: "S", Outputs: outputs})
+			got := describeStack(t, cfn, "S").Outputs
+			if len(got) != 1 || aws.ToString(got[0].OutputKey) != "Url" || aws.ToString(got[0].OutputValue) != "https://example.com" || aws.ToString(got[0].Description) != "The URL" {
+				t.Errorf("outputs = %v, want Url", got)
+			}
+		})
+	})
+	t.Run("responses round-trip through the SDK", func(t *testing.T) {
+		run(t, func(t *testing.T, m *awsfake.CloudFormation, cfn *cloudformation.Client) {
+			created := time.Date(2024, 1, 2, 3, 4, 5, 0, time.UTC)
+			want := awsfake.StackSetup{
+				Name:                  "S",
+				Status:                "UPDATE_COMPLETE",
+				StatusReason:          "a <reason> & more",
+				TemplateBody:          templateWithResource,
+				Parameters:            []types.Parameter{{ParameterKey: aws.String("P"), ParameterValue: aws.String("")}},
+				Tags:                  []types.Tag{{Key: aws.String("k"), Value: aws.String("v")}},
+				Capabilities:          []string{"CAPABILITY_IAM"},
+				NotificationARNs:      []string{"arn:aws:sns:us-east-1:123456789012:topic"},
+				TerminationProtection: true,
+				RoleARN:               "arn:aws:iam::123456789012:role/r",
+				CreationTime:          created,
+			}
+			id := m.CreateStackSync(want)
+			got := describeStack(t, cfn, "S")
+			if aws.ToString(got.StackId) != id || got.StackStatus != types.StackStatusUpdateComplete || aws.ToString(got.StackStatusReason) != want.StatusReason || !got.CreationTime.Equal(created) || got.LastUpdatedTime != nil {
+				t.Errorf("stack = %s %s %q %v %v, want %s UPDATE_COMPLETE %q %v and no update time", aws.ToString(got.StackId), got.StackStatus, aws.ToString(got.StackStatusReason), got.CreationTime, got.LastUpdatedTime, id, want.StatusReason, created)
+			}
+			if !reflect.DeepEqual(got.Parameters, want.Parameters) || !reflect.DeepEqual(got.Tags, want.Tags) || !slices.Equal(got.Capabilities, []types.Capability{types.CapabilityCapabilityIam}) || !slices.Equal(got.NotificationARNs, want.NotificationARNs) {
+				t.Errorf("stack = %v %v %v %v, want %v %v %v %v", got.Parameters, got.Tags, got.Capabilities, got.NotificationARNs, want.Parameters, want.Tags, want.Capabilities, want.NotificationARNs)
+			}
+			if !aws.ToBool(got.EnableTerminationProtection) || aws.ToString(got.RoleARN) != want.RoleARN {
+				t.Errorf("termination protection %v and role %q, want true and %q", aws.ToBool(got.EnableTerminationProtection), aws.ToString(got.RoleARN), want.RoleARN)
+			}
+		})
+	})
+	t.Run("a YAML template body is read as YAML", func(t *testing.T) {
+		run(t, func(t *testing.T, m *awsfake.CloudFormation, cfn *cloudformation.Client) {
+			createStack(t, cfn, "S", "Resources:\n  Res:\n    Type: Test::Fake::Resource\n")
+			if got := getTemplate(t, cfn, &cloudformation.GetTemplateInput{StackName: aws.String("S")}); got != templateWithResource {
+				t.Errorf("template = %s, want %s", got, templateWithResource)
+			}
+		})
+	})
+}
+
+func TestHandle(t *testing.T) {
+	t.Run("a handler answers an operation", func(t *testing.T) {
+		f := awsfake.New(t)
+		f.Handle("DescribeStacks", func(c awsfake.Call) awsfake.Response {
+			name := c.Params.Get("StackName")
+			return awsfake.Response{Status: http.StatusOK, Body: "<DescribeStacksResponse><DescribeStacksResult><Stacks><member><StackName>" + name + "</StackName><StackStatus>CREATE_COMPLETE</StackStatus></member></Stacks></DescribeStacksResult></DescribeStacksResponse>"}
+		})
+		cfn := cloudformation.NewFromConfig(f.ConfigFor("us-east-1"))
+		got := describeStack(t, cfn, "Mine")
+		if aws.ToString(got.StackName) != "Mine" || got.StackStatus != types.StackStatusCreateComplete {
+			t.Errorf("stack = %s %s, want Mine CREATE_COMPLETE", aws.ToString(got.StackName), got.StackStatus)
+		}
+	})
+	t.Run("responses set with On win over the model", func(t *testing.T) {
+		f := awsfake.New(t)
+		m := awsfake.NewCloudFormation(f, awsfake.CloudFormationOptions{})
+		m.CreateStackSync(awsfake.StackSetup{Name: "S"})
+		f.On("DescribeStacks", "<DescribeStacksResponse><DescribeStacksResult><Stacks><member><StackName>S</StackName><StackStatus>UPDATE_FAILED</StackStatus></member></Stacks></DescribeStacksResult></DescribeStacksResponse>")
+		cfn := cloudformation.NewFromConfig(f.ConfigFor("us-east-1"))
+		wantStatus(t, cfn, "S", types.StackStatusUpdateFailed)
+	})
+	t.Run("a wrapped operation fails once, then reaches the model", func(t *testing.T) {
+		f := awsfake.New(t)
+		m := awsfake.NewCloudFormation(f, awsfake.CloudFormationOptions{})
+		m.CreateStackSync(awsfake.StackSetup{Name: "S"})
+		failed := false
+		f.Handle("DescribeStacks", func(c awsfake.Call) awsfake.Response {
+			if !failed {
+				failed = true
+				return awsfake.Response{Status: http.StatusBadRequest, Body: "<ErrorResponse><Error><Type>Sender</Type><Code>Throttling</Code><Message>Rate exceeded</Message></Error><RequestId>1</RequestId></ErrorResponse>"}
+			}
+			return m.Serve(c)
+		})
+		cfn := cloudformation.NewFromConfig(f.ConfigFor("us-east-1"))
+		_, err := cfn.DescribeStacks(t.Context(), &cloudformation.DescribeStacksInput{StackName: aws.String("S")})
+		wantAPIError(t, err, "Throttling", "Rate exceeded")
+		wantStatus(t, cfn, "S", types.StackStatusCreateComplete)
+		if got := len(f.CallsTo("DescribeStacks")); got != 2 {
+			t.Errorf("got %d calls to DescribeStacks, want 2", got)
+		}
+	})
+	t.Run("the model's steps run on the caller's bubble clock", func(t *testing.T) {
+		run(t, func(t *testing.T, m *awsfake.CloudFormation, cfn *cloudformation.Client) {
+			start := time.Now()
+			if _, err := cfn.CreateStack(t.Context(), &cloudformation.CreateStackInput{StackName: aws.String("S"), TemplateBody: aws.String(templateWithResource)}); err != nil {
+				t.Fatal(err)
+			}
+			time.Sleep(19 * time.Millisecond)
+			wantStatus(t, cfn, "S", types.StackStatusCreateInProgress)
+			time.Sleep(2 * time.Millisecond)
+			wantStatus(t, cfn, "S", types.StackStatusCreateComplete)
+			if events := stackEvents(t, cfn, &cloudformation.DescribeStackEventsInput{StackName: aws.String("S")}).StackEvents; !events[0].Timestamp.Equal(start.Add(20 * time.Millisecond)) {
+				t.Errorf("the stack completed at %v, want 20ms after %v", events[0].Timestamp, start)
+			}
+		})
+	})
+}
