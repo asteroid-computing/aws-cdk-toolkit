@@ -17,7 +17,8 @@ import (
 // compareActionsCmd compares what the CDK CLI and the toolkit report for every assembly in the fixture corpus (Epic K's EK-3).
 //
 // The CLI's `ls --long --show-dependencies --json` prints the stacks toolkit-lib's list returns, without their metadata; the toolkit's List must return the same.
-// The CLI's `synth --exclusively --json <stack>` prints a stack's template as toolkit-lib's synth reports it; the toolkit's Synth must report the same, byte for byte.
+// The CLI's `synth --exclusively --json <stack>` prints a stack's template as toolkit-lib's synth reports it, and `synth --exclusively <stack>` prints it as YAML; the toolkit's Synth must report the same, byte for byte, both ways.
+// Besides the fixtures, it checks an assembly whose template holds a corpus of values that are awkward to write as YAML (F.2-D3).
 // Given an assembly directory as its app, the CLI synthesizes nothing and needs no credentials.
 //
 // Both check the assembly's validation report and the stacks' annotations as they synthesize: the two must pass or fail alike, by default, with the CLI's --strict, and with its --ignore-errors.
@@ -28,6 +29,9 @@ type compareActionsCmd struct{}
 // fixtureCorpora are the directories, relative to the repository root, whose subdirectories hold the fixture assemblies, each in cdk.out.
 var fixtureCorpora = []string{"internal/fixtures/testdata", "internal/fixtures/synth"}
 
+// yamlCorpus is the template, relative to the repository root, of awkward values whose YAML is compared; its stack is named Corpus.
+const yamlCorpus = "internal/cfntemplate/testdata/yaml-corpus.template.json"
+
 // actionCheck is what internal/tools/actioncheck prints for one assembly.
 type actionCheck struct {
 	List      jsontext.Value `json:"list"`
@@ -35,6 +39,7 @@ type actionCheck struct {
 	Stacks    []struct {
 		ID                string `json:"id"`
 		Template          string `json:"template"`
+		YAMLTemplate      string `json:"yamlTemplate"`
 		Error             string `json:"error"`
 		StrictError       string `json:"strictError"`
 		IgnoreErrorsError string `json:"ignoreErrorsError"`
@@ -65,6 +70,11 @@ func (c *compareActionsCmd) Run(r *repo) error {
 			names, copies = append(names, name), append(copies, dst)
 		}
 	}
+	corpus, err := writeYAMLCorpus(r, work)
+	if err != nil {
+		return err
+	}
+	names, copies = append(names, "cfntemplate/yaml-corpus"), append(copies, corpus)
 
 	fmt.Fprintf(os.Stderr, "==> actioncheck on %d fixture assemblies\n", len(copies))
 	cmd := exec.Command("go", append([]string{"run", "./internal/tools/actioncheck"}, copies...)...)
@@ -81,7 +91,7 @@ func (c *compareActionsCmd) Run(r *repo) error {
 
 	fmt.Fprintf(os.Stderr, "==> cdk %s ls and synth\n", upstream.CLIVersion)
 	var diffs []string
-	compared, failing := 0, 0
+	compared, comparedYAML, failing := 0, 0, 0
 	for i, name := range names {
 		app := copies[i]
 		got := ours[app]
@@ -116,6 +126,18 @@ func (c *compareActionsCmd) Run(r *repo) error {
 			default:
 				compared++
 			}
+			if s.Error == "" {
+				// the CLI prints a newline after the YAML, which ends with one of its own
+				yaml, stderr, err := cdkOutput(work, cdk, "synth", "--exclusively", "--no-notices", "--app", app, s.ID)
+				switch {
+				case err != nil:
+					diffs = append(diffs, fmt.Sprintf("%s: the CLI fails to synthesize %s as YAML: %s", name, s.ID, lastLine(stderr)))
+				case yaml != s.YAMLTemplate+"\n":
+					diffs = append(diffs, fmt.Sprintf("%s: the YAML templates of %s differ\n  CLI:\n%s\n  toolkit:\n%s", name, s.ID, yaml, s.YAMLTemplate))
+				default:
+					comparedYAML++
+				}
+			}
 			for flag, ours := range map[string]string{"--strict": s.StrictError, "--ignore-errors": s.IgnoreErrorsError} {
 				_, stderr, err := cdkOutput(work, cdk, "synth", "--exclusively", "--quiet", "--no-notices", flag, "--app", app, s.ID)
 				if (err != nil) != (ours != "") {
@@ -131,8 +153,25 @@ func (c *compareActionsCmd) Run(r *repo) error {
 		return fmt.Errorf("%d differences between the CLI and the toolkit; the fixture copies are in %s", len(diffs), work)
 	}
 	os.RemoveAll(work)
-	fmt.Fprintf(os.Stderr, "walle: the CLI and the toolkit list the same stacks for %d fixtures, synthesize the same %d templates, both fail on %d stacks, and agree with --strict and --ignore-errors\n", len(names), compared, failing)
+	fmt.Fprintf(os.Stderr, "walle: the CLI and the toolkit list the same stacks for %d fixtures, synthesize the same %d templates, and the same %d as YAML, both fail on %d stacks, and agree with --strict and --ignore-errors\n", len(names), compared, comparedYAML, failing)
 	return nil
+}
+
+// writeYAMLCorpus writes an assembly in work whose one stack, Corpus, has the yamlCorpus template, and returns its directory.
+func writeYAMLCorpus(r *repo, work string) (string, error) {
+	template, err := os.ReadFile(filepath.Join(r.root, filepath.FromSlash(yamlCorpus)))
+	if err != nil {
+		return "", err
+	}
+	dir := filepath.Join(work, "cfntemplate-yaml-corpus", "cdk.out")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return "", err
+	}
+	manifest := `{"version": "54.0.0", "artifacts": {"Corpus": {"type": "aws:cloudformation:stack", "environment": "aws://unknown-account/unknown-region", "properties": {"templateFile": "Corpus.template.json"}}}}`
+	if err := os.WriteFile(filepath.Join(dir, "manifest.json"), []byte(manifest), 0o644); err != nil {
+		return "", err
+	}
+	return dir, os.WriteFile(filepath.Join(dir, "Corpus.template.json"), template, 0o644)
 }
 
 // cdkOutput runs the CLI in dir and returns its standard output and standard error.

@@ -88,17 +88,17 @@ The hosts that render messages live in `iohost/console`, which imports `iohost`;
 
 Where the TypeScript shape and Go idiom disagree, Go idiom wins:
 
-| Upstream (TypeScript)                                                | Go port                                                                                                                               |
-| -------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
-| `Toolkit extends CloudAssemblySourceBuilder`                         | A `*toolkit.Toolkit` struct; sources are package functions. No inheritance.                                                           |
-| Props bags with optional fields, several booleans defaulting to true | One option struct per action whose zero value is the default; default-true flags are inverted (`DisableLookups`) rather than `*bool`. |
-| Discriminated unions (`DeploymentMethod`, `BootstrapSource`)         | Sealed interfaces with an unexported marker method.                                                                                   |
-| async/await, `Promise.all`, `p-limit`, no cancellation               | Synchronous methods taking `ctx` first; concurrency stays inside; cleanup runs under `context.WithoutCancel`.                         |
-| `ToolkitError` subclasses with symbol brands and `isXError()`        | One `*cdkerr.Error` with a `Kind`, sentinel values for `errors.Is`, documented per function.                                          |
-| `IIoHost` with 119 message codes                                     | `iohost.Host` (`Notify`, `Request`), safe for concurrent use; generated typed message codes; an slog adapter.                         |
+| Upstream (TypeScript)                                                | Go port                                                                                                                                                                                                                                                                                                                                |
+| -------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `Toolkit extends CloudAssemblySourceBuilder`                         | A `*toolkit.Toolkit` struct; sources are package functions. No inheritance.                                                                                                                                                                                                                                                            |
+| Props bags with optional fields, several booleans defaulting to true | One option struct per action whose zero value is the default; default-true flags are inverted (`DisableLookups`) rather than `*bool`.                                                                                                                                                                                                  |
+| Discriminated unions (`DeploymentMethod`, `BootstrapSource`)         | Sealed interfaces with an unexported marker method.                                                                                                                                                                                                                                                                                    |
+| async/await, `Promise.all`, `p-limit`, no cancellation               | Synchronous methods taking `ctx` first; concurrency stays inside; cleanup runs under `context.WithoutCancel`.                                                                                                                                                                                                                          |
+| `ToolkitError` subclasses with symbol brands and `isXError()`        | One `*cdkerr.Error` with a `Kind`, sentinel values for `errors.Is`, documented per function.                                                                                                                                                                                                                                           |
+| `IIoHost` with 119 message codes                                     | `iohost.Host` (`Notify`, `Request`), safe for concurrent use; generated typed message codes; an slog adapter.                                                                                                                                                                                                                          |
 | `process.env`, `process.cwd()`, TTY checks inside the library        | Explicit options; the library never reads process globals, except `console.Default`, the host used when the caller passes none; a CDK app's subprocess, which inherits the process's environment; and AWS credential resolution, which reads what the Go SDK's default resolution reads unless the caller passes its own `aws.Config`. |
-| Coloured strings inside results                                      | Structured results; rendering is a separate step.                                                                                     |
-| jest and SDK client mocks                                            | The `testing` package and `cmp`; real SDK clients against an `httptest` fake; `testing/synctest` for pollers.                         |
+| Coloured strings inside results                                      | Structured results; rendering is a separate step.                                                                                                                                                                                                                                                                                      |
+| jest and SDK client mocks                                            | The `testing` package and `cmp`; real SDK clients against an `httptest` fake; `testing/synctest` for pollers.                                                                                                                                                                                                                          |
 
 ## Compatibility with the TypeScript CLI
 
@@ -109,6 +109,12 @@ During migration the `cdk` CLI and this toolkit will act on the same accounts an
 The assessment found defects in the baseline that the port must decide to fix or mirror, one by one, as their epics are built.
 Those verified against the source include: `synth`'s `validateStacks` defaulting to false despite documenting true; placeholder detection using `indexOf(...) > 1`, which turns a value starting with `${AWS::Region}` into `WONTHAPPEN`; the message registry key `CDK_TOOLKIT_I4509` emitting code `I4592`; the drift span starting with the diff code; and Cloud Control hotswap never waiting for its asynchronous update.
 The default is to fix and document the divergence.
+
+Decided so far:
+
+- **Mirrored:** upstream writes YAML with the `yaml-1.1` schema but reads it with the `core` schema, so a string such as `"0o17"` is written unquoted and read back as the number 15 (F.2-D5, #43).
+  Fixing the writer would change the bytes sent to CloudFormation and the hash of an uploaded template; fixing the reader would make diff disagree with upstream's.
+  To be revisited with J.2.
 
 ## Consequences
 

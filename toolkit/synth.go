@@ -85,20 +85,11 @@ func (t *Toolkit) reportSynth(ctx context.Context, io *iohelper.Helper, a *Assem
 	}
 
 	if len(selection.Stacks) == 1 {
-		s := selection.Stacks[0]
-		template, stringified, err := obscuredTemplate(s)
+		stack, err := stackData(selection.Stacks[0])
 		if err != nil {
 			return err
 		}
-		return io.Notify(ctx, iohost.ToolkitI1901.Msg(text, iohost.StackAndAssemblyData{
-			AssemblyData: data,
-			Stack: iohost.StackData{
-				StackName:       s.StackName,
-				HierarchicalID:  s.HierarchicalID(),
-				Template:        template,
-				StringifiedJSON: stringified,
-			},
-		}))
+		return io.Notify(ctx, iohost.ToolkitI1901.Msg(text, iohost.StackAndAssemblyData{AssemblyData: data, Stack: stack}))
 	}
 	if err := io.Notify(ctx, iohost.ToolkitI1902.Msg(text, data)); err != nil {
 		return err
@@ -106,13 +97,42 @@ func (t *Toolkit) reportSynth(ctx context.Context, io *iohelper.Helper, a *Assem
 	return io.Infof(ctx, "Supply a stack id (%s) to display its template.", strings.Join(data.StackIDs, ", "))
 }
 
+// stackData returns the stack Synth reports in CDK_TOOLKIT_I1901: its obscured template, decoded, as JSON.stringify(template, undefined, 2) writes it, and as upstream's toYAML writes it.
+func stackData(s *cloudassembly.Stack) (iohost.StackData, error) {
+	obj, err := obscuredTemplate(s)
+	if err != nil {
+		return iohost.StackData{}, err
+	}
+	formatErr := func(err error) error {
+		return &cdkerr.Error{Kind: cdkerr.KindAssembly, Msg: "formatting the template of stack " + s.DisplayName, Err: err}
+	}
+	stringified, err := cfntemplate.FormatJSON(obj, "  ")
+	if err != nil {
+		return iohost.StackData{}, formatErr(err)
+	}
+	yaml, err := cfntemplate.FormatYAML(obj)
+	if err != nil {
+		return iohost.StackData{}, formatErr(err)
+	}
+	var template map[string]any
+	if err := json.Unmarshal(stringified, &template); err != nil {
+		return iohost.StackData{}, &cdkerr.Error{Kind: cdkerr.KindAssembly, Msg: "decoding " + s.TemplatePath(), Err: err}
+	}
+	return iohost.StackData{
+		StackName:       s.StackName,
+		HierarchicalID:  s.HierarchicalID(),
+		Template:        template,
+		StringifiedJSON: string(stringified),
+		StringifiedYAML: string(yaml),
+	}, nil
+}
+
 // obscuredTemplate reads a stack's template and removes what upstream's obscureTemplate hides from people: the CheckBootstrapVersion rule, and the Rules section when that is its only rule.
-// It returns the template decoded, and as JSON.stringify(template, undefined, 2) writes it.
 // Upstream removes the rule from the template the cloud assembly caches, so later actions on the same assembly see it gone; this reads the file afresh, and changes nothing but its own copy.
-func obscuredTemplate(s *cloudassembly.Stack) (map[string]any, string, error) {
+func obscuredTemplate(s *cloudassembly.Stack) (*cfntemplate.Object, error) {
 	obj, err := cfntemplate.ReadTemplateFile(s.TemplatePath())
 	if err != nil {
-		return nil, "", &cdkerr.Error{Kind: cdkerr.KindAssembly, Msg: "reading the template of stack " + s.DisplayName, Err: err}
+		return nil, &cdkerr.Error{Kind: cdkerr.KindAssembly, Msg: "reading the template of stack " + s.DisplayName, Err: err}
 	}
 	if rules, ok := obj.Get("Rules"); ok {
 		if r, ok := rules.(*cfntemplate.Object); ok {
@@ -123,15 +143,7 @@ func obscuredTemplate(s *cloudassembly.Stack) (map[string]any, string, error) {
 			}
 		}
 	}
-	formatted, err := cfntemplate.FormatJSON(obj, "  ")
-	if err != nil {
-		return nil, "", &cdkerr.Error{Kind: cdkerr.KindAssembly, Msg: "formatting the template of stack " + s.DisplayName, Err: err}
-	}
-	var template map[string]any
-	if err := json.Unmarshal(formatted, &template); err != nil {
-		return nil, "", &cdkerr.Error{Kind: cdkerr.KindAssembly, Msg: "decoding " + s.TemplatePath(), Err: err}
-	}
-	return template, string(formatted), nil
+	return obj, nil
 }
 
 // List produces the cloud assembly from src, and reports and returns the selected stacks with their dependencies: upstream's list.

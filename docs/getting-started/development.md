@@ -75,7 +75,9 @@ It needs the CLI release `mise.toml` pins: the one built from the [upstream base
 
 - It needs no AWS credentials: given an assembly directory as its app, the CLI synthesizes nothing.
 - `cdk ls --long --show-dependencies --json` must print the stacks `List` returns, without their metadata.
-- `cdk synth --exclusively --json <stack>` must print, byte for byte, the template `Synth` reports for that stack alone.
+- `cdk synth --exclusively --json <stack>` must print, byte for byte, the template `Synth` reports for that stack alone, and `cdk synth --exclusively <stack>` the same template as YAML.
+- Besides the fixtures, it checks an assembly whose template, `internal/cfntemplate/testdata/yaml-corpus.template.json`, holds values that are awkward to write as YAML.
+  If you change the corpus, regenerate `yaml-corpus.yaml` beside it, which a test compares with the toolkit's YAML: copy the template into a directory as `Corpus.template.json`, beside the `manifest.json` that `writeYAMLCorpus` in `cmd/walle/compare_actions.go` writes, run the pinned CLI's `cdk synth --app <dir> Corpus --no-notices`, and save its output without the final newline it adds after the template.
 - Both check the assembly's validation report and the stacks' annotations, so they must also pass or fail alike for each stack: by default, with the CLI's `--strict`, and with its `--ignore-errors`.
 - It runs on copies of the fixtures in a temporary directory, because the CLI can leave a lock file behind; on a mismatch, walle keeps the directory and prints its path.
 

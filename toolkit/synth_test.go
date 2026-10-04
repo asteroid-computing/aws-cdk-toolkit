@@ -15,6 +15,7 @@ import (
 
 	"github.com/asteroid-computing/aws-cdk-toolkit/cdkerr"
 	"github.com/asteroid-computing/aws-cdk-toolkit/cloudassembly"
+	"github.com/asteroid-computing/aws-cdk-toolkit/internal/cfntemplate"
 	"github.com/asteroid-computing/aws-cdk-toolkit/internal/fixtures"
 	"github.com/asteroid-computing/aws-cdk-toolkit/internal/lock"
 	"github.com/asteroid-computing/aws-cdk-toolkit/iohost"
@@ -162,8 +163,12 @@ func TestSynthOneStack(t *testing.T) {
 	if !reflect.DeepEqual(data.Stack.Template, fromJSON) {
 		t.Errorf("StringifiedJSON differs from Template:\n%v\n%v", data.Stack.Template, fromJSON)
 	}
-	if data.Stack.StringifiedYAML != "" {
-		t.Error("StringifiedYAML is set, but the toolkit can't write YAML yet")
+	fromYAML, err := cfntemplate.ParseYAML([]byte(data.Stack.StringifiedYAML))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if j, _ := cfntemplate.FormatJSON(fromYAML, "  "); string(j) != data.Stack.StringifiedJSON {
+		t.Errorf("StringifiedYAML differs from StringifiedJSON:\n%s\n%s", data.Stack.StringifiedYAML, data.Stack.StringifiedJSON)
 	}
 	if len(rec.WithCode(iohost.ToolkitI1902.ID)) != 0 {
 		t.Error("I1902 sent for one stack")
@@ -172,22 +177,25 @@ func TestSynthOneStack(t *testing.T) {
 
 func TestObscuredTemplate(t *testing.T) {
 	tests := []struct {
-		name, template, want string
+		name, template, want, wantYAML string
 	}{
 		{
 			"the only rule removes Rules",
 			`{"Resources": {}, "Rules": {"CheckBootstrapVersion": {"Assertions": []}}, "Outputs": {}}`,
 			"{\n  \"Resources\": {},\n  \"Outputs\": {}\n}",
+			"Resources: {}\nOutputs: {}\n",
 		},
 		{
 			"another rule stays",
 			`{"Rules": {"Mine": {"Assertions": []}, "CheckBootstrapVersion": {}}, "Resources": {"10": 1.0, "b": 2}}`,
 			"{\n  \"Rules\": {\n    \"Mine\": {\n      \"Assertions\": []\n    }\n  },\n  \"Resources\": {\n    \"10\": 1,\n    \"b\": 2\n  }\n}",
+			"Rules:\n  Mine:\n    Assertions: []\nResources:\n  \"10\": 1\n  b: 2\n",
 		},
 		{
 			"no rule to remove",
 			`{"Rules": {"Mine": {}}}`,
 			"{\n  \"Rules\": {\n    \"Mine\": {}\n  }\n}",
+			"Rules:\n  Mine: {}\n",
 		},
 	}
 	for _, tt := range tests {
@@ -198,14 +206,17 @@ func TestObscuredTemplate(t *testing.T) {
 				t.Fatal(err)
 			}
 			s := a.Stacks()[0]
-			template, got, err := obscuredTemplate(s)
+			data, err := stackData(s)
 			if err != nil {
 				t.Fatal(err)
 			}
-			if got != tt.want {
-				t.Errorf("JSON =\n%s\nwant\n%s", got, tt.want)
+			if data.StringifiedJSON != tt.want {
+				t.Errorf("JSON =\n%s\nwant\n%s", data.StringifiedJSON, tt.want)
 			}
-			if rules, _ := template["Rules"].(map[string]any); rules["CheckBootstrapVersion"] != nil {
+			if data.StringifiedYAML != tt.wantYAML {
+				t.Errorf("YAML =\n%s\nwant\n%s", data.StringifiedYAML, tt.wantYAML)
+			}
+			if rules, _ := data.Template["Rules"].(map[string]any); rules["CheckBootstrapVersion"] != nil {
 				t.Error("Template still has the rule")
 			}
 			if b, _ := os.ReadFile(s.TemplatePath()); string(b) != tt.template {

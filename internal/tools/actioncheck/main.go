@@ -8,7 +8,7 @@
 // Each entry holds:
 //
 //   - list: what List returns, as `cdk ls --long --show-dependencies --json` prints it, or listError when List fails;
-//   - stacks: for each stack List returns, its hierarchical ID and the template Synth reports when it selects that stack alone, as `cdk synth --exclusively --json <stack>` prints it, or the error when Synth fails;
+//   - stacks: for each stack List returns, its hierarchical ID and the template Synth reports when it selects that stack alone, as `cdk synth --exclusively --json <stack>` prints it and as `cdk synth --exclusively <stack>` prints it in YAML, or the error when Synth fails;
 //     and whether Synth fails with AssemblyFailureAt set to warn and to none, as the CLI's --strict and --ignore-errors set it.
 //
 // Nothing is written to the assembly directories but the toolkit's lock files, which it removes again.
@@ -74,9 +74,10 @@ type dependency struct {
 }
 
 type stack struct {
-	ID       string `json:"id"`
-	Template string `json:"template,omitzero"`
-	Error    string `json:"error,omitzero"`
+	ID           string `json:"id"`
+	Template     string `json:"template,omitzero"`
+	YAMLTemplate string `json:"yamlTemplate,omitzero"`
+	Error        string `json:"error,omitzero"`
 
 	// StrictError and IgnoreErrorsError are Synth's errors with AssemblyFailureAt warn and none, or empty when it succeeds.
 	StrictError       string `json:"strictError,omitzero"`
@@ -133,7 +134,7 @@ func synthOne(ctx context.Context, src toolkit.Source, id string, failAt toolkit
 	defer a.Close()
 	for _, m := range rec.Messages() {
 		if data, ok := iohost.ToolkitI1901.Data(m); ok {
-			return stack{ID: id, Template: data.Stack.StringifiedJSON}
+			return stack{ID: id, Template: data.Stack.StringifiedJSON, YAMLTemplate: data.Stack.StringifiedYAML}
 		}
 	}
 	return stack{ID: id, Error: "Synth sent no CDK_TOOLKIT_I1901"}

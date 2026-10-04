@@ -11,6 +11,7 @@
 //     A member that is missing, which JavaScript reads as undefined, differs from one holding nil, which is null.
 //   - [ParseJSON] and [FormatJSON] read and write JSON as JSON.parse and JSON.stringify do, with the key order and number formatting of internal/jsonjs.
 //     Strings are as JSON.stringify writes them, except that a lone UTF-16 surrogate escape becomes U+FFFD, where JavaScript keeps the escape.
+//   - [ParseYAML] reads YAML or JSON as upstream's deserializeStructure does, with CloudFormation's short-form tags, using go.yaml.in/yaml/v4's node API; [FormatYAML] writes YAML as upstream's toYAML does, byte for byte, with an emitter of its own, since no Go library writes what upstream's yaml package writes.
 //
 // [Object] is a separate type from internal/jsonjs's, whose members hold raw JSON: settings files such as cdk.context.json are merged and written back without being decoded, while a template's values are compared, rewritten and written as YAML, which needs them decoded.
 // Both share jsonjs's key order.

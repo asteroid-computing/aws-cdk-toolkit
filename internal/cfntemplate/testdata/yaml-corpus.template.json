@@ -1,0 +1,226 @@
+{
+ "Description": "Corpus of awkward values for comparing YAML output with the CDK CLI 🚀",
+ "Resources": {
+  "R": {
+   "Type": "X::Y::Z",
+   "Properties": {
+    "tab": "a\tb",
+    "tabmulti": "a\tb\nc",
+    "ctrl": "a\u0001b",
+    "bell": "x\u0007",
+    "del": "x",
+    "nel": "xy",
+    "bom": "﻿x",
+    "nbsp": "a b",
+    "ls": "a b",
+    "trailsp_multi": "line1 \nline2",
+    "leadsp_multi": " line1\nline2",
+    "onlynl": "\n",
+    "twonl": "a\n\n",
+    "crlf": "a\r\nb",
+    "cr": "a\rb",
+    "longdq": "x: yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy",
+    "emoji": "😀",
+    "hashstart": "#x",
+    "qmark": "? x",
+    "colonend": "x:",
+    "pipe": "|x",
+    "gt": ">x",
+    "dashonly": "-",
+    "dash3": "---",
+    "dot3": "...",
+    "true_s": "true",
+    "True": "True",
+    "FALSE": "FALSE",
+    "Null": "Null",
+    "NULL": "NULL",
+    "inf": ".inf",
+    "nan": ".NaN",
+    "plusnum": "+1",
+    "neg": "-1",
+    "under": "1_000",
+    "binary": "0b101",
+    "octo": "0o17",
+    "float2": "1.",
+    "float3": ".5",
+    "exp2": "1E+3",
+    "ytime": "2001-12-14t21:59:43.10-05:00",
+    "off": "Off",
+    "No": "No",
+    "Y": "Y",
+    "sp": " ",
+    "ws2": "a  b",
+    "json": "{\"a\": 1}",
+    "sub": "arn:${AWS::Partition}:s3:::b/*",
+    "lambda": "def handler(event, context):\n    return {'statusCode': 200}\n",
+    "keyneeds: colon": "v",
+    "": "emptykey",
+    "multi keyed\nkey": "v",
+    "zero": 0,
+    "negz": -0.0,
+    "small": 1e-07,
+    "huge": 1e+21,
+    "frac": 0.1,
+    "pi": 3.141592653589793,
+    "int53": 9007199254740993,
+    "arr": [
+     "yes",
+     1,
+     null,
+     true,
+     [],
+     {}
+    ],
+    "deep": {
+     "a": {
+      "b": {
+       "c": [
+        {
+         "d": "e"
+        }
+       ]
+      }
+     }
+    },
+    "s00": "yes",
+    "s01": "on",
+    "s02": "y",
+    "s03": "n",
+    "s04": "null",
+    "s05": "~",
+    "s06": "",
+    "s07": "123",
+    "s08": "0777",
+    "s09": "0x1F",
+    "s10": "1e3",
+    "s11": "60:30",
+    "s12": "2024-01-01",
+    "s13": "a: b",
+    "s14": "a #b",
+    "s15": " lead",
+    "s16": "trail ",
+    "s17": "- x",
+    "s18": "*x",
+    "s19": "say \"hi\"",
+    "s20": "it's \"x\"",
+    "s21": "x:y",
+    "s22": "x# y",
+    "s23": "http://a.b/c?d=e#f",
+    "s24": "!bang",
+    "s25": "@at",
+    "s26": "`tick",
+    "s27": "%pct",
+    "s28": "&amp",
+    "s29": "+.inf",
+    "s30": "-.INF",
+    "s31": ".NaN",
+    "s32": ".",
+    "s33": "_",
+    "s34": "1:2:3.5",
+    "s35": "nO",
+    "s36": "oFf",
+    "s37": "2001-12-14 21:59:43.10 -5",
+    "s38": "0b_1",
+    "s39": "-0x1_F"
+   }
+  }
+ },
+ "Keys": {
+  "n": 1,
+  "10": 2,
+  "a #b": 3,
+  "- x": 4,
+  "say \"hi\"": 5,
+  "yes": 6,
+  "x\u0001": 7,
+  "[k]": 8,
+  "k,": 9
+ },
+ "Multi": {
+  "leadnl": "\nx",
+  "leadnl_sp": "\n  x\ny",
+  "three_trailing": "a\n\n\n",
+  "one_trailing": "a\nb\n",
+  "inner_blank": "a\n\nb",
+  "only_spaces": "   ",
+  "last_line_blank": "a\n  ",
+  "tab_line": "a\n\tb",
+  "long_ctrl": "line one is long enough to pass forty chars\u0001\nsecond line",
+  "long_ctrl_sp": "line one is long enough to pass forty chars \u0001\n second line",
+  "long_ctrl_nls": "line one is long enough to pass forty chars\u001b\n\n\nend",
+  "short_ctrl": "a\u0000b\u000bc\u001bd",
+  "marker": "x\n---\ny",
+  "percent": "x\n%y",
+  "dq_and_nl": "say \"hi\"\nbye",
+  "unicode": "日本語のテキスト — émoji 🚀",
+  "sub": {
+   "Fn::Sub": "arn:${AWS::Partition}:s3:::${Bucket}/*"
+  },
+  "join": {
+   "Fn::Join": [
+    "",
+    [
+     "a",
+     {
+      "Ref": "AWS::Region"
+     },
+     "b"
+    ]
+   ]
+  }
+ },
+ "Numbers": {
+  "max": 1.7976931348623157e+308,
+  "tiny": 5e-324,
+  "neg": -1.5,
+  "hundred": 100,
+  "big": 12345678901234567890,
+  "e21": 1e+21,
+  "e20": 1e+20,
+  "frac": 0.30000000000000004
+ },
+ "Nested": {
+  "seqs": [
+   [
+    1,
+    [
+     2,
+     []
+    ]
+   ],
+   [],
+   [
+    {}
+   ],
+   [
+    {
+     "a": [
+      1,
+      2
+     ]
+    }
+   ]
+  ],
+  "allnull": {
+   "a": null,
+   "b": null
+  },
+  "somenull": {
+   "a": null,
+   "b": 1
+  },
+  "seq_allnull": [
+   {
+    "x": null
+   }
+  ],
+  "emptymap": {},
+  "emptyseq": []
+ },
+ "Long": {
+  "kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk": "v",
+  "kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk2": {
+   "a": 1
+  }
+ }
+}
