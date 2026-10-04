@@ -502,3 +502,75 @@ func isKind(err error, kind cdkerr.Kind) bool {
 	e, ok := errors.AsType[*cdkerr.Error](err)
 	return ok && e.Kind == kind
 }
+
+func TestSynthFailsOnViolations(t *testing.T) {
+	for _, fixture := range []string{"stack-with-validation-report", "stack-with-multi-plugin-validation", "stack-with-no-title-validation", "stack-with-nested-validation-report"} {
+		t.Run(fixture, func(t *testing.T) {
+			outdir := t.TempDir()
+			tk, rec := testToolkit(t)
+			_, err := tk.Synth(t.Context(), fixtureSource(t, fixture, outdir), SynthOptions{})
+			e, ok := errors.AsType[*cdkerr.Error](err)
+			if !ok || e.Code != "AssemblyError" || e.SynthesisCode != "AnnotationErrors" {
+				t.Fatalf("err = %v, want AnnotationErrors", err)
+			}
+			wantNoLocks(t, outdir)
+			if len(rec.WithCode(iohost.ToolkitE9600.ID)) != 1 || len(rec.WithCode(iohost.ToolkitI1901.ID)) != 0 {
+				t.Error("want the validation report and no template")
+			}
+		})
+	}
+}
+
+func TestSynthAssemblyFailureAt(t *testing.T) {
+	src := func(t *testing.T) Source { return fixtureSource(t, "stack-with-validation-report", "") }
+	tk, err := New(Options{Host: &toolkittest.Recorder{}, AssemblyFailureAt: SeverityNone})
+	if err != nil {
+		t.Fatal(err)
+	}
+	a, err := tk.Synth(t.Context(), src(t), SynthOptions{})
+	if err != nil {
+		t.Fatalf("with SeverityNone: %v", err)
+	}
+	a.Close()
+
+	// A passing report with a warning fails only at SeverityWarning.
+	for failAt, wantErr := range map[MinimumSeverity]bool{"": false, SeverityError: false, SeverityWarning: true} {
+		tk, _ := New(Options{Host: &toolkittest.Recorder{}, AssemblyFailureAt: failAt})
+		a, err := tk.Synth(t.Context(), fixtureSource(t, "stack-with-stage", ""), SynthOptions{Stacks: cloudassembly.Selector{Strategy: cloudassembly.StrategyPatternMatch, Patterns: []string{"TopLevelStack"}}})
+		if e, _ := errors.AsType[*cdkerr.Error](err); (err != nil) != wantErr || (wantErr && e.SynthesisCode != "StrictAnnotationWarnings") {
+			t.Errorf("AssemblyFailureAt %q: err = %v", failAt, err)
+		}
+		if a != nil {
+			a.Close()
+		}
+	}
+
+	if _, err := New(Options{AssemblyFailureAt: "warning"}); !isKind(err, cdkerr.KindToolkit) {
+		t.Errorf("unknown AssemblyFailureAt: err = %v, want a toolkit error", err)
+	}
+}
+
+func TestSynthValidateOnSynth(t *testing.T) {
+	dir := writeStacks(t,
+		testStack{name: "Selected"},
+		testStack{name: "Marked", metadata: `{"/Marked": [{"type": "aws:cdk:error", "data": "broken"}]}`},
+	)
+	manifest := filepath.Join(dir, "manifest.json")
+	b, err := os.ReadFile(manifest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeTestFile(t, manifest, strings.Replace(string(b), `"templateFile":"Marked.template.json"`, `"templateFile":"Marked.template.json","validateOnSynth":true`, 1))
+	sel := cloudassembly.Selector{Strategy: cloudassembly.StrategyPatternMatch, Patterns: []string{"Selected"}}
+	src := FromAssemblyDirectory(dir, AssemblyDirectoryOptions{})
+
+	tk, _ := testToolkit(t)
+	if _, err := tk.Synth(t.Context(), src, SynthOptions{Stacks: sel}); !errors.Is(err, cdkerr.ErrAssembly) {
+		t.Errorf("by default: err = %v, want the marked stack's error annotation to fail", err)
+	}
+	a, err := tk.Synth(t.Context(), src, SynthOptions{Stacks: sel, DisableValidateOnSynth: true})
+	if err != nil {
+		t.Fatalf("with DisableValidateOnSynth: %v", err)
+	}
+	a.Close()
+}

@@ -46,6 +46,7 @@ var payloads = map[string]string{
 	"StackAndAssemblyData":         "StackAndAssemblyData",
 	"AssemblyData":                 "AssemblyData",
 	"StackDetailsPayload":          "StackDetailsPayload",
+	"ValidateResult":               "ValidateResult",
 }
 
 // Entry is one code in upstream's registry.

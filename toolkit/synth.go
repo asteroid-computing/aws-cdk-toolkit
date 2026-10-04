@@ -13,6 +13,7 @@ import (
 	"github.com/asteroid-computing/aws-cdk-toolkit/cloudassembly"
 	"github.com/asteroid-computing/aws-cdk-toolkit/internal/iohelper"
 	"github.com/asteroid-computing/aws-cdk-toolkit/internal/jsonjs"
+	"github.com/asteroid-computing/aws-cdk-toolkit/internal/validation"
 	"github.com/asteroid-computing/aws-cdk-toolkit/iohost"
 )
 
@@ -22,6 +23,10 @@ type SynthOptions struct {
 	// Stacks selects the stacks to report; the zero value selects every stack, those in nested assemblies included.
 	// A Selector with patterns or an expansion must also name its Strategy.
 	Stacks cloudassembly.Selector
+
+	// DisableValidateOnSynth checks only the selected stacks' validation findings, not also those of every stack whose ValidateOnSynth is set: upstream's validateStacks false.
+	// Upstream documents validateStacks as true by default but treats it as false; the toolkit does what upstream documents, as the CDK CLI does.
+	DisableValidateOnSynth bool
 }
 
 // ListOptions are the options for [Toolkit.List].
@@ -34,30 +39,40 @@ type ListOptions struct {
 
 // Synth produces the cloud assembly from src and reports the selected stacks: upstream's synth.
 //
+// It first checks the assembly's validation report and the stacks' annotations, for the selected stacks and, unless opts.DisableValidateOnSynth is set, every stack whose ValidateOnSynth is set.
+// When there are findings, it sends them as CDK_TOOLKIT_E9600, and it fails when they reach [Options.AssemblyFailureAt].
+//
 // With one stack selected, it sends CDK_TOOLKIT_I1901 with the stack's template; with several, CDK_TOOLKIT_I1902 with their IDs, and a message saying how to see a template.
 //
 // It returns the assembly, which the caller must close.
 // The assembly is also a [Source], for working on the same synthesis with other actions.
 // If Synth fails, it closes the assembly itself.
 //
-// It fails with the errors of src, and with those of [cloudassembly.Assembly.SelectStacks] when the selection cannot be made.
+// It fails with the errors of src, with those of [cloudassembly.Assembly.SelectStacks] when the selection cannot be made, and with a [cdkerr.Error] of Kind [cdkerr.KindAssembly] and Code "AssemblyError" when the validation findings reach Options.AssemblyFailureAt; that error's SynthesisCode is "AnnotationErrors" or "StrictAnnotationWarnings", and its cause is a [*cloudassembly.StacksError] naming the stacks checked.
 func (t *Toolkit) Synth(ctx context.Context, src Source, opts SynthOptions) (*Assembly, error) {
 	sv := t.services(iohost.ActionSynth)
 	a, err := synthAndMeasure(ctx, sv, src, opts.Stacks)
 	if err != nil {
 		return nil, err
 	}
-	if err := reportSynth(ctx, sv.io, a, opts.Stacks); err != nil {
+	if err := t.reportSynth(ctx, sv.io, a, opts); err != nil {
 		a.Close()
 		return nil, err
 	}
 	return a, nil
 }
 
-// reportSynth reports the stacks Synth selected: upstream's _synth.
-func reportSynth(ctx context.Context, io *iohelper.Helper, a *Assembly, sel cloudassembly.Selector) error {
-	selection, err := selectStacks(a.Assembly, sel)
+// reportSynth checks and reports the stacks Synth selected: upstream's _synth.
+func (t *Toolkit) reportSynth(ctx context.Context, io *iohelper.Helper, a *Assembly, opts SynthOptions) error {
+	selection, err := selectStacks(a.Assembly, opts.Stacks)
 	if err != nil {
+		return err
+	}
+	checked := selection.Stacks
+	if !opts.DisableValidateOnSynth {
+		checked = append(slices.Clip(checked), a.StacksForValidation()...)
+	}
+	if err := validation.Check(ctx, io, a.Assembly, checked, t.failAt); err != nil {
 		return err
 	}
 	dir, err := filepath.Abs(a.Dir)

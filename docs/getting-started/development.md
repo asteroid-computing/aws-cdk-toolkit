@@ -76,7 +76,7 @@ It needs the CLI release `mise.toml` pins: the one built from the [upstream base
 - It needs no AWS credentials: given an assembly directory as its app, the CLI synthesizes nothing.
 - `cdk ls --long --show-dependencies --json` must print the stacks `List` returns, without their metadata.
 - `cdk synth --exclusively --json <stack>` must print, byte for byte, the template `Synth` reports for that stack alone.
-- A stack the CLI fails to synthesize is skipped, because the CLI checks the validation report and annotations, which `Synth` doesn't yet.
+- Both check the assembly's validation report and the stacks' annotations, so they must also pass or fail alike for each stack: by default, with the CLI's `--strict`, and with its `--ignore-errors`.
 - It runs on copies of the fixtures in a temporary directory, because the CLI can leave a lock file behind; on a mismatch, walle keeps the directory and prints its path.
 
 `./walle compare lookups` needs credentials for a real AWS account.

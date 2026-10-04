@@ -564,14 +564,14 @@ var ToolkitW9501 = Code[any]{ID: "CDK_TOOLKIT_W9501", Level: LevelWarn, Descript
 // ToolkitI9600 is CDK_TOOLKIT_I9600: Validation did not find any problems
 //
 // It is sent at info level.
-// Its payload is upstream's ValidateResult, which is not ported yet, so Data is untyped.
-var ToolkitI9600 = Code[any]{ID: "CDK_TOOLKIT_I9600", Level: LevelInfo, Description: "Validation did not find any problems"}
+// Its payload is [ValidateResult].
+var ToolkitI9600 = Code[ValidateResult]{ID: "CDK_TOOLKIT_I9600", Level: LevelInfo, Description: "Validation did not find any problems"}
 
 // ToolkitE9600 is CDK_TOOLKIT_E9600: Policy validation failed
 //
 // It is sent at error level.
-// Its payload is upstream's ValidateResult, which is not ported yet, so Data is untyped.
-var ToolkitE9600 = Code[any]{ID: "CDK_TOOLKIT_E9600", Level: LevelError, Description: "Policy validation failed"}
+// Its payload is [ValidateResult].
+var ToolkitE9600 = Code[ValidateResult]{ID: "CDK_TOOLKIT_E9600", Level: LevelError, Description: "Policy validation failed"}
 
 // ToolkitI9601 is CDK_TOOLKIT_I9601: No policy validation report found
 //

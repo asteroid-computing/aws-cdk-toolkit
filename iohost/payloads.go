@@ -195,3 +195,15 @@ type StackDependency struct {
 	// Dependencies are the stacks this one depends on.
 	Dependencies []StackDependency
 }
+
+// ValidateResult is the payload of the messages that report the assembly's validation report (CDK_TOOLKIT_E9600 and CDK_TOOLKIT_I9600).
+type ValidateResult struct {
+	// Conclusion is [cloudassembly.ConclusionFailure] when any plugin report failed, and [cloudassembly.ConclusionSuccess] otherwise.
+	Conclusion string
+
+	// Title is the report's title, if it has one.
+	Title string
+
+	// PluginReports are the plugin reports for the stacks validated: the app's own, filtered to those stacks, and the stacks' annotations as a plugin report of their own.
+	PluginReports []cloudassembly.PluginReport
+}
