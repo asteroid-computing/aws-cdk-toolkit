@@ -1,0 +1,106 @@
+// Package bootstrap is the toolkit's side of the bootstrap contract it shares with the CDK CLI: reading an environment's toolkit stack and bootstrap version, as upstream's api/environment and toolkit-info.ts do (Epic E's EE-2).
+//
+// A [Registry] lives for one action, as upstream's EnvironmentResourcesRegistry does, and caches each environment's toolkit stack and the SSM version parameters read in it, by account and region, so that deploying many stacks reads them once.
+// Its [Environment] values check a stack's required bootstrap version, give the toolkit stack's outputs, and decide whether assets may be published across accounts.
+//
+// The contract's names must match the CLI's exactly: the toolkit stack (CDKToolkit by default), its outputs BucketName, BucketDomainName, ImageRepositoryName and BootstrapVersion, its BootstrapVariant parameter, and the version gates.
+// Upstream's behaviour is mirrored, including where it is lenient:
+//
+//   - a toolkit stack that can't be looked up, for any reason but a cancelled context, is "not found", and the lookup's error is reported only when something needs the stack (E.1-D3);
+//   - when reading the SSM version parameter is denied, the toolkit stack's BootstrapVersion output is used instead, but only below version 5, the version that granted ssm:GetParameter (E.1-D1);
+//   - version numbers are read as JavaScript's parseInt reads them, so " 21" and "21abc" are 21 (E.1-D2);
+//   - the cross-account check fails open (E.1-D4).
+package bootstrap
+
+import (
+	"context"
+	"sync"
+
+	"github.com/aws/aws-sdk-go-v2/aws"
+	"github.com/aws/aws-sdk-go-v2/service/cloudformation"
+	"github.com/aws/aws-sdk-go-v2/service/ssm"
+
+	"github.com/asteroid-computing/aws-cdk-toolkit/cloudassembly"
+	"github.com/asteroid-computing/aws-cdk-toolkit/internal/awsauth"
+	"github.com/asteroid-computing/aws-cdk-toolkit/internal/cfnstack"
+	"github.com/asteroid-computing/aws-cdk-toolkit/internal/iohelper"
+)
+
+// DefaultToolkitStackName is the toolkit stack's name when none is given.
+const DefaultToolkitStackName = "CDKToolkit"
+
+// The names in the bootstrap template that the toolkit reads.
+const (
+	outputBucketName       = "BucketName"
+	outputBucketDomainName = "BucketDomainName"
+	outputRepositoryName   = "ImageRepositoryName"
+	outputVersion          = "BootstrapVersion"
+	parameterVariant       = "BootstrapVariant"
+
+	// DefaultVariant is the bootstrap variant of a toolkit stack that doesn't say.
+	DefaultVariant = "AWS CDK: Default Resources"
+)
+
+// SSM is the part of the SSM API the package uses.
+type SSM interface {
+	GetParameter(ctx context.Context, in *ssm.GetParameterInput, opts ...func(*ssm.Options)) (*ssm.GetParameterOutput, error)
+}
+
+// Registry caches what the toolkit reads about each environment's bootstrapping, for one action: upstream's EnvironmentResourcesRegistry.
+// It is safe for concurrent use.
+type Registry struct {
+	stackName string
+	io        *iohelper.Helper
+
+	mu    sync.Mutex
+	cache map[string]*environmentCache
+}
+
+// environmentCache is what a Registry keeps for one environment.
+type environmentCache struct {
+	toolkitMu sync.Mutex
+	toolkit   *ToolkitInfo
+
+	ssmMu sync.Mutex
+	ssm   map[string]int
+}
+
+// NewRegistry returns a registry for environments whose toolkit stack is named toolkitStackName, or [DefaultToolkitStackName] when it is empty.
+func NewRegistry(toolkitStackName string, io *iohelper.Helper) *Registry {
+	if toolkitStackName == "" {
+		toolkitStackName = DefaultToolkitStackName
+	}
+	return &Registry{stackName: toolkitStackName, io: io, cache: map[string]*environmentCache{}}
+}
+
+// For returns env, a resolved environment, read with cfg's credentials.
+func (r *Registry) For(env cloudassembly.Environment, cfg aws.Config) *Environment {
+	return r.environment(env, cloudformation.NewFromConfig(cfg, awsauth.CloudFormationOptions), ssm.NewFromConfig(cfg))
+}
+
+func (r *Registry) environment(env cloudassembly.Environment, cfn cfnstack.CloudFormation, ssm SSM) *Environment {
+	key := env.Account + ":" + env.Region
+	r.mu.Lock()
+	c, ok := r.cache[key]
+	if !ok {
+		c = &environmentCache{ssm: map[string]int{}}
+		r.cache[key] = c
+	}
+	r.mu.Unlock()
+	return &Environment{env: env, stackName: r.stackName, io: r.io, cfn: cfn, ssm: ssm, cache: c}
+}
+
+// VersionFromSSMParameter reads the bootstrap version in the named SSM parameter of t's environment, with t's credentials, as [awsauth.Access.ForLookup] needs it.
+func (r *Registry) VersionFromSSMParameter(ctx context.Context, t awsauth.Target, parameter string) (int, error) {
+	return r.For(t.Environment, t.Config).VersionFromSSMParameter(ctx, parameter)
+}
+
+// Environment is an environment's bootstrapping, read with one set of credentials and cached in its [Registry]: upstream's EnvironmentResources.
+type Environment struct {
+	env       cloudassembly.Environment
+	stackName string
+	io        *iohelper.Helper
+	cfn       cfnstack.CloudFormation
+	ssm       SSM
+	cache     *environmentCache
+}
