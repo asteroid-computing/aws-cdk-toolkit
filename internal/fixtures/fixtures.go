@@ -166,3 +166,20 @@ func ReadFile(t testing.TB, name string) []byte {
 	}
 	return b
 }
+
+// AssetManifests returns every asset manifest in the corpus, keyed by its slash-separated path relative to the fixtures directory, such as "synth/stages/cdk.out/assembly-Dev/DevNetwork50E7350E.assets.json".
+func AssetManifests(t testing.TB) map[string][]byte {
+	t.Helper()
+	out := map[string][]byte{}
+	err := fs.WalkDir(corpus, ".", func(name string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() || !strings.HasSuffix(name, ".assets.json") {
+			return err
+		}
+		out[name], err = corpus.ReadFile(name)
+		return err
+	})
+	if err != nil {
+		t.Fatalf("fixtures: %v", err)
+	}
+	return out
+}

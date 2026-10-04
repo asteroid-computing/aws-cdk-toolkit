@@ -61,6 +61,14 @@ It is in the fixture app's module, which requires the library through a `replace
 cd internal/fixtures/apps && SYNTH_FIXTURE_APP=1 go test -run FromBuilder
 ```
 
+A test checks that every asset manifest in the corpus expands into the entries upstream's cdk-assets gives, against `cloudassembly/testdata/asset-entries/entries.golden.json`.
+The golden file is written by upstream's own expansion code, copied into `expand.mjs` beside it, because the pinned CLI doesn't export it.
+When the fixtures change, regenerate it from the repository root:
+
+```bash
+node cloudassembly/testdata/asset-entries/expand.mjs
+```
+
 ## Comparing with the CDK CLI
 
 `./walle compare` checks the toolkit against the TypeScript CDK CLI.
