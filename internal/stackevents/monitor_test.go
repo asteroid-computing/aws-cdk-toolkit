@@ -481,9 +481,9 @@ func TestMonitorHookResultCancelled(t *testing.T) {
 		ctx, cancel := context.WithCancel(t.Context())
 		rec := &toolkittest.Recorder{}
 		cfn := &cancellingCFN{cancel: cancel}
-		_, ok, err := hookResultDetails(ctx, cfn, iohelper.New(rec, iohost.ActionDeploy), "id")
+		_, ok, err := HookResultDetails(ctx, cfn, iohelper.New(rec, iohost.ActionDeploy), "id")
 		if !errors.Is(err, context.Canceled) || ok {
-			t.Errorf("hookResultDetails() = %v, %v; want the context's error", ok, err)
+			t.Errorf("HookResultDetails() = %v, %v; want the context's error", ok, err)
 		}
 		if n := len(rec.Messages()); n != 0 {
 			t.Errorf("sent %d messages, want no warning", n)

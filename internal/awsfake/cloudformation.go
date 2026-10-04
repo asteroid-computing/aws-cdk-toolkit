@@ -239,7 +239,7 @@ func (m *CloudFormation) Serve(c Call) Response {
 	if err != nil {
 		return Response{Status: http.StatusBadRequest, Body: fmt.Sprintf(`<ErrorResponse><Error><Type>Sender</Type><Code>%s</Code><Message>%s</Message></Error><RequestId>1</RequestId></ErrorResponse>`, escape(err.code), escape(err.message))}
 	}
-	return Response{Status: http.StatusOK, Body: queryResponse(c.Op, result)}
+	return Response{Status: http.StatusOK, Body: QueryResponse(c.Op, result)}
 }
 
 // cfnError is an error as CloudFormation sends it, with the code the SDK maps to its typed errors (L.1-D8).
@@ -1414,9 +1414,9 @@ func (r cfnRequest) optional(name string) *string {
 	return aws.String(r.Get(name))
 }
 
-// queryResponse encodes out, an SDK operation output or nil, as the query protocol's response to op.
-// Encoding the SDK's own types keeps the model's responses true to the shapes the SDK decodes.
-func queryResponse(op string, out any) string {
+// QueryResponse encodes out, a pointer to an SDK operation's output, or nil, as the query protocol's response to op, for a response set with [Server.On] or returned by a handler.
+// Encoding the SDK's own types keeps the responses true to the shapes the SDK decodes.
+func QueryResponse(op string, out any) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "<%sResponse><%sResult>", op, op)
 	if out != nil {
