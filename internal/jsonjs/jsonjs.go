@@ -98,10 +98,15 @@ func (o *Object) Format(newline bool) ([]byte, error) {
 	return out, nil
 }
 
-// order returns the keys in JavaScript's order: integer-like keys first, in ascending order, then the others in insertion order.
+// order returns the keys in JavaScript's order.
 func (o *Object) order() []string {
+	return Order(o.keys)
+}
+
+// Order returns keys, given in insertion order, in the order JavaScript gives an object's keys: integer-like keys first, in ascending order, then the others in insertion order.
+func Order(keys []string) []string {
 	var ints, others []string
-	for _, k := range o.keys {
+	for _, k := range keys {
 		if isArrayIndex(k) {
 			ints = append(ints, k)
 		} else {
@@ -127,7 +132,18 @@ func Format(v []byte) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := out.Format(jsontext.WithIndent("  "), jsontext.CanonicalizeRawFloats(true), jsontext.CanonicalizeRawInts(true), jsontext.AllowInvalidUTF8(true)); err != nil {
+	return Stringify(out, "  ")
+}
+
+// Stringify returns v, compact JSON whose objects already have their members in JavaScript's order, as JSON.stringify(JSON.parse(v), undefined, indent) writes it, with no final newline.
+// An empty indent writes it compactly, as JSON.stringify(JSON.parse(v)) does.
+func Stringify(v jsontext.Value, indent string) ([]byte, error) {
+	out := slices.Clone(v)
+	opts := []jsontext.Options{jsontext.CanonicalizeRawFloats(true), jsontext.CanonicalizeRawInts(true), jsontext.AllowInvalidUTF8(true)}
+	if indent != "" {
+		opts = append(opts, jsontext.WithIndent(indent))
+	}
+	if err := out.Format(opts...); err != nil {
 		return nil, err
 	}
 	return out, nil
