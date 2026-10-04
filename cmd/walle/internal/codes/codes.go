@@ -42,6 +42,10 @@ var payloads = map[string]string{
 	"StackActivity":                "StackActivity",
 	"StackMonitoringControlEvent":  "StackMonitoringControlEvent",
 	"SdkTrace":                     "SDKTrace",
+	"StackSelectionDetails":        "StackSelectionDetails",
+	"StackAndAssemblyData":         "StackAndAssemblyData",
+	"AssemblyData":                 "AssemblyData",
+	"StackDetailsPayload":          "StackDetailsPayload",
 }
 
 // Entry is one code in upstream's registry.

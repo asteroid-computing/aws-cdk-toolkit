@@ -24,7 +24,7 @@ func TestFromCdkApp(t *testing.T) {
 	sv, _ := testServices()
 
 	// By default the context comes from the app directory, as the CLI keeps it.
-	a, err := FromCdkApp(shellApp, CdkAppOptions{WorkingDir: work, Synth: SynthOptions{DisableAssetStaging: true}}).produce(t.Context(), sv)
+	a, err := FromCdkApp(shellApp, CdkAppOptions{WorkingDir: work, Synth: AppSynthOptions{DisableAssetStaging: true}}).produce(t.Context(), sv)
 	if err != nil {
 		t.Fatal(err)
 	}

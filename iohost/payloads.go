@@ -117,3 +117,81 @@ type SDKTrace struct {
 	// Content is the trace, such as "SSM.GetParameter -> OK".
 	Content string
 }
+
+// StackSelectionDetails is the payload of the message that starts synthesis (CDK_TOOLKIT_I1001).
+type StackSelectionDetails struct {
+	// Stacks is the selection the action will make from the assembly.
+	Stacks cloudassembly.Selector
+}
+
+// AssemblyData is the payload of the message that reports a synthesis that selected several stacks (CDK_TOOLKIT_I1902).
+type AssemblyData struct {
+	// AssemblyDirectory is the cloud assembly's directory.
+	AssemblyDirectory string
+
+	// StacksCount is the number of stacks selected.
+	StacksCount int
+
+	// StackIDs are the hierarchical IDs of the stacks selected.
+	StackIDs []string
+}
+
+// StackAndAssemblyData is the payload of the message that reports a synthesis that selected one stack (CDK_TOOLKIT_I1901).
+type StackAndAssemblyData struct {
+	AssemblyData
+
+	// Stack is the stack selected.
+	Stack StackData
+}
+
+// StackData is a stack and its template.
+type StackData struct {
+	// StackName is the name of the stack in CloudFormation.
+	StackName string
+
+	// HierarchicalID is the stack's hierarchical ID, such as "Prod/Service".
+	HierarchicalID string
+
+	// Template is the stack's template, as decoded JSON, without the CheckBootstrapVersion rule the toolkit hides from people.
+	Template map[string]any
+
+	// StringifiedJSON is Template as JSON, indented by two spaces, as JavaScript's JSON.stringify writes it.
+	StringifiedJSON string
+
+	// StringifiedYAML is Template as YAML.
+	// It is empty until the toolkit can write YAML as upstream does.
+	StringifiedYAML string
+}
+
+// StackDetailsPayload is the payload of the message that lists stacks (CDK_TOOLKIT_I2901).
+type StackDetailsPayload struct {
+	// Stacks are the stacks listed.
+	Stacks []StackDetails
+}
+
+// StackDetails describes a stack and the stacks it depends on.
+type StackDetails struct {
+	// ID is the stack's display name, such as "Prod/Service (prod-service)".
+	ID string
+
+	// Name is the name of the stack in CloudFormation.
+	Name string
+
+	// Environment is the account and region the stack deploys to.
+	Environment cloudassembly.Environment
+
+	// Metadata are the metadata entries of the stack's constructs, keyed by construct path.
+	Metadata cloudassembly.OrderedMap[[]cloudassembly.MetadataEntry]
+
+	// Dependencies are the stacks this one depends on, each with its own dependencies.
+	Dependencies []StackDependency
+}
+
+// StackDependency is a stack another depends on, with the stacks it depends on in turn.
+type StackDependency struct {
+	// ID is the stack's display name.
+	ID string
+
+	// Dependencies are the stacks this one depends on.
+	Dependencies []StackDependency
+}

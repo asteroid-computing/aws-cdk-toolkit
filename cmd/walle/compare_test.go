@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json/jsontext"
 	"strings"
 	"testing"
 )
@@ -20,5 +21,22 @@ func TestCompareContext(t *testing.T) {
 
 	if diffs, _, err := compareContext([]byte(`{"k": {"a": 1, "b": 2}}`), []byte(`{"k": {"b": 2, "a": 1}}`)); err != nil || len(diffs) != 0 {
 		t.Errorf("member order: diffs = %q, %v", diffs, err)
+	}
+}
+
+func TestJSONDiff(t *testing.T) {
+	tests := []struct {
+		a, b string
+		want bool
+	}{
+		{`[{"id": "A", "environment": {"account": "1", "region": "r"}}]`, `[{"environment":{"region":"r","account":"1"},"id":"A"}]`, false},
+		{`[{"id": "A"}, {"id": "B"}]`, `[{"id": "B"}, {"id": "A"}]`, true},
+		{`[{"id": "A", "dependencies": []}]`, `[{"id": "A"}]`, true},
+	}
+	for _, tt := range tests {
+		d, err := jsonDiff(tt.a, jsontext.Value(tt.b))
+		if err != nil || (d != "") != tt.want {
+			t.Errorf("jsonDiff(%s, %s) = %q, %v; want differ = %v", tt.a, tt.b, d, err, tt.want)
+		}
 	}
 }

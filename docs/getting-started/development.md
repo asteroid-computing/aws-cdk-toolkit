@@ -63,9 +63,23 @@ cd internal/fixtures/apps && SYNTH_FIXTURE_APP=1 go test -run FromBuilder
 
 ## Comparing with the CDK CLI
 
-`./walle compare` checks the toolkit against the TypeScript CDK CLI on a real AWS account.
-It needs credentials, and the CLI release `mise.toml` pins: the one built from the [upstream baseline](upstream-baseline.md) commit, which `mise install` provides.
+`./walle compare` checks the toolkit against the TypeScript CDK CLI.
+It needs the CLI release `mise.toml` pins: the one built from the [upstream baseline](upstream-baseline.md) commit, which `mise install` provides, with Node.
 `./walle check` never runs it.
+
+`./walle compare actions` runs the CLI's `ls` and `synth` and the toolkit's `List` and `Synth` on every assembly in the fixture corpus, and fails if what they report differs:
+
+```bash
+./walle compare actions
+```
+
+- It needs no AWS credentials: given an assembly directory as its app, the CLI synthesizes nothing.
+- `cdk ls --long --show-dependencies --json` must print the stacks `List` returns, without their metadata.
+- `cdk synth --exclusively --json <stack>` must print, byte for byte, the template `Synth` reports for that stack alone.
+- A stack the CLI fails to synthesize is skipped, because the CLI checks the validation report and annotations, which `Synth` doesn't yet.
+- It runs on copies of the fixtures in a temporary directory, because the CLI can leave a lock file behind; on a mismatch, walle keeps the directory and prints its path.
+
+`./walle compare lookups` needs credentials for a real AWS account.
 
 `./walle compare lookups` synthesizes the lookup fixture app in `internal/fixtures/apps/lookups` twice, once with the CLI and once with the toolkit's context providers, and fails if the context values they find differ:
 

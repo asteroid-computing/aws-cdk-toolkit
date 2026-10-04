@@ -17,7 +17,7 @@ func TestSpanMessages(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		h := &toolkittest.Recorder{}
 		ctx := t.Context()
-		span, err := iohelper.Begin(ctx, iohelper.New(h, iohost.ActionSynth), iohelper.SpanSynthAssembly, nil)
+		span, err := iohelper.Begin(ctx, iohelper.New(h, iohost.ActionSynth), iohelper.SpanSynthAssembly, iohost.StackSelectionDetails{})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -153,7 +153,7 @@ func TestSpansHaveDistinctIDs(t *testing.T) {
 
 func TestBeginReturnsTheHostError(t *testing.T) {
 	failure := errors.New("disk full")
-	span, err := iohelper.Begin(t.Context(), iohelper.New(&toolkittest.Recorder{Err: failure}, iohost.ActionSynth), iohelper.SpanSynthAssembly, nil)
+	span, err := iohelper.Begin(t.Context(), iohelper.New(&toolkittest.Recorder{Err: failure}, iohost.ActionSynth), iohelper.SpanSynthAssembly, iohost.StackSelectionDetails{})
 	if !errors.Is(err, failure) || span != nil {
 		t.Errorf("Begin = %v, %v, want nil and the host's error", span, err)
 	}
