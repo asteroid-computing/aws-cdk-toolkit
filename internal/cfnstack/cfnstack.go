@@ -6,6 +6,9 @@
 // [Stabilize], [WaitForDeploy] and [WaitForDelete] wait for an operation on a stack to finish, as upstream's stabilizeStack and its callers do.
 // Upstream waits as long as CloudFormation takes; here the caller's context bounds the wait, and a cancelled wait's error wraps the context's, not [cdkerr.KindAborted], which means a declined confirmation (G.3-D1).
 //
+// [BodyParameter] decides how a deployment passes a stack's template to CloudFormation, as upstream's makeBodyParameter does: by URL when the assembly published it, inline as YAML when it is small enough, and otherwise uploaded to the bootstrap bucket through the deployment's asset manifest.
+// The bootstrap stack and the asset manifest come in through small interfaces, which deploy provides (F.3-D3).
+//
 // The CloudFormation client is an interface of the few operations used, which *cloudformation.Client satisfies, so tests run real SDK clients against internal/awsfake.
 package cfnstack
 
