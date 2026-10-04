@@ -45,6 +45,12 @@
 // A stack's role ARNs and an asset's destinations can hold ${AWS::Region}, ${AWS::AccountId} and ${AWS::Partition}, which only the deployment knows.
 // [ResolvePlaceholders] replaces them, looking up only the values a string needs.
 // It fixes an upstream defect: upstream misses a placeholder at the start of a string, or one character in, and writes "WONTHAPPEN" in its place.
+// [FileDestination.Resolve] and [DockerImageDestination.Resolve] resolve an asset destination, whose own region, when it has one, stands for ${AWS::Region}.
+//
+// # Asset entries
+//
+// [AssetManifest.Entries] expands an asset manifest into one [AssetEntry] per asset and destination, as upstream's cdk-assets AssetManifest.entries does: the unit the toolkit builds, publishes and reports on (EH-1).
+// Upstream's select, DestinationPattern and list, which only the cdk-assets command line uses, are not ported (H.1-D5).
 //
 // # Wire types
 //
