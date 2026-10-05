@@ -287,8 +287,8 @@ func TestS3EmptyPrefixIsolatedWithoutStacks(t *testing.T) {
 	e.wantDebug(t, "Parsing through 0 stacks", "1 isolated assets", "0 not isolated assets")
 }
 
-// Untagging deletes the tag set and puts back the other tags, an empty set included; tagging writes the isolated tag alone, which drops an object's other tags (M.3-D7, mirrored pending review).
-func TestS3TagAndUntagKeepOrDropOtherTags(t *testing.T) {
+// Untagging deletes the tag set and puts back the other tags, an empty set included; tagging keeps them too, adding the isolated tag, where upstream's writes the isolated tag alone, dropping unused.zip's owner tag (M.3-D7).
+func TestS3TagAndUntagKeepOtherTags(t *testing.T) {
 	e := newEnv(t)
 	e.stack("Assets", "CREATE_COMPLETE", "abcde", "inuse1", "inuse2")
 	e.bucket.add(&fakeObject{key: "inuse1.zip", modified: new(daysAgo(10)), tags: []awsfake.S3Tag{{Key: "owner", Value: "me"}, {Key: s3IsolatedTag, Value: "5"}, {Key: "aws-cdk:isolated2", Value: "x"}}})
@@ -309,7 +309,7 @@ func TestS3TagAndUntagKeepOrDropOtherTags(t *testing.T) {
 	for key, want := range map[string][]awsfake.S3Tag{
 		"inuse1.zip": {{Key: "owner", Value: "me"}, {Key: "aws-cdk:isolated2", Value: "x"}},
 		"inuse2.zip": nil,
-		"unused.zip": {{Key: s3IsolatedTag, Value: "946684800000"}},
+		"unused.zip": {{Key: "owner", Value: "me"}, {Key: s3IsolatedTag, Value: "946684800000"}},
 	} {
 		if got := e.bucket.tags(key); !slices.Equal(got, want) {
 			t.Errorf("%s tags = %v, want %v", key, got, want)
@@ -317,12 +317,89 @@ func TestS3TagAndUntagKeepOrDropOtherTags(t *testing.T) {
 	}
 }
 
+// The tag set keeps the object's other tags, in order, where upstream's is the isolated tag alone (M.3-D7), and a blank isolated tag is replaced, not repeated, since S3 refuses two tags with one key (M.3-D13).
 func TestIsolatedTagSet(t *testing.T) {
-	// M.3-D7: mirrors upstream pending review: the object's own tags are dropped.
-	got := isolatedTagSet([]types.Tag{{Key: aws.String("owner"), Value: aws.String("me")}}, 1234)
-	if len(got) != 1 || aws.ToString(got[0].Key) != "aws-cdk:isolated" || aws.ToString(got[0].Value) != "1234" {
-		t.Errorf("isolatedTagSet = %+v, want the isolated tag alone, with value 1234", got)
+	show := func(tags []types.Tag) []string {
+		var out []string
+		for _, t := range tags {
+			out = append(out, aws.ToString(t.Key)+"="+aws.ToString(t.Value))
+		}
+		return out
 	}
+	for _, tc := range []struct {
+		tags []types.Tag
+		want []string
+	}{
+		{nil, []string{"aws-cdk:isolated=1234"}},
+		{[]types.Tag{{Key: aws.String("owner"), Value: aws.String("me")}, {Key: aws.String("team"), Value: aws.String("x")}}, []string{"owner=me", "team=x", "aws-cdk:isolated=1234"}},
+		{[]types.Tag{{Key: aws.String(s3IsolatedTag), Value: aws.String(" ")}, {Key: aws.String("owner"), Value: aws.String("me")}}, []string{"owner=me", "aws-cdk:isolated=1234"}},
+	} {
+		if got := show(isolatedTagSet(tc.tags, 1234)); !slices.Equal(got, tc.want) {
+			t.Errorf("isolatedTagSet(%q) = %q, want %q", show(tc.tags), got, tc.want)
+		}
+	}
+}
+
+// An object that has S3's limit of 10 tags already can't take the isolated tag: S3 refuses the tag set, the pass fails with S3's error, and the object is left unmarked, so never deleted (M.3-D7).
+func TestS3ObjectAtTagLimitIsNeverMarked(t *testing.T) {
+	e := newEnv(t)
+	var tags []awsfake.S3Tag
+	for i := range 10 {
+		tags = append(tags, awsfake.S3Tag{Key: fmt.Sprintf("k%d", i), Value: "v"})
+	}
+	e.bucket.add(&fakeObject{key: "full.zip", modified: new(daysAgo(10)), tags: tags})
+	e.bucket.add(&fakeObject{key: "other.zip", modified: new(daysAgo(10))})
+	if err := e.collect(t, Options{Action: ActionTag, Type: TypeS3, RollbackBufferDays: 1}); err != nil {
+		t.Fatalf("collect: %v, want the pass to go on past the full object", err)
+	}
+	if n := len(e.f.CallsTo("PutObjectTagging")); n != 1 {
+		t.Errorf("PutObjectTagging calls = %d, want 1, for other.zip alone", n)
+	}
+	if got := e.bucket.tags("full.zip"); !slices.Equal(got, tags) {
+		t.Errorf("full.zip tags = %v, want them unchanged", got)
+	}
+	if got := e.bucket.tags("other.zip"); len(got) != 1 || got[0].Key != s3IsolatedTag {
+		t.Errorf("other.zip tags = %v, want the isolated tag", got)
+	}
+	want := "Not tagging full.zip as isolated: it has 10 tags, S3's limit, so it won't be deleted"
+	if !slices.ContainsFunc(e.rec.Messages(), func(m iohost.Message) bool { return m.Level == iohost.LevelWarn && m.Text == want }) {
+		t.Errorf("no warning %q; messages: %v", want, e.rec.Messages())
+	}
+}
+
+// An isolated object whose isolated tag is blank is tagged again with the pass's start, and isn't one to delete, where upstream reads white space as 1970, old enough to delete, and never tags again an object whose tag is empty (M.3-D13).
+func TestS3BlankIsolatedTagIsTaggedAgain(t *testing.T) {
+	e := newEnv(t)
+	for key, value := range map[string]string{"empty": "", "space": " ", "lines": "\n\t　", "old": "1"} {
+		e.bucket.add(&fakeObject{key: key, modified: new(daysAgo(10)), tags: []awsfake.S3Tag{{Key: "owner", Value: "me"}, {Key: s3IsolatedTag, Value: value}}})
+	}
+	// An object in use with a blank isolated tag is untagged still, as upstream untags any object with the tag's key.
+	e.bucket.add(&fakeObject{key: "abcde.zip", modified: new(daysAgo(10)), tags: []awsfake.S3Tag{{Key: s3IsolatedTag, Value: " "}}})
+	if err := e.collect(t, Options{Action: ActionTag, Type: TypeS3, RollbackBufferDays: 1}); err != nil {
+		t.Fatal(err)
+	}
+	if calls := e.f.CallsTo("DeleteObjectTagging"); len(calls) != 1 || calls[0].Params.Get("Key") != "abcde.zip" {
+		t.Errorf("DeleteObjectTagging calls = %+v, want one, for abcde.zip", calls)
+	}
+	var tagged []string
+	for _, c := range e.f.CallsTo("PutObjectTagging") {
+		tagged = append(tagged, c.Params.Get("Key"))
+	}
+	// The last call puts back abcde.zip's other tags, none.
+	slices.Sort(tagged[:len(tagged)-1])
+	if want := []string{"empty", "lines", "space", "abcde.zip"}; !slices.Equal(tagged, want) {
+		t.Errorf("PutObjectTagging keys = %q, want %q", tagged, want)
+	}
+	want := []awsfake.S3Tag{{Key: "owner", Value: "me"}, {Key: s3IsolatedTag, Value: "946684800000"}}
+	for _, key := range []string{"empty", "lines", "space"} {
+		if got := e.bucket.tags(key); !slices.Equal(got, want) {
+			t.Errorf("%s tags = %v, want %v", key, got, want)
+		}
+	}
+	if got := e.bucket.tags("abcde.zip"); len(got) != 0 {
+		t.Errorf("abcde.zip tags = %v, want none", got)
+	}
+	e.wantDebug(t, "4 isolated assets", "1 not isolated assets", "1 deletable assets", "3 taggable assets", "1 assets to untag", "Tagged 3 assets")
 }
 
 // Every object a pass tags gets the pass's start as its value, however long the pass takes.
@@ -385,7 +462,9 @@ func TestObjectAssetIsolatedTagBefore(t *testing.T) {
 		{"8.64e15", false},
 		{"-Infinity", false},
 		{"", false},
-		{" ", true}, // Number(" ") is 0
+		{" ", false},     // Number(" ") is 0, which upstream reads as 1970 (M.3-D13)
+		{"　\r\n", false}, // as above
+		{" 0 ", true},
 		{"abc", false},
 		{"2000-01-01T00:00:00.000Z", false},
 		{"0x10", true},
@@ -401,8 +480,12 @@ func TestObjectAssetIsolatedTagBefore(t *testing.T) {
 	if untagged.hasIsolatedTag() || untagged.isolatedTagBefore(limit, valid) {
 		t.Error("an object without the tag's exact key counts as tagged")
 	}
-	if (&objectAsset{tags: []types.Tag{{Key: aws.String(s3IsolatedTag)}}}).isolatedTagBefore(limit, valid) {
+	noValue := &objectAsset{tags: []types.Tag{{Key: aws.String(s3IsolatedTag)}}}
+	if noValue.isolatedTagBefore(limit, valid) {
 		t.Error("a tag with no value is before the cutoff")
+	}
+	if _, ok := noValue.isolatedSince(); ok || !noValue.hasIsolatedTag() {
+		t.Error("a tag with no value counts as isolated since a time, or as no tag to untag")
 	}
 	if (&objectAsset{tags: []types.Tag{{Key: aws.String(s3IsolatedTag), Value: aws.String("1")}}}).isolatedTagBefore(0, false) {
 		t.Error("a tag is before an invalid cutoff")

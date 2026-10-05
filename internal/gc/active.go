@@ -160,6 +160,8 @@ func otherQualifier(params []types.ParameterDeclaration, qualifier string) bool 
 }
 
 // parametersJSON returns params as JSON.stringify writes the JavaScript SDK's parameter declarations: each member in the order the SDK sets them, only those present, and "undefined" when the response had no Parameters at all.
+//
+// M.3-D16: mirrors upstream, approved by the owner (#95): the text "undefined" is part of the stack's text, so an object whose key's prefix is in it, such as "fine", counts as in use; a text can only keep assets, never free one.
 func parametersJSON(params []types.ParameterDeclaration) (string, error) {
 	if params == nil {
 		return "undefined", nil

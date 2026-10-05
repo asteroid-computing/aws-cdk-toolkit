@@ -262,6 +262,15 @@ func (b *fakeBucket) putTagging(c awsfake.Call) awsfake.Response {
 	if o == nil {
 		return noSuchKey()
 	}
+	// S3 refuses more than 10 tags, and two with the same key.
+	if len(tags) > 10 {
+		return awsfake.Response{Status: http.StatusBadRequest, Body: awsfake.S3Error("BadRequest", "Object tags cannot be greater than 10")}
+	}
+	for i, t := range tags {
+		if slices.ContainsFunc(tags[:i], func(u awsfake.S3Tag) bool { return u.Key == t.Key }) {
+			return awsfake.Response{Status: http.StatusBadRequest, Body: awsfake.S3Error("InvalidTag", "Cannot provide multiple Tags with the same key")}
+		}
+	}
 	o.tags = tags
 	return awsfake.Response{Status: http.StatusOK}
 }

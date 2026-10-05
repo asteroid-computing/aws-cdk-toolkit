@@ -117,6 +117,11 @@ func isDecimal(s string) bool {
 	return s == ""
 }
 
+// blank reports whether s is empty or holds only what Number trims, so that Number(s) is 0 without s naming a number.
+func blank(s string) bool {
+	return strings.TrimFunc(s, isJSSpace) == ""
+}
+
 // isJSSpace reports whether r is white space or a line terminator to JavaScript, which Number trims.
 func isJSSpace(r rune) bool {
 	switch r {

@@ -10,14 +10,15 @@
 //   - The active set is the text of every stack ListStacks gives, by ID, except those in CREATE_FAILED, DELETE_COMPLETE, DELETE_IN_PROGRESS, DELETE_FAILED and REVIEW_IN_PROGRESS: its template body, as GetTemplate returns it, followed by GetTemplateSummary's parameters as JSON.stringify writes the JavaScript SDK's, "undefined" when the response has none.
 //     A stack is left out only when its BootstrapVersion parameter's default has exactly four "/"-separated parts, /cdk-bootstrap/<qualifier>/version, the third not the toolkit stack's Qualifier parameter, and the toolkit stack has one.
 //     Texts are only added during a run, never removed.
-//   - An object is in use when its key up to its first "." is in any active text, so a key starting with "." is in use whenever there is a live stack; an image is in use when any of its tags is.
+//   - An object is in use when its key up to its first "." is in any active text, so a key starting with "." is in use whenever there is a live stack (M.3-D17), and one whose prefix is in "undefined" whenever a live stack has no parameters (M.3-D16); an image is in use when any of its tags is.
 //     Images without tags are never listed, so never touched.
 //   - A batch holds at least 1,000 assets, listed a page at a time, of those last modified, or pushed, strictly before the pass's start less the created buffer; one with no time counts as modified at the start, so never old enough.
 //   - With no rollback buffer, or a negative one, no tag is read or written.
-//     With one, an object's tags are read, and the isolated are tagged when they have no isolated tag, the assets in use untagged when they have one, and an isolated asset whose tag is strictly older than the start less the buffer is one part 2 may delete.
+//     With one, an object's tags are read, and the isolated are tagged when they have no isolated tag with a time, the assets in use untagged when they have any isolated tag, and an isolated asset whose tag is strictly older than the start less the buffer is one part 2 may delete.
 //   - The S3 tag is aws-cdk:isolated, matched by key, its value the pass's start in milliseconds, in decimal, the same for every object it tags.
-//     The ECR tag is <n>-aws-cdk.isolated-<ms>, n the image's index among the batch's images to tag and ms the time it is tagged, since ':' isn't valid in an ECR tag; it is found as any tag containing aws-cdk.isolated, and its time is its fourth "-"-separated field.
-//   - A tag's time is its value converted as JavaScript's Number converts it, and compared as a Date: truncated to a whole millisecond, and never older than anything when it is empty or isn't a valid Date, beyond 8.64e15 milliseconds either side of the epoch; a value of white space converts to 0, the epoch, as upstream's does.
+//     The ECR tag is <n>-aws-cdk.isolated-<ms>, n the image's index among the batch's images to tag and ms the time it is tagged, since ':' isn't valid in an ECR tag; it is found as any tag containing aws-cdk.isolated, and its time is its fourth "-"-separated field, read from the first such tag that has one.
+//   - A tag's time is its value converted as JavaScript's Number converts it, and compared as a Date: truncated to a whole millisecond, and never older than anything when it isn't a valid Date, beyond 8.64e15 milliseconds either side of the epoch.
+//     A time that is missing, empty or white space alone is no time, so the asset is tagged again and gets the whole buffer (M.3-D13), where upstream converts white space to 0, the epoch.
 //     A cutoff is a Date too, so a fractional one is truncated.
 //   - A day is 86,400,000 milliseconds.
 //
@@ -31,8 +32,8 @@
 // Every call is made one at a time, as upstream's loops await each call before the next (M.3-D11).
 //
 // Tagging an image puts its manifest again with the new tag; an access-denied error fails the collection, and any other is a debug message, the image tagged on a later run.
-// Untagging an image is BatchDeleteImage naming the isolated tag, which removes that tag; ECR deletes an image whose last tag goes, but an image in use has another tag, unless its isolated tag is itself the only one of its tags a stack names.
-// Untagging an object deletes its tag set and puts back the other tags.
+// Untagging an image is BatchDeleteImage naming the isolated tag, which removes that tag; ECR deletes an image whose last tag goes, but an image in use has another tag, unless its isolated tag is itself the only one of its tags a stack names (M.3-D18).
+// Tagging an object puts its other tags with the isolated tag; an object with S3's limit of 10 tags already is left untagged, with a warning, so it is never marked, and the pass goes on, while any error S3 returns fails the pass; untagging one deletes its tag set and puts back the other tags.
 //
 // Where the port differs from upstream, for its own rules:
 //
@@ -41,14 +42,20 @@
 //   - a progress report the host fails is returned when the pass ends, as the port's hosts fail an action, where upstream doesn't wait for it;
 //   - the toolkit stack is looked up once, through [bootstrap.Registry], where upstream looks it up for each of its three outputs.
 //
+// It fixes upstream's defects, as the owner approved (#95):
+//
+//   - tagging an object keeps its other tags, where upstream's replaces its tag set with the isolated tag (M.3-D7, isolatedTagSet);
+//   - an isolated tag whose time is blank is no tag, so the asset is tagged again, where upstream reads white space as 1970, old enough to delete, and never tags again an asset whose tag has no time (M.3-D13, isolatedSince);
+//   - a ListImages page with no image IDs but a next token follows the token, where upstream's loop asks for the same page again until the context ends (M.3-D14, repoBatches);
+//   - only the images whose tagging succeeded are counted as tagged, where upstream counts its failures too (M.3-D15, tagECR).
+//
+// Upstream behaviours mirrored as the owner approved (#95), each documented where it happens: a stack with no parameters contributes the text "undefined" (M.3-D16, parametersJSON); a key starting with "." is in use while any stack is live (M.3-D17, fileName); and untagging an image is BatchDeleteImage naming the isolated tag (M.3-D18, untagECR).
+//
 // One difference comes from the Go SDK and is not settled: an image's push time, which ECR gives in fractional seconds, is read to the millisecond by truncation, where the JavaScript SDK rounds, so it may be a millisecond earlier.
 //
 // Upstream behaviours that are mirrored while their fixes wait for review, each in one function that names its decision:
 //
 //   - negative buffers are accepted: a negative rollback buffer means none, and a negative created buffer protects nothing (M.3-D4, on [Options]);
 //   - errors keep only their text: a pass's error is stringified as S3GarbageCollectionFailed or EcrGarbageCollectionFailed and then as GarbageCollectionFailed, and a failed first read as StackRefreshFailed (M.3-D5, stringified);
-//   - tagging an object replaces its tag set with the isolated tag (M.3-D7, isolatedTagSet);
 //   - a failed background refresh is dropped and refreshing stops, so the next batch's wait times out after 10 minutes (M.3-D8, dropRefreshError).
-//
-// Also mirrored, and new upstream defects to raise: a ListImages page with no image IDs but a next token repeats forever, until the context ends, as upstream's loop doesn't advance its token; and a pass counts every image it tried to tag as tagged, its failures included.
 package gc

@@ -101,14 +101,14 @@ func TestECRTaggingFailsOnAccessDenied(t *testing.T) {
 	}
 }
 
-// Upstream's isAccessDeniedError names two codes; any other error leaves the image untagged, with a debug message, and the pass carries on, counting it as tagged.
+// Upstream's isAccessDeniedError names two codes; any other error leaves the image untagged, with a debug message, and the pass carries on, counting only the image it tagged, where upstream counts both (M.3-D15).
 func TestECRTaggingCarriesOnAfterOtherErrors(t *testing.T) {
 	for _, code := range []string{"AccessDenied", "AccessDeniedException", "ImageTagAlreadyExistsException", "ThrottlingException"} {
 		t.Run(code, func(t *testing.T) {
 			e := newEnv(t)
 			e.defaultImages()
 			e.repo.putImage = func(tag string) *awsfake.Response {
-				if strings.HasPrefix(tag, "0-") {
+				if strings.HasPrefix(tag, "1-") {
 					r := ecrError(code, "nope")
 					return &r
 				}
@@ -127,7 +127,10 @@ func TestECRTaggingCarriesOnAfterOtherErrors(t *testing.T) {
 			if got := e.calls("PutImage"); got != 2 {
 				t.Errorf("PutImage calls = %d, want 2", got)
 			}
-			e.wantDebug(t, `Warning: unable to tag image ["klmno"] with 0-aws-cdk.isolated-946684800000 due to the following error: `+code+": nope", "Tagged 2 assets")
+			e.wantDebug(t, `Warning: unable to tag image ["fghij"] with 1-aws-cdk.isolated-946684800000 due to the following error: `+code+": nope", "Tagged 1 assets")
+			if got, want := e.texts(iohost.LevelInfo), []string{"[100.00%] 3 files scanned: 1 assets (0.00 MiB) tagged, 0 assets (0.00 MiB) deleted."}; !slices.Equal(got, want) {
+				t.Errorf("info messages = %q, want %q", got, want)
+			}
 		})
 	}
 }
@@ -219,7 +222,10 @@ func TestImageAssetIsolatedTagBefore(t *testing.T) {
 		{[]string{"0-aws-cdk.isolated-abc"}, false},
 		{[]string{"0-aws-cdk.isolated-0x1"}, true},
 		{[]string{"0-aws-cdk.isolated-9e15"}, false},                                 // beyond a Date's range
-		{[]string{"0-aws-cdk.isolated-946598400000", "1-aws-cdk.isolated-1"}, false}, // only the first isolated tag counts
+		{[]string{"0-aws-cdk.isolated-946598400000", "1-aws-cdk.isolated-1"}, false}, // only the first isolated tag with a time counts
+		// A tag without a time is passed over for the next, where upstream reads the first only (M.3-D13).
+		{[]string{"0-aws-cdk.isolated-", "1-aws-cdk.isolated-946598399999"}, true},
+		{[]string{"aws-cdk.isolated", "1-aws-cdk.isolated-946598399999"}, true},
 		{[]string{"qqq"}, false},
 		{nil, false},
 	} {
@@ -234,6 +240,32 @@ func TestImageAssetIsolatedTagBefore(t *testing.T) {
 	for tags, want := range map[string]bool{"0-aws-cdk.isolated-1": true, "fooaws-cdk.isolatedbar": true, "aws-cdk:isolated": false, "aws-cdk-isolated": false} {
 		if got := (&imageAsset{tags: []string{"a", tags}}).hasIsolatedTag(); got != want {
 			t.Errorf("hasIsolatedTag(%q) = %v, want %v", tags, got, want)
+		}
+	}
+}
+
+// An isolated image whose isolated tag has no time, its field missing or empty, is tagged again, and isn't one to delete, where upstream never tags it again, so it never becomes old enough (M.3-D13).
+// Its new tag is then the one read; an image whose tag has a time isn't tagged again.
+func TestECRIsolatedTagWithoutTimeIsTaggedAgain(t *testing.T) {
+	e := newEnv(t)
+	e.repo.add(&fakeImage{digest: "empty", tags: []string{"qqq1", "0-aws-cdk.isolated-"}, pushed: secondsAgo(10)})
+	e.repo.add(&fakeImage{digest: "missing", tags: []string{"qqq2", "aws-cdk.isolated"}, pushed: secondsAgo(10)})
+	e.repo.add(&fakeImage{digest: "old", tags: []string{"qqq3", "0-aws-cdk.isolated-1"}, pushed: secondsAgo(10)})
+	// An image in use whose isolated tag has no time is untagged still, as upstream untags any image with an isolated tag.
+	e.repo.add(&fakeImage{digest: "inuse", tags: []string{"abcde", "aws-cdk.isolated"}, pushed: secondsAgo(10)})
+	if err := e.collect(t, Options{Action: ActionTag, Type: TypeECR, RollbackBufferDays: 1}); err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"empty 0-aws-cdk.isolated-946684800000", "missing 1-aws-cdk.isolated-946684800000"}; !slices.Equal(e.putImageTags(t), want) {
+		t.Errorf("PutImage calls = %q, want %q", e.putImageTags(t), want)
+	}
+	if got := e.repo.tags("inuse"); !slices.Equal(got, []string{"abcde"}) {
+		t.Errorf("inuse tags = %q, want its isolated tag removed", got)
+	}
+	e.wantDebug(t, "3 isolated images", "1 not isolated images", "1 deletable assets", "2 taggable assets", "1 assets to untag", "Tagged 2 assets")
+	for _, digest := range []string{"empty", "missing"} {
+		if got, ok := (&imageAsset{tags: e.repo.tags(digest)}).isolatedSince(); !ok || got != "946684800000" {
+			t.Errorf("%s isolated since %q, %v, want its new tag's time", digest, got, ok)
 		}
 	}
 }
@@ -344,38 +376,60 @@ func TestECREmptyRepository(t *testing.T) {
 	}
 }
 
-// Upstream's loop doesn't advance its token past a page with no image IDs, so it asks for the same page again until the context ends; mirrored, and a defect to raise.
-func TestECREmptyPageWithTokenRepeats(t *testing.T) {
-	e := newEnv(t)
-	e.repo.add(&fakeImage{digest: "d", tags: []string{"qqq"}, pushed: secondsAgo(10)})
-	synctest.Test(t, func(t *testing.T) {
-		ctx, cancel := context.WithCancel(t.Context())
-		defer cancel()
-		var mu sync.Mutex
-		calls := 0
-		e.f.Handle("ListImages", func(c awsfake.Call) awsfake.Response {
-			mu.Lock()
-			defer mu.Unlock()
-			calls++
-			switch {
-			case calls == 1 || calls == 3: // the first page, to count and to read
-				return jsonResponse(map[string]any{"imageIds": []imageID{{"d", "qqq"}}, "nextToken": "t"})
-			case calls == 50:
-				cancel()
+// A page with no image IDs follows its next token, and ends the listing without one, where upstream's loop doesn't take its token, so it asks for the page after the last with images again until the context ends (M.3-D14).
+// The context is cancelled after 50 calls, so a loop that repeats fails rather than hangs.
+func TestECREmptyPageFollowsItsToken(t *testing.T) {
+	type page struct {
+		ids  []imageID
+		next string
+	}
+	for _, tc := range []struct {
+		name   string
+		pages  map[string]page
+		calls  int
+		totals []string
+	}{
+		{"an empty page with a token", map[string]page{"": {[]imageID{{"d1", "qqq1"}}, "t"}, "t": {[]imageID{}, "u"}, "u": {[]imageID{{"d2", "qqq2"}}, ""}}, 6, []string{"2 images total"}},
+		{"an empty last page", map[string]page{"": {[]imageID{{"d1", "qqq1"}}, "t"}, "t": {[]imageID{}, ""}}, 4, []string{"1 images total"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := newEnv(t)
+			e.repo.add(&fakeImage{digest: "d1", tags: []string{"qqq1"}, pushed: secondsAgo(10)})
+			e.repo.add(&fakeImage{digest: "d2", tags: []string{"qqq2"}, pushed: secondsAgo(10)})
+			synctest.Test(t, func(t *testing.T) {
+				ctx, cancel := context.WithCancel(t.Context())
+				defer cancel()
+				var mu sync.Mutex
+				calls := 0
+				e.f.Handle("ListImages", func(c awsfake.Call) awsfake.Response {
+					mu.Lock()
+					defer mu.Unlock()
+					if calls++; calls == 50 {
+						cancel()
+					}
+					p := tc.pages[e.repo.request(c).NextToken]
+					out := map[string]any{"imageIds": p.ids}
+					if p.next != "" {
+						out["nextToken"] = p.next
+					}
+					return jsonResponse(out)
+				})
+				if err := Collect(ctx, iohelper.New(e.rec, iohost.ActionGC), cloudassembly.MakeEnvironment(account, region), e.f.ConfigFor(region), Options{Action: ActionPrint, Type: TypeECR}); err != nil {
+					t.Fatal(err)
+				}
+				if calls != tc.calls {
+					t.Errorf("ListImages calls = %d, want %d", calls, tc.calls)
+				}
+			})
+			var totals []string
+			for _, d := range e.texts(iohost.LevelDebug) {
+				if strings.HasSuffix(d, "images total") {
+					totals = append(totals, d)
+				}
 			}
-			return jsonResponse(map[string]any{"imageIds": []imageID{}})
+			if !slices.Equal(totals, tc.totals) {
+				t.Errorf("batches = %q, want %q", totals, tc.totals)
+			}
 		})
-		err := Collect(ctx, iohelper.New(e.rec, iohost.ActionGC), cloudassembly.MakeEnvironment(account, region), e.f.ConfigFor(region), Options{Action: ActionPrint, Type: TypeECR})
-		if !errors.Is(err, context.Canceled) {
-			t.Errorf("error = %v, want the context's", err)
-		}
-		if calls != 50 {
-			t.Errorf("ListImages calls = %d, want 50, until the context ended", calls)
-		}
-		for _, c := range e.f.CallsTo("ListImages")[3:] {
-			if req := e.repo.request(c); req.NextToken != "t" {
-				t.Errorf("ListImages call with token %q, want t", req.NextToken)
-			}
-		}
-	})
+	}
 }

@@ -33,6 +33,8 @@ type objectAsset struct {
 func (o *objectAsset) bytes() int64 { return o.size }
 
 // fileName returns the key up to its first ".", the asset's hash, which a stack names when the object is in use.
+//
+// M.3-D17: mirrors upstream, approved by the owner (#95): a key starting with "." has the empty name, which every text contains, so the object is in use while any stack is live, and unused otherwise, as any key that isn't an asset's is judged by its name.
 func (o *objectAsset) fileName() string {
 	name, _, _ := strings.Cut(o.key, ".")
 	return name
@@ -63,11 +65,19 @@ func (o *objectAsset) hasIsolatedTag() bool {
 	return ok
 }
 
+// isolatedSince returns the value of the object's isolated tag, and whether it has one that isn't blank.
+//
+// A blank value, empty or white space alone, counts as no tag, so the object is tagged again with the pass's start and gets the whole buffer, which fixes an upstream defect (M.3-D13, #95): upstream converts a value of white space to 0, so the object reads as isolated in 1970, old enough to delete, and an empty value never becomes old enough, nor is it tagged again.
+func (o *objectAsset) isolatedSince() (string, bool) {
+	v, ok := o.isolatedTag()
+	return v, ok && !blank(v)
+}
+
 // isolatedTagBefore reports whether the object was tagged isolated before limit, a time value: its tag's value converted as Number converts it, and compared as a Date.
-// An empty value, or one that isn't a valid Date, is never before anything.
+// A blank value, or one that isn't a valid Date, is never before anything.
 func (o *objectAsset) isolatedTagBefore(limit int64, limitValid bool) bool {
-	v, _ := o.isolatedTag()
-	if v == "" {
+	v, ok := o.isolatedSince()
+	if !ok {
 		return false
 	}
 	return before(jsNumber(v), limit, limitValid)
@@ -153,7 +163,7 @@ func (c *collector) s3Batches(ctx context.Context, p *printer, bucket string, co
 			}
 			limit, valid := cutoff(start, graceDays)
 			deletables = filter(isolated, func(o *objectAsset) bool { return o.isolatedTagBefore(limit, valid) })
-			taggables = filter(isolated, func(o *objectAsset) bool { return !o.hasIsolatedTag() })
+			taggables = filter(isolated, func(o *objectAsset) bool { _, ok := o.isolatedSince(); return !ok })
 			untaggables = filter(notIsolated, (*objectAsset).hasIsolatedTag)
 		}
 		if err := c.debug(ctx, fmt.Sprintf("%d deletable assets", len(deletables)), fmt.Sprintf("%d taggable assets", len(taggables)), fmt.Sprintf("%d assets to untag", len(untaggables))); err != nil {
@@ -179,34 +189,53 @@ func (c *collector) s3Batches(ctx context.Context, p *printer, bucket string, co
 }
 
 // tagS3 tags each object as isolated since start, one at a time.
+// An object that has S3's limit of 10 tags already has no room for the isolated tag: it is left untagged, with a warning, and not counted, so it is never marked or deleted, and the rest of the pass goes on (M.3-D7).
+// Any other error S3 returns fails the pass.
 func (c *collector) tagS3(ctx context.Context, p *printer, bucket string, taggables []*objectAsset, start int64) error {
+	tagged := make([]*objectAsset, 0, len(taggables))
 	for _, o := range taggables {
+		if len(otherTags(o.tags)) >= s3MaxTags {
+			if err := c.io.Warnf(ctx, "Not tagging %s as isolated: it has %d tags, S3's limit, so it won't be deleted", o.key, s3MaxTags); err != nil {
+				return err
+			}
+			continue
+		}
 		if _, err := c.s3.PutObjectTagging(ctx, &s3.PutObjectTaggingInput{Bucket: aws.String(bucket), Key: aws.String(o.key), Tagging: &types.Tagging{TagSet: isolatedTagSet(o.tags, start)}}); err != nil {
 			return err
 		}
+		tagged = append(tagged, o)
 	}
-	p.reportTagged(len(taggables), totalSize(taggables))
-	return c.io.Debugf(ctx, "Tagged %d assets", len(taggables))
+	p.reportTagged(len(tagged), totalSize(tagged))
+	return c.io.Debugf(ctx, "Tagged %d assets", len(tagged))
 }
 
-// isolatedTagSet returns the tag set that marks an object as isolated since start, in milliseconds, given its tags.
+// s3MaxTags is the most tags S3 lets an object have.
+const s3MaxTags = 10
+
+// isolatedTagSet returns the tag set that marks an object as isolated since start, in milliseconds, given its tags: its other tags, in order, then the isolated tag, which replaces a blank one (M.3-D13).
 //
-// M.3-D7: mirrors upstream pending review: the tag set is the isolated tag alone, so tagging an object drops its other tags, though untagging keeps them.
-// The recommendation keeps them, adding the isolated tag.
-func isolatedTagSet(_ []types.Tag, start int64) []types.Tag {
-	return []types.Tag{{Key: aws.String(s3IsolatedTag), Value: aws.String(strconv.FormatInt(start, 10))}}
+// The object's other tags are kept, which fixes an upstream defect (M.3-D7, #95): upstream writes the isolated tag alone, so tagging an object drops its other tags, though untagging keeps them.
+// An object with S3's limit of 10 tags already has no room for the isolated tag, so tagS3 leaves it untagged.
+func isolatedTagSet(tags []types.Tag, start int64) []types.Tag {
+	return append(otherTags(tags), types.Tag{Key: aws.String(s3IsolatedTag), Value: aws.String(strconv.FormatInt(start, 10))})
+}
+
+// otherTags returns the tags that aren't the isolated tag, in order, never nil.
+func otherTags(tags []types.Tag) []types.Tag {
+	rest := make([]types.Tag, 0, len(tags)+1)
+	for _, t := range tags {
+		if aws.ToString(t.Key) != s3IsolatedTag {
+			rest = append(rest, t)
+		}
+	}
+	return rest
 }
 
 // untagS3 removes the isolated tag from each object, one at a time, keeping its other tags: it deletes the tag set and then puts back the rest.
 // Untagging isn't counted in the progress, as upstream treats it as a detail.
 func (c *collector) untagS3(ctx context.Context, bucket string, untaggables []*objectAsset) error {
 	for _, o := range untaggables {
-		rest := make([]types.Tag, 0, len(o.tags))
-		for _, t := range o.tags {
-			if aws.ToString(t.Key) != s3IsolatedTag {
-				rest = append(rest, t)
-			}
-		}
+		rest := otherTags(o.tags)
 		if _, err := c.s3.DeleteObjectTagging(ctx, &s3.DeleteObjectTaggingInput{Bucket: aws.String(bucket), Key: aws.String(o.key)}); err != nil {
 			return err
 		}

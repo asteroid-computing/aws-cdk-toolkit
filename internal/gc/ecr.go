@@ -50,15 +50,31 @@ func (i *imageAsset) hasIsolatedTag() bool {
 	return ok
 }
 
-// isolatedTagBefore reports whether the image was tagged isolated before limit, a time value: the fourth "-"-separated field of its isolated tag, <i>-aws-cdk.isolated-<ms>, converted as Number converts it, and compared as a Date.
-// A missing or empty field, or one that isn't a valid Date, is never before anything.
+// isolatedSince returns the time field of the image's first isolated tag that has one, the fourth "-"-separated field of <i>-aws-cdk.isolated-<ms>, and whether there is one.
+//
+// A tag whose field is missing or blank counts as no tag, so the image is tagged again with the time it is tagged and gets the whole buffer, which fixes an upstream defect (M.3-D13, #95): upstream reads the first isolated tag only, and one without a time never becomes old enough, nor is the image tagged again.
+// ECR's tags can't hold white space, so a blank field here is a missing or empty one; the rule is the object's, whose white space upstream converts to 0, a tag from 1970.
+// The tag again is a second isolated tag, since PutImage adds a tag, so the first with a time is the one read.
+func (i *imageAsset) isolatedSince() (string, bool) {
+	for _, t := range i.tags {
+		if !strings.Contains(t, ecrIsolatedTag) {
+			continue
+		}
+		if fields := strings.Split(t, "-"); len(fields) >= 4 && !blank(fields[3]) {
+			return fields[3], true
+		}
+	}
+	return "", false
+}
+
+// isolatedTagBefore reports whether the image was tagged isolated before limit, a time value: its isolated tag's time field converted as Number converts it, and compared as a Date.
+// A missing or blank field, or one that isn't a valid Date, is never before anything.
 func (i *imageAsset) isolatedTagBefore(limit int64, limitValid bool) bool {
-	tag, _ := i.isolatedTag()
-	fields := strings.Split(tag, "-")
-	if len(fields) < 4 || fields[3] == "" {
+	v, ok := i.isolatedSince()
+	if !ok {
 		return false
 	}
-	return before(jsNumber(fields[3]), limit, limitValid)
+	return before(jsNumber(v), limit, limitValid)
 }
 
 // imageTag returns the isolated tag for the nth image tagged in a batch, with the time it is tagged, since ':' isn't valid in an ECR tag.
@@ -123,7 +139,7 @@ func (c *collector) ecrBatches(ctx context.Context, p *printer, repo string, cou
 			}
 			limit, valid := cutoff(start, graceDays)
 			deletables = filter(isolated, func(img *imageAsset) bool { return img.isolatedTagBefore(limit, valid) })
-			taggables = filter(isolated, func(img *imageAsset) bool { return !img.hasIsolatedTag() })
+			taggables = filter(isolated, func(img *imageAsset) bool { _, ok := img.isolatedSince(); return !ok })
 			untaggables = filter(notIsolated, (*imageAsset).hasIsolatedTag)
 		}
 		if err := c.debug(ctx, fmt.Sprintf("%d deletable assets", len(deletables)), fmt.Sprintf("%d taggable assets", len(taggables)), fmt.Sprintf("%d assets to untag", len(untaggables))); err != nil {
@@ -150,11 +166,13 @@ func (c *collector) ecrBatches(ctx context.Context, p *printer, repo string, cou
 
 // tagECR adds an isolated tag to each image, one at a time, by putting its manifest again with the new tag.
 // An access-denied error fails the collection; any other leaves the image untagged until a later run, with a debug message, as upstream does for a tag that collides.
-// All the images are counted as tagged, as upstream counts them.
+// Only the images whose tagging succeeded are counted as tagged, which fixes an upstream defect (M.3-D15, #95): upstream counts every image it tried to tag, its failures included.
 func (c *collector) tagECR(ctx context.Context, p *printer, repo string, taggables []*imageAsset) error {
+	var tagged []*imageAsset
 	for n, img := range taggables {
 		_, err := c.ecr.PutImage(ctx, &ecr.PutImageInput{RepositoryName: aws.String(repo), ImageDigest: aws.String(img.digest), ImageManifest: aws.String(img.manifest), ImageTag: aws.String(imageTag(n))})
 		if err == nil {
+			tagged = append(tagged, img)
 			continue
 		}
 		if isAccessDenied(err) || ctx.Err() != nil {
@@ -168,8 +186,8 @@ func (c *collector) tagECR(ctx context.Context, p *printer, repo string, taggabl
 			return err
 		}
 	}
-	p.reportTagged(len(taggables), totalSize(taggables))
-	return c.io.Debugf(ctx, "Tagged %d assets", len(taggables))
+	p.reportTagged(len(tagged), totalSize(tagged))
+	return c.io.Debugf(ctx, "Tagged %d assets", len(tagged))
 }
 
 // isAccessDenied reports whether err is an AWS error named AccessDenied or AccessDeniedException: upstream's isAccessDeniedError.
@@ -188,8 +206,10 @@ func jsonStrings(ss []string) (string, error) {
 	return string(b), err
 }
 
-// untagECR removes each image's isolated tag, one at a time, with BatchDeleteImage naming the tag, which removes the tag and leaves the image, as long as it has another.
+// untagECR removes each image's first isolated tag, one at a time, with BatchDeleteImage naming the tag, which removes the tag and leaves the image, as long as it has another.
 // Untagging isn't counted in the progress, as upstream treats it as a detail.
+//
+// M.3-D18: mirrors upstream, approved by the owner (#95): ECR deletes an image whose last tag goes, but an image is untagged only when it is in use, so it has another tag a stack names, unless its isolated tag is itself the only one a stack's text contains.
 func (c *collector) untagECR(ctx context.Context, repo string, untaggables []*imageAsset) error {
 	for _, img := range untaggables {
 		tag, _ := img.isolatedTag()
@@ -230,7 +250,11 @@ func repoBatches(ctx context.Context, client ECR, repo string, start int64, crea
 				return err
 			}
 			if len(out.ImageIds) == 0 {
-				break
+				// An empty page follows its next token, which fixes an upstream defect (M.3-D14, #95): upstream stops the batch without taking the page's token, so the next batch asks for the same page again, until the context ends.
+				if token = out.NextToken; aws.ToString(token) == "" {
+					break
+				}
+				continue
 			}
 			ids := taggedDigests(out.ImageIds)
 			described, err := client.DescribeImages(ctx, &ecr.DescribeImagesInput{RepositoryName: aws.String(repo), ImageIds: ids})
