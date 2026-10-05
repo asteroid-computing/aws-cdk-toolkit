@@ -1,6 +1,7 @@
 package deploy
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"strings"
@@ -15,6 +16,7 @@ import (
 	"github.com/asteroid-computing/aws-cdk-toolkit/internal/awsfake"
 	"github.com/asteroid-computing/aws-cdk-toolkit/internal/cfnstack"
 	"github.com/asteroid-computing/aws-cdk-toolkit/internal/cfntemplate"
+	"github.com/asteroid-computing/aws-cdk-toolkit/internal/iohelper"
 	"github.com/asteroid-computing/aws-cdk-toolkit/iohost"
 )
 
@@ -23,7 +25,10 @@ import (
 // direct looks the stack up and deploys it directly, as K.3 will for upstream's direct method.
 func (e *env) direct(t *testing.T, o options) (Result, error) {
 	t.Helper()
-	ctx := t.Context()
+	ctx := o.ctx
+	if ctx == nil {
+		ctx = t.Context()
+	}
 	stack := o.stack
 	if stack == nil {
 		stack = fakeStack(t)
@@ -324,6 +329,48 @@ func TestDirectMonitorStart(t *testing.T) {
 		}
 		if !found {
 			t.Errorf("messages = %+v, want the stack's CREATE_IN_PROGRESS reported", e.rec.Messages())
+		}
+	})
+}
+
+func TestDirectCancellation(t *testing.T) {
+	// G.10-D4: CreateStack and UpdateStack are sent whole, so a cancellation mid-flight leaves the operation started and known, and the error is the wait's.
+	run(t, "a creation cancelled mid-flight", func(t *testing.T, e *env) {
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		e.f.Handle("CreateStack", func(c awsfake.Call) awsfake.Response {
+			cancel()
+			return e.m.Serve(c)
+		})
+		if _, err := e.direct(t, options{ctx: ctx}); !errors.Is(err, context.Canceled) || !strings.Contains(err.Error(), "stopped waiting for stack withouterrors") {
+			t.Errorf("Direct() error = %v, want the context's, from the wait", err)
+		}
+		if _, ok := e.m.Stack("withouterrors"); !ok {
+			t.Error("no stack, want the creation sent")
+		}
+		wantNoCallsAfter(t, e.f)
+	})
+	run(t, "an update cancelled mid-flight", func(t *testing.T, e *env) {
+		e.givenStackExists(nil)
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		e.f.Handle("UpdateStack", func(c awsfake.Call) awsfake.Response {
+			cancel()
+			return e.m.Serve(c)
+		})
+		if _, err := e.direct(t, options{ctx: ctx, stack: writeStack(t, "withouterrors", defaultTargetTemplate, "")}); !errors.Is(err, context.Canceled) || !strings.Contains(err.Error(), "stopped waiting for stack withouterrors") {
+			t.Errorf("Direct() error = %v, want the context's, from the wait", err)
+		}
+		wantNoCallsAfter(t, e.f)
+	})
+	run(t, "a context cancelled before the request sends nothing", func(t *testing.T, e *env) {
+		ctx, cancel := context.WithCancel(t.Context())
+		e.io = iohelper.New(&cancelHost{Host: e.rec, want: "creating stack", cancel: cancel}, iohost.ActionDeploy)
+		if _, err := e.direct(t, options{ctx: ctx}); !errors.Is(err, context.Canceled) {
+			t.Errorf("Direct() error = %v, want the context's", err)
+		}
+		if n := len(e.calls("CreateStack")); n != 0 {
+			t.Errorf("%d calls to CreateStack, want none", n)
 		}
 	})
 }

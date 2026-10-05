@@ -82,4 +82,14 @@
 //   - a file that can't be written doesn't hide the deployment's error: the two are joined, the deployment's first, where upstream's write error replaces it (G.11-D4);
 //   - stacks and their outputs are in the order of their names and keys, where upstream's are in the order the stacks finished, so the same deployment writes the same bytes (G.11-D5);
 //   - two selected stacks with one name fail the deployment before anything is deployed, when a file is asked for, where upstream writes the outputs of whichever finished last (G.11-D6).
+//
+// # Cancellation
+//
+// The steps keep the promise toolkit's package documentation makes for a cancelled action (G.10), by these rules, which the other engine packages follow too:
+//
+//   - every wait's error wraps its context's and names what it waited for, and a stack's wait says the status it last read, since the operation goes on in CloudFormation (G.10-D1, G.10-D2);
+//   - a request that starts an operation, CreateChangeSet, ExecuteChangeSet, CreateStack, UpdateStack, DeleteStack, RollbackStack or ContinueUpdateRollback, is sent under [context.WithoutCancel] once the context is checked, and a termination protection change goes with the request after it as one unit, so that the caller always knows whether the operation started (G.10-D4);
+//   - once [Prepare] has created a change set, every way out of it that returns none deletes it, unless NoExecute keeps it, and once it returns one, the caller defers [ChangeSet.Cleanup], which does nothing once the change set was executed;
+//   - cleanup, and the monitor's last read of the events, run under [context.WithoutCancel]; diagnosis isn't cleanup, and runs under the context;
+//   - a change set CloudFormation is still computing can't be deleted, so it is left, with a warning (G.10-D5).
 package deploy

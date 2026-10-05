@@ -36,7 +36,7 @@ type StabilizeOptions struct {
 // After its first read it asks for the stack by its ARN, so that a stack another operation creates under the same name isn't mistaken for it.
 // A stack that is REVIEW_IN_PROGRESS is stable, unless opts.ChangeSetExecuted says it should have left that status: then the read is stale once an operation has been seen in progress, and before that it is believed after three more reads, because nothing moves an unexecuted change set on its own.
 //
-// It waits as long as CloudFormation takes, as upstream does; ctx bounds the wait, and when ctx is done it returns an error naming the stack that wraps ctx's error.
+// It waits as long as CloudFormation takes, as upstream does; ctx bounds the wait, and when ctx is done it returns an error that wraps ctx's error and names the stack and the last status read, since the operation goes on in CloudFormation (G.10-D1).
 func Stabilize(ctx context.Context, io *iohelper.Helper, cfn CloudFormation, nameOrARN string, opts StabilizeOptions) (*Stack, error) {
 	interval := opts.PollingInterval
 	if interval == 0 {
@@ -49,11 +49,12 @@ func Stabilize(ctx context.Context, io *iohelper.Helper, cfn CloudFormation, nam
 	target := nameOrARN
 	sawInProgress := false
 	leadingReviewReads, leadingLeftReads := 0, 0
+	lastSeen := ""
 	for {
 		s, err := Lookup(ctx, cfn, target, false)
 		if err != nil {
 			if ctx.Err() != nil {
-				return nil, cancelled(ctx, name)
+				return nil, cancelled(ctx, name, lastSeen)
 			}
 			return nil, err
 		}
@@ -62,6 +63,7 @@ func Stabilize(ctx context.Context, io *iohelper.Helper, cfn CloudFormation, nam
 		}
 		// DescribeStacks keeps answering for a deleted stack when asked by its ARN, as it is from the second read on, so a deleted stack is reported as gone rather than as stable.
 		status := s.Status()
+		lastSeen = status.Name
 		if status.Name == "DELETE_COMPLETE" {
 			return nil, io.Debugf(ctx, "Stack %s has been deleted", name)
 		}
@@ -101,15 +103,20 @@ func Stabilize(ctx context.Context, io *iohelper.Helper, cfn CloudFormation, nam
 		select {
 		case <-ctx.Done():
 			t.Stop()
-			return nil, cancelled(ctx, name)
+			return nil, cancelled(ctx, name, lastSeen)
 		case <-t.C:
 		}
 	}
 }
 
-// cancelled returns the error for a wait on the named stack that ctx cut short.
-func cancelled(ctx context.Context, name string) error {
-	return fmt.Errorf("waiting for stack %s: %w", name, ctx.Err())
+// cancelled returns the error for a wait on the named stack that ctx cut short, saying the status last read, or that none was.
+func cancelled(ctx context.Context, name, lastSeen string) error {
+	if lastSeen == "" {
+		lastSeen = "not yet read"
+	} else {
+		lastSeen = "last seen " + lastSeen
+	}
+	return fmt.Errorf("stopped waiting for stack %s, %s; any operation in progress continues in CloudFormation: %w", name, lastSeen, ctx.Err())
 }
 
 // WaitForDeploy waits for the named stack after a change set or a create or update was executed, and returns it, or nil when it doesn't exist or has been deleted: upstream's waitForStackDeploy.

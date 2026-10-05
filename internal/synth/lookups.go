@@ -3,6 +3,7 @@ package synth
 import (
 	"context"
 	"encoding/json/jsontext"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -72,11 +73,15 @@ func WithLookups(ctx context.Context, io *iohelper.Helper, produce func(context.
 }
 
 // lookupRound looks up the context a is missing and saves it.
+// A round ctx cuts short saves the values found before, so that the next synthesis needn't look them up again, and returns ctx's error (G.10).
 func lookupRound(ctx context.Context, io *iohelper.Helper, a *Assembly, keys []string, opts LookupOptions) error {
 	if err := io.Notify(ctx, iohost.AssemblyI0241.Msg("Some context information is missing. Fetching...", iohost.MissingContext{MissingKeys: keys})); err != nil {
 		return err
 	}
 	updates, err := contextprovider.ProvideValues(ctx, io, a.Manifest.Missing, opts.Providers)
+	if err != nil && ctx.Err() != nil && len(updates) > 0 {
+		return errors.Join(err, opts.UpdateContext(context.WithoutCancel(ctx), updates))
+	}
 	if err != nil {
 		return err
 	}

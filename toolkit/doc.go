@@ -23,7 +23,21 @@
 //   - The [*Assembly] that Synth returns is itself a Source, so other actions can work on it without synthesizing again.
 //     They borrow it and never close it; closing it while an action is using it is a bug in the caller.
 //   - The toolkit never closes or reconfigures the caller's host.
-//   - Cancelling an action's context stops the action, and its cleanup, such as releasing locks and removing temporary directories, still runs.
+//   - Cancelling an action's context stops the action, and its cleanup, such as releasing locks and removing temporary directories, still runs; see Cancellation.
+//
+// # Cancellation
+//
+// Cancelling an action's context, or passing its deadline, stops the action as soon as the step in progress allows, and nothing new starts: no stack, environment or context lookup.
+//
+//   - A CloudFormation operation already started is left running, as when the CDK CLI is interrupted: the toolkit stops watching it after one last read of its events, and the error names the stack and the status it was last seen in.
+//     The toolkit never calls CancelUpdateStack; to undo, roll the stack back once the operation ends.
+//   - A request that starts an operation, such as executing a change set, is sent whole once begun, so the action always knows whether the operation started.
+//   - Cleanup runs under [context.WithoutCancel] and has finished when the action returns: deleting a change set that wasn't executed and the empty stack it created, releasing locks, removing temporary directories, stopping the app, and saving the context values found before the cancellation.
+//     It is bounded by CloudFormation, not by the context; a program that must stop at once exits, as the CLI does on a second interrupt, and the lock files it leaves are stale to the next run.
+//   - The one thing cleanup can't remove is a change set CloudFormation is still computing; it is left, with a warning naming it, and goes when a change set is next executed on the stack.
+//   - The action's error satisfies errors.Is(err, ctx.Err()); check that before its Kind, since some cancelled errors also carry one, such as a synthesis's [cdkerr.KindAssembly].
+//     A deployment that was only cancelled is never [cdkerr.KindDeployment], which means CloudFormation reported a failure, nor [cdkerr.KindAborted], which means a confirmation was declined.
+//   - No goroutine the action started outlives it, and it makes no AWS call after returning.
 //
 // # Context
 //
@@ -105,5 +119,6 @@
 //   - the example permissions boundary denies creating roles and users without it, as the bootstrap template's copy of it does, where upstream's code creates one that denies nothing;
 //   - [BootstrapEnvironmentsFromSource] bootstraps an environment that several stacks share once, where upstream bootstraps it once for each, concurrently;
 //   - the results are in the order the environments were given, where upstream's are in the order they finished;
+//   - a failure doesn't leave the other environments running unwatched: the action waits for every environment it started, and starts none still queued once its context is done, where upstream's returns at the first failure while the others carry on (G.10-D3);
 //   - a legacy bootstrap template, one without a bootstrap version, is refused, because bootstrapping with it is left to the CDK CLI.
 package toolkit

@@ -231,6 +231,10 @@ func (t *Toolkit) Bootstrap(ctx context.Context, envs BootstrapEnvironments, opt
 	g.SetLimit(bootstrapConcurrency)
 	for i, env := range list {
 		g.Go(func() error {
+			// An environment still queued when ctx is done isn't started (G.10).
+			if err := ctx.Err(); err != nil {
+				return err
+			}
 			r, err := t.bootstrapEnvironment(ctx, io, p, template, env, i, len(list), opts)
 			results[i] = r
 			return err

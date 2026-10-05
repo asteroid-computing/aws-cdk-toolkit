@@ -163,7 +163,11 @@ func Lookup(ctx context.Context, cfn CloudFormation, io *iohelper.Helper, name s
 		if err := io.Debugf(ctx, "Found existing stack %s that had previously failed creation. Deleting it before attempting to re-create it.", name); err != nil {
 			return nil, err
 		}
-		if _, err := cfn.DeleteStack(ctx, &cloudformation.DeleteStackInput{StackName: aws.String(id), ClientRequestToken: aws.String(uuid.NewV4().String())}); err != nil {
+		startCtx, err := startContext(ctx)
+		if err != nil {
+			return nil, err
+		}
+		if _, err := cfn.DeleteStack(startCtx, &cloudformation.DeleteStackInput{StackName: aws.String(id), ClientRequestToken: aws.String(uuid.NewV4().String())}); err != nil {
 			return nil, err
 		}
 		deleted, err := cfnstack.WaitForDelete(ctx, io, cfn, id, pollingInterval)
@@ -307,15 +311,26 @@ func Prepare(ctx context.Context, opts PrepareOptions) (*ChangeSet, error) {
 	if opts.Template.URL != "" {
 		in.TemplateURL = aws.String(opts.Template.URL)
 	}
-	out, err := t.CFN.CreateChangeSet(ctx, in)
+	startCtx, err := startContext(ctx)
 	if err != nil {
 		return nil, err
 	}
-	if err := t.IO.Debugf(ctx, "Initiated creation of changeset: %s; waiting for it to finish creating...", aws.ToString(out.Id)); err != nil {
+	out, err := t.CFN.CreateChangeSet(startCtx, in)
+	if err != nil {
 		return nil, err
 	}
-
 	c := &ChangeSet{t: t, id: id, update: update, owned: true, description: &cloudformation.DescribeChangeSetOutput{StackId: out.StackId, ChangeSetId: out.Id}}
+	// Every way out from here that returns no change set cleans it up, unless NoExecute keeps it, as when the host fails a message on cancellation (G.10).
+	fail := func(err error) (*ChangeSet, error) {
+		if !opts.NoExecute {
+			c.cleanupAfterFailure(ctx)
+		}
+		return nil, err
+	}
+	if err := t.IO.Debugf(ctx, "Initiated creation of changeset: %s; waiting for it to finish creating...", aws.ToString(out.Id)); err != nil {
+		return fail(err)
+	}
+
 	report, err := diagnose.NewDescriber(t.CFN, t.IO, aws.ToString(out.StackId), aws.ToString(out.Id)).WaitAndCheck(ctx, t.Diagnoser)
 	if err != nil {
 		c.cleanupAfterFailure(ctx)
@@ -326,11 +341,11 @@ func Prepare(ctx context.Context, opts PrepareOptions) (*ChangeSet, error) {
 
 	if c.noChanges {
 		if err := t.IO.Debugf(ctx, "No changes are to be performed on %s.", name); err != nil {
-			return nil, err
+			return fail(err)
 		}
 		if !opts.NoExecute {
 			if err := t.IO.Debugf(ctx, "Deleting empty change set %s", c.ARN()); err != nil {
-				return nil, err
+				return fail(err)
 			}
 			if err := c.Cleanup(ctx); err != nil {
 				return nil, err
@@ -441,7 +456,11 @@ func (c *ChangeSet) Execute(ctx context.Context) (Result, error) {
 	t := c.t
 	name := t.Deployed.Name()
 	if c.noChanges {
-		if err := t.updateTerminationProtection(ctx); err != nil {
+		startCtx, err := startContext(ctx)
+		if err != nil {
+			return nil, err
+		}
+		if err := t.updateTerminationProtection(startCtx); err != nil {
 			return nil, err
 		}
 		c.executed = true
@@ -466,17 +485,22 @@ func (c *ChangeSet) Execute(ctx context.Context) (Result, error) {
 		}
 	}
 
-	if err := t.updateTerminationProtection(ctx); err != nil {
+	// The termination protection and the execution are sent as one unit, so that a cancellation can't protect a new stack's empty shell, which Cleanup then couldn't delete (G.10-D4).
+	startCtx, err := startContext(ctx)
+	if err != nil {
 		return nil, err
 	}
-	if err := t.IO.Debugf(ctx, "Initiating execution of changeset %s on stack %s", c.ARN(), name); err != nil {
+	if err := t.updateTerminationProtection(startCtx); err != nil {
+		return nil, err
+	}
+	if err := t.IO.Debugf(startCtx, "Initiating execution of changeset %s on stack %s", c.ARN(), name); err != nil {
 		return nil, err
 	}
 	in := &cloudformation.ExecuteChangeSetInput{StackName: aws.String(name), ChangeSetName: aws.String(c.ARN()), ClientRequestToken: aws.String("exec" + c.id)}
 	if t.Rollback == RollbackDisabled {
 		in.DisableRollback = aws.Bool(true)
 	}
-	if _, err := t.CFN.ExecuteChangeSet(ctx, in); err != nil {
+	if _, err := t.CFN.ExecuteChangeSet(startCtx, in); err != nil {
 		return nil, err
 	}
 	c.executed = true
@@ -637,9 +661,10 @@ func (c *ChangeSet) Cleanup(ctx context.Context) error {
 }
 
 // cleanupAfterFailure cleans up after Prepare failed, telling the host when that fails too, since Prepare's error is the one to report.
+// A change set CloudFormation is still computing can't be deleted, so it is left, and the warning says so and how it goes (G.10-D5).
 func (c *ChangeSet) cleanupAfterFailure(ctx context.Context) {
 	if err := c.Cleanup(ctx); err != nil {
-		_ = c.t.IO.Warnf(context.WithoutCancel(ctx), "Could not delete change set %s: %v", c.ARN(), err)
+		_ = c.t.IO.Warnf(context.WithoutCancel(ctx), "Could not delete change set %s, so it is left on stack %s; delete it, or it goes when a change set is next executed on the stack: %v", c.ARN(), c.t.Deployed.Name(), err)
 	}
 }
 
