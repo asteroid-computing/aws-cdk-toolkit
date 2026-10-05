@@ -33,6 +33,9 @@ type MonitorOptions struct {
 	// The zero time means now; a time CloudFormation reported avoids skew between the local clock and CloudFormation's.
 	Since time.Time
 
+	// FromStart reports every event of the stack, ignoring Since: for a stack the operation creates, whose events are all the operation's, it needs no clock (G.2-D5).
+	FromStart bool
+
 	// PollingInterval is how long to wait between polls; zero means DefaultPollingInterval.
 	PollingInterval time.Duration
 
@@ -78,12 +81,16 @@ func NewMonitor(cfn CloudFormation, io *iohelper.Helper, opts MonitorOptions) *M
 	if since.IsZero() {
 		since = time.Now()
 	}
+	initial := SinceTime(since)
+	if opts.FromStart {
+		initial = ConsumeAll()
+	}
 	return &Monitor{
 		cfn:      cfn,
 		io:       io,
 		opts:     opts,
 		name:     stackName(opts.StackARN),
-		poller:   NewPoller(cfn, opts.StackARN, SinceTime(since)),
+		poller:   NewPoller(cfn, opts.StackARN, initial),
 		progress: newProgress(opts.ResourcesTotal),
 		stop:     make(chan struct{}),
 		done:     make(chan struct{}),

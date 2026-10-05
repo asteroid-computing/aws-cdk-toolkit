@@ -8,7 +8,6 @@ import (
 	"testing/synctest"
 
 	"github.com/aws/aws-sdk-go-v2/service/cloudformation"
-	"github.com/aws/aws-sdk-go-v2/service/cloudformation/types"
 
 	"github.com/asteroid-computing/aws-cdk-toolkit/cdkerr"
 	"github.com/asteroid-computing/aws-cdk-toolkit/cloudassembly"
@@ -83,12 +82,11 @@ func TestBootstrap(t *testing.T) {
 		})
 	})
 	t.Run("an up-to-date stack is a no-op", func(t *testing.T) {
-		tk, m, msgs := fakeBootstrap(t)
+		tk, _, msgs := fakeBootstrap(t)
 		synctest.Test(t, func(t *testing.T) {
 			if _, err := tk.Bootstrap(t.Context(), mustEnvironments(t, bootstrapEnv), withPolicies()); err != nil {
 				t.Fatal(err)
 			}
-			m.OverrideNextChangeSetChanges([]types.Change{})
 			r, err := tk.Bootstrap(t.Context(), mustEnvironments(t, bootstrapEnv), withPolicies())
 			if err != nil {
 				t.Fatal(err)

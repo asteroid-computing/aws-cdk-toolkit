@@ -1137,6 +1137,65 @@ func TestModelFixes(t *testing.T) {
 	})
 }
 
+// The extensions G.2-D6 made, for direct deployment.
+func TestDirectDeploymentExtensions(t *testing.T) {
+	param := func(k, v string) types.Parameter {
+		return types.Parameter{ParameterKey: aws.String(k), ParameterValue: aws.String(v)}
+	}
+	previous := types.Parameter{ParameterKey: aws.String("P"), UsePreviousValue: aws.Bool(true)}
+	t.Run("an update with only a template URL counts as a change", func(t *testing.T) {
+		run(t, func(t *testing.T, m *awsfake.CloudFormation, cfn *cloudformation.Client) {
+			createStack(t, cfn, "S", templateWithResource)
+			if _, err := cfn.UpdateStack(t.Context(), &cloudformation.UpdateStackInput{StackName: aws.String("S"), TemplateURL: aws.String("https://bucket.s3.amazonaws.com/t.json")}); err != nil {
+				t.Fatalf("UpdateStack() = %v, want it to go ahead", err)
+			}
+			flush()
+			wantStatus(t, cfn, "S", types.StackStatusUpdateComplete)
+		})
+	})
+	t.Run("an update keeping a parameter's previous value changes nothing", func(t *testing.T) {
+		run(t, func(t *testing.T, m *awsfake.CloudFormation, cfn *cloudformation.Client) {
+			m.CreateStackSync(awsfake.StackSetup{Name: "S", TemplateBody: templateWithResource, Parameters: []types.Parameter{param("P", "v")}})
+			_, err := cfn.UpdateStack(t.Context(), &cloudformation.UpdateStackInput{StackName: aws.String("S"), TemplateBody: aws.String(templateWithResource), Parameters: []types.Parameter{previous}})
+			wantAPIError(t, err, "ValidationError", "No updates are to be performed")
+		})
+	})
+	t.Run("an update keeping a parameter's previous value applies the value", func(t *testing.T) {
+		run(t, func(t *testing.T, m *awsfake.CloudFormation, cfn *cloudformation.Client) {
+			m.CreateStackSync(awsfake.StackSetup{Name: "S", TemplateBody: templateWithResource, Parameters: []types.Parameter{param("P", "v")}})
+			if _, err := cfn.UpdateStack(t.Context(), &cloudformation.UpdateStackInput{StackName: aws.String("S"), TemplateBody: aws.String(templateWithTwoResources), Parameters: []types.Parameter{previous}}); err != nil {
+				t.Fatal(err)
+			}
+			flush()
+			if got := describeStack(t, cfn, "S").Parameters; len(got) != 1 || aws.ToString(got[0].ParameterValue) != "v" || got[0].UsePreviousValue != nil {
+				t.Errorf("parameters = %+v, want P=v", got)
+			}
+		})
+	})
+	t.Run("a change set keeping a parameter's previous value has no changes", func(t *testing.T) {
+		run(t, func(t *testing.T, m *awsfake.CloudFormation, cfn *cloudformation.Client) {
+			m.CreateStackSync(awsfake.StackSetup{Name: "S", TemplateBody: templateWithResource, Parameters: []types.Parameter{param("P", "v")}})
+			createChangeSet(t, cfn, &cloudformation.CreateChangeSetInput{StackName: aws.String("S"), ChangeSetName: aws.String("CS"), TemplateBody: aws.String(templateWithResource), Parameters: []types.Parameter{previous}})
+			flush()
+			if got := describeChangeSet(t, cfn, "S", "CS"); got.Status != types.ChangeSetStatusFailed {
+				t.Errorf("change set status = %s, want FAILED for no changes", got.Status)
+			}
+		})
+	})
+	for _, status := range []string{"CREATE_FAILED", "UPDATE_FAILED"} {
+		t.Run("a "+status+" stack is updated only with rollback disabled", func(t *testing.T) {
+			run(t, func(t *testing.T, m *awsfake.CloudFormation, cfn *cloudformation.Client) {
+				m.CreateStackSync(awsfake.StackSetup{Name: "S", Status: status, TemplateBody: templateWithResource})
+				_, err := cfn.UpdateStack(t.Context(), &cloudformation.UpdateStackInput{StackName: aws.String("S"), TemplateBody: aws.String(templateWithTwoResources)})
+				wantAPIError(t, err, "ValidationError", status+" state and can not be updated")
+				if _, err := cfn.UpdateStack(t.Context(), &cloudformation.UpdateStackInput{StackName: aws.String("S"), TemplateBody: aws.String(templateWithTwoResources), DisableRollback: aws.Bool(true)}); err != nil {
+					t.Errorf("UpdateStack() with rollback disabled = %v, want it to go ahead", err)
+				}
+			})
+		})
+	}
+}
+
 func TestHandle(t *testing.T) {
 	t.Run("a handler answers an operation", func(t *testing.T) {
 		f := awsfake.New(t)

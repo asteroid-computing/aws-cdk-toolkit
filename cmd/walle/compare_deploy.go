@@ -13,11 +13,14 @@ import (
 	"github.com/asteroid-computing/aws-cdk-toolkit/cmd/walle/internal/upstream"
 )
 
-// compareDeployCmd deploys a stack without assets with change sets that one tool prepares and the other executes, both ways, against a real account: G.1's interoperability check, which replaces its sandbox suite (G.1-D11).
+// compareDeployCmd checks the toolkit's deployments against a real account, beside the CLI's: G.1's interoperability check, which replaces its sandbox suite (G.1-D11), and G.2's checks of direct deployment (G.2-D6).
 //
-// First the toolkit prepares a change set that creates the stack and the CLI executes it, with --method=execute-change-set; then the CLI prepares one that updates it, with --method=prepare-change-set, and the toolkit executes it.
-// After each, the stack must be in the status the deployment leaves it in, with the resources its template declares.
-// The stack is named walle-compare-deploy-<random>, holds only wait condition handles, which cost nothing, and is deleted at the end, whatever happened.
+// First the toolkit prepares a change set that creates a stack and the CLI executes it, with --method=execute-change-set; then the CLI prepares one that updates it, with --method=prepare-change-set, and the toolkit executes it.
+//
+// Then a second stack is deployed directly: an empty REVIEW_IN_PROGRESS stack, which the CLI's direct deployment fails on, is replaced (G.2-D3); the stack is created, redeployed as a no-op, and updated; an update that fails with rollback disabled leaves it UPDATE_FAILED, which the CLI's direct deployment, with rollback, fails on, and the toolkit's says needs a rollback first (G.2-D2); and an update with rollback disabled then deploys.
+//
+// After each step, the stack must be in the status the deployment leaves it in, with the resources its template declares.
+// The stacks are named walle-compare-deploy-<random> and walle-compare-direct-<random>, hold only wait conditions and their handles, which cost nothing, and are deleted at the end, whatever happened.
 type compareDeployCmd struct {
 	Profile string `help:"AWS profile to use; empty means the default credentials, which may come from instance metadata."`
 	Region  string `help:"AWS region to use; empty means AWS_REGION or AWS_DEFAULT_REGION, one of which must then be set."`
@@ -40,6 +43,7 @@ func (c *compareDeployCmd) Run(r *repo) (err error) {
 	suffix := make([]byte, 4)
 	rand.Read(suffix)
 	stack := "walle-compare-deploy-" + hex.EncodeToString(suffix)
+	directStack := "walle-compare-direct-" + hex.EncodeToString(suffix)
 
 	deploycheck := func(args ...string) (string, error) {
 		flags := []string{"run", "./internal/tools/deploycheck", "-region", region}
@@ -56,11 +60,18 @@ func (c *compareDeployCmd) Run(r *repo) (err error) {
 		}
 		return string(out), nil
 	}
-	cli := func(dir string, args ...string) error {
-		fmt.Fprintf(os.Stderr, "==> cdk %s deploy %v\n", upstream.CLIVersion, args)
+	cli := func(dir, stack string, args ...string) error {
+		fmt.Fprintf(os.Stderr, "==> cdk %s deploy %s %v\n", upstream.CLIVersion, stack, args)
 		return runEnv(work, env, cdk, append([]string{"deploy", stack, "--app", dir, "--require-approval", "never", "--no-notices"}, args...)...)
 	}
-	want := func(dir, status string, resources ...string) error {
+	cliFails := func(dir, stack string, args ...string) error {
+		if err := cli(dir, stack, args...); err == nil {
+			return fmt.Errorf("cdk deploy %s %v succeeded, want it to fail", stack, args)
+		}
+		fmt.Fprintln(os.Stderr, "==> cdk failed, as it should")
+		return nil
+	}
+	want := func(dir, stack, status string, resources ...string) error {
 		out, err := deploycheck("status", dir, stack)
 		if err != nil {
 			return err
@@ -86,49 +97,147 @@ func (c *compareDeployCmd) Run(r *repo) (err error) {
 	if err != nil {
 		return err
 	}
-	defer func() {
-		fmt.Fprintf(os.Stderr, "==> deleting stack %s\n", stack)
-		if _, derr := deploycheck("destroy", first, stack); derr != nil {
-			err = fmt.Errorf("%w; and deleting stack %s failed, so delete it yourself: %v", err, stack, derr)
-		}
-	}()
+	directFirst, err := writeDeployAssembly(work, "direct-first", directStack, "First")
+	if err != nil {
+		return err
+	}
+	// Each stack is deleted through an assembly that holds it, since deploycheck finds a stack by name in its assembly.
+	for s, dir := range map[string]string{stack: first, directStack: directFirst} {
+		defer func() {
+			fmt.Fprintf(os.Stderr, "==> deleting stack %s\n", s)
+			if _, derr := deploycheck("destroy", dir, s); derr != nil {
+				err = fmt.Errorf("%w; and deleting stack %s failed, so delete it yourself: %v", err, s, derr)
+			}
+		}()
+	}
 
 	fmt.Fprintf(os.Stderr, "==> toolkit prepares, in %s\n", region)
 	if _, err := deploycheck("prepare", first, stack, "walle-toolkit-prepared"); err != nil {
 		return err
 	}
-	if err := cli(first, "--method=execute-change-set", "--change-set-name", "walle-toolkit-prepared"); err != nil {
+	if err := cli(first, stack, "--method=execute-change-set", "--change-set-name", "walle-toolkit-prepared"); err != nil {
 		return err
 	}
-	if err := want(first, "CREATE_COMPLETE", "First"); err != nil {
+	if err := want(first, stack, "CREATE_COMPLETE", "First"); err != nil {
 		return err
 	}
 
-	if err := cli(second, "--method=prepare-change-set", "--change-set-name", "walle-cli-prepared"); err != nil {
+	if err := cli(second, stack, "--method=prepare-change-set", "--change-set-name", "walle-cli-prepared"); err != nil {
 		return err
 	}
 	fmt.Fprintln(os.Stderr, "==> toolkit executes")
 	if _, err := deploycheck("execute", second, stack, "walle-cli-prepared"); err != nil {
 		return err
 	}
-	if err := want(second, "UPDATE_COMPLETE", "First", "Second"); err != nil {
+	if err := want(second, stack, "UPDATE_COMPLETE", "First", "Second"); err != nil {
 		return err
 	}
 	fmt.Fprintln(os.Stderr, "walle: change sets prepared by either tool deploy with the other")
+
+	if err := c.direct(work, directStack, directFirst, deploycheck, cli, cliFails, want); err != nil {
+		return err
+	}
+	fmt.Fprintln(os.Stderr, "walle: direct deployments behave as G.2 says")
 	return nil
+}
+
+// direct runs the direct-deployment steps on stack (G.2-D6).
+// first is the assembly of the stack with one resource, which Run deletes the stack through.
+func (c *compareDeployCmd) direct(work, stack, first string, deploycheck func(...string) (string, error), cli, cliFails func(string, string, ...string) error, want func(string, string, string, ...string) error) error {
+	second, err := writeDeployAssembly(work, "direct-second", stack, "First", "Second")
+	if err != nil {
+		return err
+	}
+	failing, err := writeDeployTemplate(work, "direct-failing", stack, map[string]any{
+		"First":  map[string]any{"Type": "AWS::CloudFormation::WaitConditionHandle"},
+		"Second": map[string]any{"Type": "AWS::CloudFormation::WaitConditionHandle"},
+		// Never signalled, so it fails once its timeout of a second is up.
+		"Wait": map[string]any{"Type": "AWS::CloudFormation::WaitCondition", "Properties": map[string]any{"Handle": map[string]string{"Ref": "Second"}, "Timeout": "1"}},
+	})
+	if err != nil {
+		return err
+	}
+	direct := func(dir, result string, flags ...string) error {
+		out, err := deploycheck(append(flags, "direct", dir, stack)...)
+		if err != nil {
+			return err
+		}
+		var got struct {
+			Result string `json:"result"`
+		}
+		if err := json.Unmarshal([]byte(out), &got); err != nil {
+			return fmt.Errorf("deploycheck direct: %w", err)
+		}
+		if got.Result != result {
+			return fmt.Errorf("direct deployment of %s was %s, want %s", stack, got.Result, result)
+		}
+		return nil
+	}
+
+	fmt.Fprintln(os.Stderr, "==> an empty REVIEW_IN_PROGRESS stack (G.2-D3)")
+	if _, err := deploycheck("prepare", first, stack, "walle-shell"); err != nil {
+		return err
+	}
+	if _, err := deploycheck("delete-change-set", first, stack, "walle-shell"); err != nil {
+		return err
+	}
+	if err := cliFails(first, stack, "--method=direct"); err != nil {
+		return err
+	}
+	if err := direct(first, "deployed"); err != nil {
+		return err
+	}
+	if err := want(first, stack, "CREATE_COMPLETE", "First"); err != nil {
+		return err
+	}
+
+	fmt.Fprintln(os.Stderr, "==> a no-op and an update")
+	if err := direct(first, "no-op"); err != nil {
+		return err
+	}
+	if err := direct(second, "deployed"); err != nil {
+		return err
+	}
+	if err := want(second, stack, "UPDATE_COMPLETE", "First", "Second"); err != nil {
+		return err
+	}
+
+	fmt.Fprintln(os.Stderr, "==> a stack paused in UPDATE_FAILED (G.2-D2)")
+	if _, err := deploycheck("-no-rollback", "direct", failing, stack); err == nil {
+		return fmt.Errorf("direct deployment of %s's failing template succeeded, want it to fail", stack)
+	}
+	if err := want(failing, stack, "UPDATE_FAILED", "First", "Second", "Wait"); err != nil {
+		return err
+	}
+	if err := cliFails(second, stack, "--method=direct"); err != nil {
+		return err
+	}
+	if err := direct(second, "needs-rollback-first"); err != nil {
+		return err
+	}
+	if err := direct(second, "deployed", "-no-rollback"); err != nil {
+		return err
+	}
+	return want(second, stack, "UPDATE_COMPLETE", "First", "Second")
 }
 
 // writeDeployAssembly writes, in the directory name under work, an assembly with one environment-agnostic stack, named stack, that holds a wait condition handle for each of resources, and returns the directory.
 func writeDeployAssembly(work, name, stack string, resources ...string) (string, error) {
-	dir := filepath.Join(work, name)
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return "", err
-	}
 	res := map[string]any{}
 	for _, r := range resources {
 		res[r] = map[string]string{"Type": "AWS::CloudFormation::WaitConditionHandle"}
 	}
-	template, err := json.Marshal(map[string]any{"Resources": res})
+	return writeDeployTemplate(work, name, stack, res)
+}
+
+// writeDeployTemplate writes, in the directory name under work, an assembly with one environment-agnostic stack, named stack, whose template holds resources, and returns the directory.
+func writeDeployTemplate(work, name, stack string, resources map[string]any) (string, error) {
+	dir := filepath.Join(work, name)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return "", err
+	}
+	// Sorted, so that the template lists its resources in the order want compares them in.
+	template, err := json.Marshal(map[string]any{"Resources": resources}, json.Deterministic(true))
 	if err != nil {
 		return "", err
 	}
