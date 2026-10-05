@@ -2,6 +2,7 @@
 //
 // A [Graph] holds [Node] values and the dependencies between them; [Build] makes the graph for deploying stacks and publishing their assets, which the deploy and publish-assets actions share; [Run] runs a graph with an [Actions] value per kind of node and returns the stack actions' results.
 // The destroy action's graph is built from the stacks alone (G.8).
+// [Graph.RemovePublished] prunes the asset publishes already done, and the builds left unused, before a run, as deploy and publish-assets do unless forced (I.2).
 //
 // # Design
 //
