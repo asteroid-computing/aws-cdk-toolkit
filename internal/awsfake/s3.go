@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"time"
 )
 
 // The fake recognizes S3's REST-XML calls, path style, as the SDK sends them, by method and query (Epic H's EH-4).
@@ -38,6 +39,12 @@ func s3Call(r *http.Request) (string, url.Values) {
 		op = "CreateMultipartUpload"
 	case r.Method == http.MethodPost && q.Has("uploadId"):
 		op = "CompleteMultipartUpload"
+	case r.Method == http.MethodGet && key != "" && q.Has("tagging"):
+		op = "GetObjectTagging"
+	case r.Method == http.MethodPut && key != "" && q.Has("tagging"):
+		op = "PutObjectTagging"
+	case r.Method == http.MethodDelete && key != "" && q.Has("tagging"):
+		op = "DeleteObjectTagging"
 	default:
 		op = "S3 " + r.Method
 	}
@@ -64,21 +71,66 @@ type S3Object struct {
 
 	// Size is the object's size; nil leaves it out, as upstream's tests sometimes do.
 	Size *int64
+
+	// LastModified is when the object was last written; nil leaves it out.
+	LastModified *time.Time
 }
 
 // ListObjectsV2Response returns the body of a ListObjectsV2 answer listing objects.
 func ListObjectsV2Response(objects ...S3Object) string {
+	return ListObjectsV2Page("", objects...)
+}
+
+// ListObjectsV2Page returns the body of a ListObjectsV2 answer listing objects as one page of several when next, the next page's continuation token, isn't empty.
+func ListObjectsV2Page(next string, objects ...S3Object) string {
 	type content struct {
-		Key  string
-		Size *int64 `xml:",omitempty"`
+		Key          string
+		Size         *int64 `xml:",omitempty"`
+		LastModified string `xml:",omitempty"`
 	}
 	out := struct {
-		XMLName  xml.Name `xml:"ListBucketResult"`
-		KeyCount int
-		Contents []content
-	}{KeyCount: len(objects)}
+		XMLName               xml.Name `xml:"ListBucketResult"`
+		KeyCount              int
+		IsTruncated           bool
+		NextContinuationToken string `xml:",omitempty"`
+		Contents              []content
+	}{KeyCount: len(objects), IsTruncated: next != "", NextContinuationToken: next}
 	for _, o := range objects {
-		out.Contents = append(out.Contents, content(o))
+		c := content{Key: o.Key, Size: o.Size}
+		if o.LastModified != nil {
+			c.LastModified = o.LastModified.UTC().Format("2006-01-02T15:04:05.000Z")
+		}
+		out.Contents = append(out.Contents, c)
 	}
 	return XMLBody(out)
+}
+
+// S3Tag is one of an object's tags.
+type S3Tag struct {
+	Key   string
+	Value string
+}
+
+// s3Tagging is an object's tag set as XML, in a GetObjectTagging answer and a PutObjectTagging request alike.
+type s3Tagging struct {
+	XMLName xml.Name `xml:"Tagging"`
+	TagSet  struct {
+		Tag []S3Tag
+	}
+}
+
+// GetObjectTaggingResponse returns the body of a GetObjectTagging answer giving an object's tags.
+func GetObjectTaggingResponse(tags ...S3Tag) string {
+	var out s3Tagging
+	out.TagSet.Tag = tags
+	return XMLBody(out)
+}
+
+// S3TagSet returns the tag set a PutObjectTagging call's body holds, in its order.
+func S3TagSet(body string) ([]S3Tag, error) {
+	var in s3Tagging
+	if err := xml.Unmarshal([]byte(body), &in); err != nil {
+		return nil, err
+	}
+	return in.TagSet.Tag, nil
 }

@@ -1,0 +1,54 @@
+// Package gc finds the assets in an environment's bootstrap bucket and repository that no live stack refers to, and reports or tags them, with the CDK CLI's tags, so that both tools can collect the same environment: toolkit-lib's GarbageCollector, which the CLI's cdk gc runs (M.3).
+//
+// This is part 1 of M.3, which changes nothing but tags: the print and tag actions (M.3-D1).
+// Part 2 adds the actions that delete, delete-tagged and full, the confirmation, CDK_TOOLKIT_I9210, and the public action that runs [Collect] in each environment.
+//
+// # Safety rules
+//
+// What part 2 deletes is decided here, so these mirror upstream's exactly:
+//
+//   - The active set is the text of every stack ListStacks gives, by ID, except those in CREATE_FAILED, DELETE_COMPLETE, DELETE_IN_PROGRESS, DELETE_FAILED and REVIEW_IN_PROGRESS: its template body, as GetTemplate returns it, followed by GetTemplateSummary's parameters as JSON.stringify writes the JavaScript SDK's, "undefined" when the response has none.
+//     A stack is left out only when its BootstrapVersion parameter's default has exactly four "/"-separated parts, /cdk-bootstrap/<qualifier>/version, the third not the toolkit stack's Qualifier parameter, and the toolkit stack has one.
+//     Texts are only added during a run, never removed.
+//   - An object is in use when its key up to its first "." is in any active text, so a key starting with "." is in use whenever there is a live stack; an image is in use when any of its tags is.
+//     Images without tags are never listed, so never touched.
+//   - A batch holds at least 1,000 assets, listed a page at a time, of those last modified, or pushed, strictly before the pass's start less the created buffer; one with no time counts as modified at the start, so never old enough.
+//   - With no rollback buffer, or a negative one, no tag is read or written.
+//     With one, an object's tags are read, and the isolated are tagged when they have no isolated tag, the assets in use untagged when they have one, and an isolated asset whose tag is strictly older than the start less the buffer is one part 2 may delete.
+//   - The S3 tag is aws-cdk:isolated, matched by key, its value the pass's start in milliseconds, in decimal, the same for every object it tags.
+//     The ECR tag is <n>-aws-cdk.isolated-<ms>, n the image's index among the batch's images to tag and ms the time it is tagged, since ':' isn't valid in an ECR tag; it is found as any tag containing aws-cdk.isolated, and its time is its fourth "-"-separated field.
+//   - A tag's time is its value converted as JavaScript's Number converts it, and compared as a Date: truncated to a whole millisecond, and never older than anything when it is empty or isn't a valid Date, beyond 8.64e15 milliseconds either side of the epoch; a value of white space converts to 0, the epoch, as upstream's does.
+//     A cutoff is a Date too, so a fractional one is truncated.
+//   - A day is 86,400,000 milliseconds.
+//
+// The JavaScript these rules are written in is copied from the port's cfntemplate.StringToNumber, which is on another stack, and Date's TimeClip; see js.go.
+//
+// # Behaviour
+//
+// [Collect] reads the toolkit stack's Qualifier, reads every live stack, then refreshes the active set in the background, 5 minutes after the start and then every 5 minutes, or at once after a refresh that took longer; before each batch it waits for a refresh when the last is more than 10 minutes old, and fails with StackRefreshTimeout if none lands within 10 minutes.
+// The objects come first, then the images, as opts.Type says.
+// Each pass reports its progress every second, and once more when it ends, in upstream's words, without colour.
+// Every call is made one at a time, as upstream's loops await each call before the next (M.3-D11).
+//
+// Tagging an image puts its manifest again with the new tag; an access-denied error fails the collection, and any other is a debug message, the image tagged on a later run.
+// Untagging an image is BatchDeleteImage naming the isolated tag, which removes that tag; ECR deletes an image whose last tag goes, but an image in use has another tag, unless its isolated tag is itself the only one of its tags a stack names.
+// Untagging an object deletes its tag set and puts back the other tags.
+//
+// Where the port differs from upstream, for its own rules:
+//
+//   - stopping the background refresh cancels a refresh in progress and waits for it, so that no goroutine outlives the collection and no call is made after it returns, where upstream's carries on (G.10);
+//   - a cancelled collection stops before its next call, and its error keeps ctx's error, which upstream's message-only errors would lose (G.10);
+//   - a progress report the host fails is returned when the pass ends, as the port's hosts fail an action, where upstream doesn't wait for it;
+//   - the toolkit stack is looked up once, through [bootstrap.Registry], where upstream looks it up for each of its three outputs.
+//
+// One difference comes from the Go SDK and is not settled: an image's push time, which ECR gives in fractional seconds, is read to the millisecond by truncation, where the JavaScript SDK rounds, so it may be a millisecond earlier.
+//
+// Upstream behaviours that are mirrored while their fixes wait for review, each in one function that names its decision:
+//
+//   - negative buffers are accepted: a negative rollback buffer means none, and a negative created buffer protects nothing (M.3-D4, on [Options]);
+//   - errors keep only their text: a pass's error is stringified as S3GarbageCollectionFailed or EcrGarbageCollectionFailed and then as GarbageCollectionFailed, and a failed first read as StackRefreshFailed (M.3-D5, stringified);
+//   - tagging an object replaces its tag set with the isolated tag (M.3-D7, isolatedTagSet);
+//   - a failed background refresh is dropped and refreshing stops, so the next batch's wait times out after 10 minutes (M.3-D8, dropRefreshError).
+//
+// Also mirrored, and new upstream defects to raise: a ListImages page with no image IDs but a next token repeats forever, until the context ends, as upstream's loop doesn't advance its token; and a pass counts every image it tried to tag as tagged, its failures included.
+package gc
