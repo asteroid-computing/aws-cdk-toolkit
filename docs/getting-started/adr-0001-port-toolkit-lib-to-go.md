@@ -141,6 +141,38 @@ Decided so far:
   - Two selected stacks with one name fail the deploy action before anything is deployed, when an outputs file is asked for; upstream writes the outputs of whichever finished last (G.11-D6, #57).
   - One asset's failed build or publish fails only its own work; upstream's publisher keeps every failure it has had, so that one failure fails every later build and publish of the same manifest (EH-5, #61).
   - The 50 KiB limit on a template passed inline is measured in bytes, as CloudFormation measures it, not in UTF-16 code units, so a template with enough text outside ASCII is uploaded rather than rejected (F.3-D2, #44).
+  - A file asset with several destinations is packaged once, its zip made or its command run a single time for all of them; upstream packages it for each destination, concurrently, racing to rename into one cache file and running an executable twice (H.2-D4, #63).
+  - Where cross-account publishing is forbidden, an object in a bucket another account owns isn't taken as published, so the publish runs and refuses the bucket; upstream's existence check reads no owner, so a moved bucket that holds the key prunes the publish and the stack deploys from another account's object (H.2-D5, #63).
+  - A bucket whose default encryption is aws:kms:dsse gets an aws:kms:dsse encryption header on upload; upstream recognizes only AES256 and aws:kms, so a policy that requires the header denies the upload (H.2-D6, #63).
+  - A publish event names the asset it is about, its percentage is that entry's own progress, 0 until it finishes and 100 when it succeeds or fails, and its prefix is its own stack's name; upstream never sets the asset, counts builds and publishes against one total, so that it passes 100%, and takes the prefix from the first stack (H.2-D8, #63).
+  - Container images log in to each ECR registry once per action, for builds and publishes alike, and a failed login is tried again; upstream logs in once per stack's asset manifest, so a three-stack app logs in to one registry three times, its publishers racing (H.3-D3, #64).
+  - A container image's build always leaves a local image, and each destination's publish tags and pushes it; upstream's build does nothing when its own destination has the image, so on a fresh machine a second destination that lacks it finds no image to push (H.3-D4, #64).
+  - An executable image source's command line and stderr reach the host as CDK_TOOLKIT_I5271, and a command that prints no image name, or more than one line, fails saying so; upstream shows neither and passes the output to docker tag, which fails obscurely (H.3-D5, #64).
+  - Build messages keep their text, an executable's command reads as a command line, and a missing repository's error names the stack environment's account; upstream's build messages are the event's type, and its error names the base credentials' account (H.3-D9, #64).
+  - Every message of the rollback inside a deploy carries the deploy action; upstream's carry rollback, the monitor's included, which only a host that filters by action notices (K.3-D8, #82).
+  - A stack's span ends when the stack fails too, in deploy, rollback, destroy and bootstrap, and so do drift's span and an asset's build and publish spans; upstream ends them only on success, so a host timing them waits for an end that never comes (K.3-D10, #82).
+  - Drift detection reads every page of a stack's drift records; upstream reads the first only, so on a stack with more resources than a page holds the rest are reported unchecked and their drift is never seen (K.5-D1, #84).
+  - A stack's drift detection error names the stack; upstream's doesn't say which stack failed (K.5-D6, #84).
+  - Garbage collection's tagging of an isolated S3 object keeps the object's other tags; upstream replaces its tag set with the isolated tag, though untagging keeps them (M.3-D7, #95).
+    An object that has S3's limit of 10 tags already is left untagged, with a warning, so it is never marked or deleted, and the pass goes on.
+  - An isolated tag whose time is blank counts as no tag, so the asset is tagged again with the current time and gets the whole buffer; upstream reads a value of white space as 1970, old enough to delete, and never tags again an asset whose tag is empty (M.3-D13, #95).
+  - An empty ListImages page with a next token follows the token; upstream's loop asks for the same page again until the context ends (M.3-D14, #95).
+  - Only the images whose tagging succeeded are counted as tagged; upstream counts its failures too (M.3-D15, #95).
+  - Orphan refuses a stack whose creation failed, ROLLBACK_COMPLETE or ROLLBACK_FAILED, before anything changes, since there is nothing to orphan; upstream's first step deletes it and creates it afresh from the deployed template, orphaning new resources while the originals are gone or untouched (M.5-D4, #97).
+  - The diff compares a string and a number as numbers, and never two strings, nor a string and null, a boolean or a list; upstream's rule makes "1.10" equal "1.1" and "0" equal false, so cdk diff hides a real change (J.2-D4, #72).
+  - The diff splits a short-form Fn::GetAtt at its first dot, as the long form has it; upstream splits at every dot, so the two forms of one attribute differ, and a property can be reported as replaced (J.2-D6, #72).
+  - Removing a resource's Metadata leaves the diff without a metadata difference; upstream's change-set overlay throws, so cdk diff and the approval of a change-set deploy fail (J.3-D3, #73).
+  - The security tables sort on their cells' text, whether or not colour is on; upstream sorts the coloured cells, so with colour every removal comes before every addition (J.4-D6, #74).
+  - A policy statement whose effect is unknown, such as one inside an Fn::If, counts as broadening, added or removed; upstream doesn't count an added one as broadening, so the default approval level doesn't stop for it (J.4-D7, #74).
+  - The diff's table rows are coloured after they are sorted, so their order is the same with colour on or off; upstream sorts the coloured rows (J.5-D9, #75).
+  - The docker credential helper decodes an ECR token as strict base64, so a token that isn't valid base64 fails; upstream decodes what it can and ignores the rest (H.4 part 1, #65).
+  - The docker credential helper falls back to $HOME when the user isn't in the user database, as in a container run under an arbitrary user ID; upstream throws before it reads the credentials file (H.4 part 1, #65).
+- **To fix, decided and not yet built:**
+  - Import's stripped template is a copy, so the deploy that follows it, and its approval's diff, see the synthesized template with its Outputs and metadata; upstream strips the artifact's cached template, so a stack whose template isn't published as an asset never gets them (G.13-D5, #59).
+  - The resource migration message, CDK_TOOLKIT_I5002, has no stray quotes; upstream's text wraps its quoted string in single quotes (G.13-D6, #59).
+  - A log line, CDK_TOOLKIT_I5033, gives its time as 15:04:05, as stack events do (G.4-D7); upstream's form depends on the machine's locale (G.14-D7, #60).
+  - The diff formatter computes each nested stack's diff once per node of the tree; upstream caches diffs by name, so two new nested stacks with one logical ID under different parents share the first one's diff (J.6-D3, #76).
+  - The diff's change set is cleaned up as a deployment's is, deleting a REVIEW_IN_PROGRESS stack only when no change sets are left on it; upstream deletes the stack whenever it didn't count as existing, taking with it change sets someone prepared (J.6-D7, #76).
 
 ## Consequences
 
