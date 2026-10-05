@@ -28,6 +28,8 @@ type Toolkit struct {
 	toolkitStackName string
 	notices          *Notices // nil records nothing
 
+	contextPlugins map[string]contextprovider.Provider
+
 	mu       sync.Mutex
 	provider *awsauth.Provider // the AWS access, once an action has needed it
 }
@@ -60,6 +62,10 @@ type Options struct {
 	// An outdated environment is recorded before its check fails.
 	// The actions that check bootstrap versions, deploy and rollback, record into it as they arrive (K.3).
 	Notices *Notices
+
+	// ContextProviderPlugins answer the context lookups an app makes with provider "plugin", by the plugin name the query gives; see [ContextProviderPlugin].
+	// The toolkit keeps a copy of the map for its life.
+	ContextProviderPlugins map[string]ContextProviderPlugin
 }
 
 // MinimumSeverity is the least severe finding that fails an action: upstream's MinimumSeverity.
@@ -107,7 +113,7 @@ type AWSOptions struct {
 // New returns a toolkit with the given options.
 // It does no I/O.
 //
-// It fails with a [cdkerr.Error] of Kind [cdkerr.KindToolkit] when an option has an unknown value.
+// It fails with a [cdkerr.Error] of Kind [cdkerr.KindToolkit] when an option has an unknown value, and with Code "InvalidContextProvider" when a context-provider plugin is nil.
 func New(opts Options) (*Toolkit, error) {
 	host := opts.Host
 	if host == nil {
@@ -123,12 +129,17 @@ func New(opts Options) (*Toolkit, error) {
 	default:
 		return nil, &cdkerr.Error{Kind: cdkerr.KindToolkit, Msg: fmt.Sprintf("unknown AssemblyFailureAt %q", opts.AssemblyFailureAt)}
 	}
+	plugins, err := adaptContextPlugins(opts.ContextProviderPlugins)
+	if err != nil {
+		return nil, err
+	}
 	return &Toolkit{
 		host:             textHost{host: host, noEmojis: opts.NoEmojis, noColor: opts.NoColor},
 		aws:              opts.AWS,
 		failAt:           failAt,
 		toolkitStackName: opts.ToolkitStackName,
 		notices:          opts.Notices,
+		contextPlugins:   plugins,
 	}, nil
 }
 
@@ -140,7 +151,7 @@ func (t *Toolkit) services(action iohost.Action) services {
 	}
 	return services{
 		io:        io,
-		providers: contextprovider.Options{Providers: contextprovider.Builtin(), AWS: lazyLookups(aws)},
+		providers: contextprovider.Options{Providers: contextprovider.Builtin(), Plugins: t.contextPlugins, AWS: lazyLookups(aws)},
 		aws:       aws,
 	}
 }

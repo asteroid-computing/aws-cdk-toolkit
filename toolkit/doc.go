@@ -10,7 +10,9 @@
 // The toolkit reaches AWS only when an action needs it, such as to give a CDK app its default account or to look up context, and then keeps that access for its life.
 //
 // Upstream's other toolkit options arrive with the actions that use them.
-// Its plugin host is not ported: credential plugins are Go values in [AWSOptions.CredentialPlugins], and context-provider plugins will be an option of their own.
+// Its plugin host is not ported, because a Go program links its plugins rather than loading them by name.
+// Credential plugins are Go values in [AWSOptions.CredentialPlugins].
+// Context-provider plugins, which answer the lookups an app makes with provider "plugin", are Go values in [Options.ContextProviderPlugins]; as upstream's do, they get no AWS credentials from the toolkit.
 // Neither is its list of unstable features: a feature still being settled says so in its documentation.
 //
 // # Ownership
