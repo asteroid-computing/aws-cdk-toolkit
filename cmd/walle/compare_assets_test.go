@@ -85,6 +85,64 @@ func TestWriteAssetsAssembly(t *testing.T) {
 	}
 }
 
+func TestWritePublishAssetsAssembly(t *testing.T) {
+	work := t.TempDir()
+	first, err := writePublishAssetsAssembly(work, "first", "run", "first")
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := writePublishAssetsAssembly(work, "second", "run", "second")
+	if err != nil {
+		t.Fatal(err)
+	}
+	read := func(dir, file string, v any) {
+		t.Helper()
+		b, err := os.ReadFile(filepath.Join(dir, file))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := json.Unmarshal(b, v, json.MatchCaseInsensitiveNames(true)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	type manifest struct {
+		Files map[string]struct {
+			Source struct {
+				Path string
+			}
+		}
+	}
+	ids := func(dir, stack string) []string {
+		var m manifest
+		read(dir, stack+".assets.json", &m)
+		var out []string
+		for id, f := range m.Files {
+			if _, err := os.Stat(filepath.Join(dir, f.Source.Path)); err != nil {
+				t.Errorf("%s's asset %s: %v", stack, id, err)
+			}
+			out = append(out, id)
+		}
+		return out
+	}
+	a1, a2 := ids(first, "walle-publish-assets-a"), ids(second, "walle-publish-assets-a")
+	b1, b2 := ids(first, "walle-publish-assets-b"), ids(second, "walle-publish-assets-b")
+	if len(a1) != 1 || len(b1) != 1 || len(a2) != 1 || len(b2) != 1 || a1[0] != a2[0] || b1[0] == b2[0] || a1[0] == b1[0] {
+		t.Errorf("assets a %q and %q, b %q and %q; want one each, a's unchanged and b's changed", a1, a2, b1, b2)
+	}
+	var assembly struct {
+		Artifacts map[string]struct {
+			Type         string
+			Dependencies []string
+		}
+	}
+	read(first, "manifest.json", &assembly)
+	for _, id := range []string{"walle-publish-assets-a", "walle-publish-assets-b"} {
+		if a := assembly.Artifacts[id]; a.Type != "aws:cloudformation:stack" || len(a.Dependencies) != 1 || a.Dependencies[0] != id+".assets" {
+			t.Errorf("stack artifact %s = %+v", id, a)
+		}
+	}
+}
+
 func TestSameZipEntries(t *testing.T) {
 	dir := t.TempDir()
 	write := func(name string, entries ...[2]string) string {

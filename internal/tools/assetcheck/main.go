@@ -11,7 +11,8 @@
 //   - versions <assembly dir>: print how many versions of each file asset's object its bucket holds, as JSON: {"<asset ID>:<destination ID>": n, ...};
 //   - pushed <assembly dir>: print when each container image asset's image was pushed to its repository, or "" when it wasn't, as JSON: {"<asset ID>:<destination ID>": "<RFC 3339 time>", ...};
 //   - delete <assembly dir>: delete every version of each file asset's object, and each container image asset's image;
-//   - zip <directory> <file>: zip the directory into the file, as the toolkit zips a directory asset.
+//   - zip <directory> <file>: zip the directory into the file, as the toolkit zips a directory asset;
+//   - publish-assets <assembly dir>: publish the assets of the assembly's stacks with the toolkit's PublishAssets action, as cdk publish-assets does, and print the assets it published, as JSON: {"published": ["<asset ID>:<destination ID>", ...]} (H.5-D6).
 package main
 
 import (
@@ -39,9 +40,10 @@ import (
 	"github.com/asteroid-computing/aws-cdk-toolkit/internal/workgraph"
 	"github.com/asteroid-computing/aws-cdk-toolkit/iohost"
 	"github.com/asteroid-computing/aws-cdk-toolkit/iohost/console"
+	"github.com/asteroid-computing/aws-cdk-toolkit/toolkit"
 )
 
-const usage = "usage: assetcheck [-profile name] [-region name] [-v] <publish|is-published|versions|pushed|delete> <assembly dir> | zip <directory> <file>"
+const usage = "usage: assetcheck [-profile name] [-region name] [-v] <publish|is-published|versions|pushed|delete|publish-assets> <assembly dir> | zip <directory> <file>"
 
 func main() {
 	profile := flag.String("profile", "", "AWS profile to use")
@@ -72,6 +74,9 @@ func run(ctx context.Context, args []string, profile, region string, verbose boo
 	c := console.Default()
 	if verbose {
 		c.Level = iohost.LevelDebug
+	}
+	if args[0] == "publish-assets" {
+		return publishAssets(ctx, c, args[1], profile, region)
 	}
 	host := &countingHost{Host: c}
 	io := iohelper.New(host, iohost.ActionPublishAssets)
@@ -266,6 +271,25 @@ func pushed(ctx context.Context, access *awsauth.Access, e assets.Entry, del boo
 		return "", nil
 	}
 	return out.ImageDetails[0].ImagePushedAt.Format(time.RFC3339Nano), nil
+}
+
+// publishAssets publishes the assets of the assembly in dir with the toolkit's PublishAssets action, sending its messages to host, and prints the assets it published.
+func publishAssets(ctx context.Context, host iohost.Host, dir, profile, region string) error {
+	tk, err := toolkit.New(toolkit.Options{Host: host, AWS: toolkit.AWSOptions{Profile: profile, Region: region}})
+	if err != nil {
+		return err
+	}
+	res, err := tk.PublishAssets(ctx, toolkit.FromAssemblyDirectory(dir, toolkit.AssemblyDirectoryOptions{}), toolkit.PublishAssetsOptions{})
+	if err != nil {
+		return err
+	}
+	out := struct {
+		Published []string `json:"published"`
+	}{Published: []string{}}
+	for _, a := range res.Assets {
+		out.Published = append(out.Published, a.Identifier().String())
+	}
+	return printJSON(out)
 }
 
 // countingHost counts the upload events it is sent, and passes every message on.

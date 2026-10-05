@@ -534,14 +534,14 @@ var ToolkitI9400 = Code[any]{ID: "CDK_TOOLKIT_I9400", Level: LevelInfo, Descript
 // ToolkitI9401 is CDK_TOOLKIT_I9401: Publishing assets
 //
 // It is sent at info level.
-// Its payload is upstream's AssetsPayload, which is not ported yet, so Data is untyped.
-var ToolkitI9401 = Code[any]{ID: "CDK_TOOLKIT_I9401", Level: LevelInfo, Description: "Publishing assets"}
+// Its payload is [AssetsPayload].
+var ToolkitI9401 = Code[AssetsPayload]{ID: "CDK_TOOLKIT_I9401", Level: LevelInfo, Description: "Publishing assets"}
 
 // ToolkitI9402 is CDK_TOOLKIT_I9402: Publish assets results on success
 //
 // It is sent at result level.
-// Its payload is upstream's AssetsPayload, which is not ported yet, so Data is untyped.
-var ToolkitI9402 = Code[any]{ID: "CDK_TOOLKIT_I9402", Level: LevelResult, Description: "Publish assets results on success"}
+// Its payload is [AssetsPayload].
+var ToolkitI9402 = Code[AssetsPayload]{ID: "CDK_TOOLKIT_I9402", Level: LevelResult, Description: "Publish assets results on success"}
 
 // ToolkitI9500 is CDK_TOOLKIT_I9500: Stack diagnosis (no problems found)
 //

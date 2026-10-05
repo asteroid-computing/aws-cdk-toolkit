@@ -21,7 +21,8 @@ import (
 // It writes an assembly with one stack, walle-compare-assets-<random>, whose Python Lambda function's code is a zip directory asset holding index.py and an executable run.sh, behind a custom resource whose handler fails unless run.sh is executable, and a plain file asset beside it.
 // The toolkit publishes both assets, and the CLI deploys the stack, which must succeed, so Lambda took the toolkit's zip with run.sh's mode, and must leave each object with one version, so the CLI found them published.
 // Then the code changes, and the CLI's deployment publishes the new asset; the toolkit must find it published, and publishing it must upload nothing.
-// Last, the toolkit zips the changed code, and its zip must hold the same entries as the CLI's .cache zip of it: the same names, CRCs, sizes and modes, with any difference in their order reported.
+// Then the toolkit zips the changed code, and its zip must hold the same entries as the CLI's .cache zip of it: the same names, CRCs, sizes and modes, with any difference in their order reported.
+// Last, publish-assets is judged by the CLI's cdk publish-assets (H.5-D6): the toolkit's PublishAssets publishes the assets of a two-stack app, and the CLI's command, run on the same assembly, must find them all published; then the CLI publishes the app with one asset changed, and PublishAssets must find nothing left to publish.
 //
 // The stack is deleted, and every version of the test objects, at the end, whatever happened; it holds a function, its role, which has no permissions, and the custom resource, which cost nothing at rest.
 type compareAssetsCmd struct {
@@ -131,7 +132,155 @@ func (c *compareAssetsCmd) Run(r *repo) (err error) {
 	if err != nil || len(theirs) != 1 {
 		return fmt.Errorf("the CLI left %q in %s, want its one zip: %v", theirs, filepath.Join(second, ".cache"), err)
 	}
-	return sameZipEntries(ours, theirs[0])
+	if err := sameZipEntries(ours, theirs[0]); err != nil {
+		return err
+	}
+	return comparePublishAssets(work, hex.EncodeToString(suffix), assetcheck, func(dir string) (string, error) {
+		args := []string{"publish-assets", "--unstable=publish-assets", "--app", dir, "--no-notices"}
+		fmt.Fprintf(os.Stderr, "==> cdk %s %v\n", upstream.CLIVersion, args)
+		cmd := exec.Command(cdk, args...)
+		cmd.Dir = work
+		cmd.Env = append(os.Environ(), env...)
+		out, err := cmd.CombinedOutput()
+		os.Stderr.Write(out)
+		if err != nil {
+			return "", fmt.Errorf("cdk publish-assets: %w", err)
+		}
+		return string(out), nil
+	})
+}
+
+// comparePublishAssets checks the toolkit's PublishAssets against the CLI's cdk publish-assets, which cliPublishAssets runs on an assembly directory and returns the output of, on a two-stack app written under work for run (H.5-D6).
+// The objects of both versions of the app are deleted at the end, whatever happened.
+func comparePublishAssets(work, run string, assetcheck func(...string) (string, error), cliPublishAssets func(dir string) (string, error)) (err error) {
+	first, err := writePublishAssetsAssembly(work, "publish-first", run, "first")
+	if err != nil {
+		return err
+	}
+	second, err := writePublishAssetsAssembly(work, "publish-second", run, "second")
+	if err != nil {
+		return err
+	}
+	defer func() {
+		for _, dir := range []string{first, second} {
+			if _, derr := assetcheck("delete", dir); derr != nil {
+				err = fmt.Errorf("%w; and deleting the objects of %s failed, so delete them yourself: %v", err, dir, derr)
+			}
+		}
+	}()
+
+	// The toolkit publishes both stacks' assets; the CLI finds them all published.
+	if err := wantPublishAssets(assetcheck, first, 2); err != nil {
+		return err
+	}
+	out, err := cliPublishAssets(first)
+	if err != nil {
+		return err
+	}
+	if !strings.Contains(out, "All assets are already published") {
+		return fmt.Errorf("the CLI's publish-assets didn't find the assets the toolkit published already published")
+	}
+
+	// The CLI publishes the changed asset; the toolkit finds nothing left to publish.
+	if out, err = cliPublishAssets(second); err != nil {
+		return err
+	}
+	if !strings.Contains(out, "Assets published successfully") {
+		return fmt.Errorf("the CLI's publish-assets didn't publish the changed asset")
+	}
+	return wantPublishAssets(assetcheck, second, 0)
+}
+
+// wantPublishAssets publishes the assets of the assembly in dir with the toolkit's PublishAssets, and fails unless it publishes n of them.
+func wantPublishAssets(assetcheck func(...string) (string, error), dir string, n int) error {
+	out, err := assetcheck("publish-assets", dir)
+	if err != nil {
+		return err
+	}
+	var got struct {
+		Published []string `json:"published"`
+	}
+	if err := json.Unmarshal([]byte(out), &got); err != nil {
+		return fmt.Errorf("assetcheck publish-assets: %w", err)
+	}
+	if len(got.Published) != n {
+		return fmt.Errorf("the toolkit's PublishAssets published %q, want %d assets", got.Published, n)
+	}
+	return nil
+}
+
+// writePublishAssetsAssembly writes, in the directory name under work, an assembly with two environment-agnostic stacks, walle-publish-assets-a and walle-publish-assets-b, published with the default bootstrap's roles and staging bucket, and returns the directory.
+// Each stack has one plain file asset, keyed by the SHA-256 of its content and run, so that each run has objects of its own; a's content is the same in every version, and b's holds version, so that only b's asset changes between versions.
+// The stacks are never deployed, so their templates are as small as CloudFormation allows.
+func writePublishAssetsAssembly(work, name, run, version string) (string, error) {
+	dir := filepath.Join(work, name)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return "", err
+	}
+	const qualifier = "hnb659fds"
+	role := func(name string) string {
+		return "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/cdk-" + qualifier + "-" + name + "-${AWS::AccountId}-${AWS::Region}"
+	}
+	versionParameter := "/cdk-bootstrap/" + qualifier + "/version"
+	artifacts := map[string]any{}
+	for _, s := range []struct{ id, content string }{
+		{"walle-publish-assets-a", `{"run": "` + run + `"}`},
+		{"walle-publish-assets-b", `{"run": "` + run + `", "version": "` + version + `"}`},
+	} {
+		sum := sha256.Sum256([]byte(s.content + "\x00" + run))
+		id := hex.EncodeToString(sum[:])
+		file := s.id + ".data.json"
+		manifest, err := json.Marshal(map[string]any{
+			"version": "54.0.0",
+			"files": map[string]any{id: map[string]any{
+				"displayName": s.id + " Data",
+				"source":      map[string]any{"path": file, "packaging": "file"},
+				"destinations": map[string]any{"current_account-current_region": map[string]any{
+					"bucketName":    "cdk-" + qualifier + "-assets-${AWS::AccountId}-${AWS::Region}",
+					"objectKey":     id + ".json",
+					"assumeRoleArn": role("file-publishing-role"),
+				}},
+			}},
+		})
+		if err != nil {
+			return "", err
+		}
+		files := map[string]string{
+			file:                    s.content,
+			s.id + ".assets.json":   string(manifest),
+			s.id + ".template.json": `{"Resources": {"Handle": {"Type": "AWS::CloudFormation::WaitConditionHandle"}}}`,
+		}
+		for f, content := range files {
+			if err := os.WriteFile(filepath.Join(dir, f), []byte(content), 0o644); err != nil {
+				return "", err
+			}
+		}
+		artifacts[s.id+".assets"] = map[string]any{
+			"type":        "cdk:asset-manifest",
+			"environment": "aws://unknown-account/unknown-region",
+			"properties":  map[string]any{"file": s.id + ".assets.json", "requiresBootstrapStackVersion": 6, "bootstrapStackVersionSsmParameter": versionParameter},
+		}
+		artifacts[s.id] = map[string]any{
+			"type":        "aws:cloudformation:stack",
+			"environment": "aws://unknown-account/unknown-region",
+			"properties": map[string]any{
+				"templateFile":                      s.id + ".template.json",
+				"assumeRoleArn":                     role("deploy-role"),
+				"cloudFormationExecutionRoleArn":    role("cfn-exec-role"),
+				"requiresBootstrapStackVersion":     6,
+				"bootstrapStackVersionSsmParameter": versionParameter,
+			},
+			"dependencies": []string{s.id + ".assets"},
+		}
+	}
+	assembly, err := json.Marshal(map[string]any{"version": "54.0.0", "artifacts": artifacts})
+	if err != nil {
+		return "", err
+	}
+	if err := os.WriteFile(filepath.Join(dir, "manifest.json"), assembly, 0o644); err != nil {
+		return "", err
+	}
+	return dir, nil
 }
 
 // wantPublished publishes the assets of the assembly in dir with the toolkit, and fails unless it uploads uploaded of them and finds found published already.

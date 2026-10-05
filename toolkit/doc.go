@@ -1,6 +1,6 @@
 // Package toolkit synthesizes, diffs, deploys and destroys AWS CDK apps: a Go port of @aws-cdk/toolkit-lib.
 //
-// The package is being built: [Toolkit.Synth], [Toolkit.List], [Toolkit.Bootstrap], [Toolkit.Deploy], [Toolkit.Rollback], [Toolkit.Destroy] and [Toolkit.Drift] are its first actions.
+// The package is being built: [Toolkit.Synth], [Toolkit.List], [Toolkit.Bootstrap], [Toolkit.Deploy], [Toolkit.Rollback], [Toolkit.Destroy], [Toolkit.Drift] and [Toolkit.PublishAssets] are its first actions.
 // Its design, and how it maps upstream's TypeScript API into Go, are recorded in docs/getting-started/adr-0001-port-toolkit-lib-to-go.md.
 //
 // # Toolkit
@@ -173,4 +173,15 @@
 //   - every page of each stack's drift records is read, where upstream reads the first only, so that on a stack with more resources than a page holds, those beyond it are reported unchecked and their drift is never seen (K.5-D1);
 //   - a stack's error names the stack, where upstream's doesn't say which stack failed (K.5-D6);
 //   - the span ends when the checks fail, where upstream's is left open (K.3-D10).
+//
+// # Publish assets
+//
+// [Toolkit.PublishAssets] builds and publishes the file assets and container images of the selected stacks' asset manifests, without deploying the stacks, as cdk publish-assets does, with each destination's role and the cross-account rule of each stack's environment, so that either tool finds published what the other published.
+// It leaves out the destinations that have their assets already, unless forced, and ignores a stack's CDK v1 metadata assets, as upstream does.
+// The glue between the work graph's asset nodes and the publisher is the action's own, and deploy's asset publishing will share it (H.5-D3).
+// It departs from upstream where an approved rule applies:
+//
+//   - it runs for every caller, where upstream refuses it unless the toolkit enables the unstable feature publish-assets, since this toolkit has no list of unstable features (H.5-D2);
+//   - a negative concurrency is refused, and zero means 4, where upstream's run never settles for either (I.1-D4);
+//   - a failure returns the assets published until then beside every asset's error, where upstream rejects with the last error only and returns none (H.5-D4).
 package toolkit

@@ -440,3 +440,9 @@ type SingleStack struct {
 	// Stack is the stack.
 	Stack *cloudassembly.Stack
 }
+
+// AssetsPayload is the payload of the messages that start and report publishing assets (CDK_TOOLKIT_I9401 and CDK_TOOLKIT_I9402): upstream's AssetsPayload.
+type AssetsPayload struct {
+	// Assets are the assets, one entry per asset and destination, in the order the work graph has them.
+	Assets []cloudassembly.AssetEntry
+}

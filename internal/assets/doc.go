@@ -61,5 +61,5 @@
 //
 //   - the S3 endpoint path-style addressing tests is read from AWS_ENDPOINT_URL_S3 or AWS_ENDPOINT_URL (H.2-D7, in awsauth).
 //
-// The legacy publishAssets for CDK v1 metadata assets isn't ported, as such stacks are refused (Epic E's EE-3).
+// The legacy publishAssets for CDK v1 metadata assets isn't ported: deploy refuses such stacks (Epic E's EE-3), and the publish-assets action ignores their metadata assets, as upstream's does.
 package assets
