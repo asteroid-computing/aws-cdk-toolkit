@@ -91,6 +91,18 @@ func TestFormatGolden(t *testing.T) {
 	}
 }
 
+// The security tables with colour on are the tables with colour off, coloured: the same rows in the same order, with the same rules between them (J.5-D9).
+// Upstream's differ, every removal first and a rule between the two rows of a resource.
+func TestSecurityTablesColourMatchesPlain(t *testing.T) {
+	colored := runFormatCase(t, "testdata/format/security-tables-color")
+	if !strings.Contains(colored, "\x1b[") {
+		t.Fatal("the colour case has no colour")
+	}
+	if got, want := plainText(colored), runFormatCase(t, "testdata/format/security-tables"); got != want {
+		t.Errorf("the colour case without its colour differs from the plain case\ngot:\n%s\nwant:\n%s", got, want)
+	}
+}
+
 // formatText returns Format's text for the diff of two templates written as JSON, failing the test if Format fails.
 func formatText(t *testing.T, current, new string, opts FormatOptions) string {
 	t.Helper()
@@ -298,7 +310,8 @@ func TestConstructPaths(t *testing.T) {
 	}
 }
 
-// J.5-D9, mirrored: with colour, the rows are coloured by their mark and sorted again on their coloured resource cell, so every removal comes first, each group in the order without colour, and rows that tie keep their order.
+// J.5-D9: with colour, the rows are coloured by their mark and kept in the order J.4 sorted them on their plain text, so additions and removals interleave as they do without colour.
+// Upstream sorts the coloured rows, so with colour on every removal comes first: -b -d +a +b +c for the rows below.
 func TestColorRows(t *testing.T) {
 	header := []string{"", "Resource"}
 	plain := [][]string{header, {"+", "a"}, {"+", "b"}, {"-", "b"}, {"+", "c"}, {"-", "d"}}
@@ -307,11 +320,11 @@ func TestColorRows(t *testing.T) {
 		order = append(order, row[0]+row[1])
 	}
 	want := []string{
-		"\x1b[31m-\x1b[39m\x1b[31mb\x1b[39m",
-		"\x1b[31m-\x1b[39m\x1b[31md\x1b[39m",
 		"\x1b[32m+\x1b[39m\x1b[32ma\x1b[39m",
 		"\x1b[32m+\x1b[39m\x1b[32mb\x1b[39m",
+		"\x1b[31m-\x1b[39m\x1b[31mb\x1b[39m",
 		"\x1b[32m+\x1b[39m\x1b[32mc\x1b[39m",
+		"\x1b[31m-\x1b[39m\x1b[31md\x1b[39m",
 	}
 	if !slices.Equal(order, want) {
 		t.Errorf("colorRows order = %q, want %q", order, want)
@@ -322,38 +335,25 @@ func TestColorRows(t *testing.T) {
 	if got := colorRows([][]string{header, {"+", ""}})[1][1]; got != "" {
 		t.Errorf("empty cell = %q, want it left empty, as chalk leaves it", got)
 	}
-	if got := colorRows([][]string{{"", "Resource", "Action"}, {"+", "e", "z"}, {"+", "e", "y"}}); visibleText(got[1][2]) != "z" {
+	if got := colorRows([][]string{{"", "Resource", "Action"}, {"+", "e", "z"}, {"+", "e", "y"}}); plainText(got[1][2]) != "z" {
 		t.Errorf("tied rows = %q, want their order kept", got)
 	}
 
-	// Rows in SecurityGroupChanges.Summarize's order keep ingress before egress for each mark and group, as upstream's second sort key puts them.
+	// Rows in SecurityGroupChanges.Summarize's order keep it: for each group, ingress before egress, as upstream's second sort key puts them, where upstream's coloured sort gives -In -Out +In +Out.
 	d := fullDiff(t,
 		templateOf("SG", cfnResource("AWS::EC2::SecurityGroup", `{"SecurityGroupIngress": [{"IpProtocol": "tcp", "FromPort": 1, "ToPort": 1, "CidrIp": "1.0.0.0/8"}], "SecurityGroupEgress": [{"IpProtocol": "tcp", "FromPort": 2, "ToPort": 2, "CidrIp": "2.0.0.0/8"}]}`)),
 		templateOf("SG", cfnResource("AWS::EC2::SecurityGroup", `{"SecurityGroupIngress": [{"IpProtocol": "tcp", "FromPort": 3, "ToPort": 3, "CidrIp": "3.0.0.0/8"}], "SecurityGroupEgress": [{"IpProtocol": "tcp", "FromPort": 4, "ToPort": 4, "CidrIp": "4.0.0.0/8"}]}`)))
 	var dirs []string
 	for _, row := range colorRows(d.SecurityGroups.Summarize())[1:] {
-		dirs = append(dirs, visibleText(row[0]+row[2]))
+		dirs = append(dirs, plainText(row[0]+row[2]))
 	}
-	if want := []string{"-In", "-Out", "+In", "+Out"}; !slices.Equal(dirs, want) {
+	if want := []string{"+In", "-In", "+Out", "-Out"}; !slices.Equal(dirs, want) {
 		t.Errorf("security-group order = %q, want %q", dirs, want)
 	}
 }
 
-// visibleText returns s without its colour codes.
-func visibleText(s string) string {
-	var b strings.Builder
-	for len(s) > 0 {
-		if strings.HasPrefix(s, "\x1b[") {
-			s = s[strings.IndexByte(s, 'm')+1:]
-			continue
-		}
-		b.WriteByte(s[0])
-		s = s[1:]
-	}
-	return b.String()
-}
-
-// Mirrored, a finding beside J.5-D9: a rule goes between rows whose resource cells differ as held, so coloured cells of opposite marks always differ.
+// J.5-D9: a rule goes between rows whose resource cells differ as plain text, so the rules are the same with colour on or off.
+// Upstream compares the cells as it holds them, so with colour on, coloured cells of opposite marks for the same resource differ and have a rule between them.
 func TestRuleBetween(t *testing.T) {
 	if ruleBetween([]string{"+", "a"}, []string{"-", "a"}) {
 		t.Error("plain rows of the same resource have a rule between them")
@@ -361,9 +361,29 @@ func TestRuleBetween(t *testing.T) {
 	if !ruleBetween([]string{"+", "a"}, []string{"+", "b"}) {
 		t.Error("rows of different resources have no rule between them")
 	}
-	colored := colorRows([][]string{{"", "Resource"}, {"+", "a"}, {"-", "a"}})
-	if !ruleBetween(colored[1], colored[2]) {
-		t.Error("coloured rows of opposite marks for the same resource have no rule between them")
+	colored := colorRows([][]string{{"", "Resource"}, {"+", "a"}, {"-", "a"}, {"-", "b"}})
+	if colored[1][1] == colored[2][1] {
+		t.Fatal("coloured cells of opposite marks are the same, so the test shows nothing")
+	}
+	if ruleBetween(colored[1], colored[2]) {
+		t.Error("coloured rows of opposite marks for the same resource have a rule between them")
+	}
+	if !ruleBetween(colored[2], colored[3]) {
+		t.Error("coloured rows of different resources have no rule between them")
+	}
+}
+
+func TestPlainText(t *testing.T) {
+	for s, want := range map[string]string{
+		"":                                  "",
+		"abc":                               "abc",
+		"\x1b[31mä\x1b[39m":                 "ä",
+		"\x1b[4m\x1b[1mx\x1b[22m\x1b[24m y": "x y",
+		"\x1b[31munterminated \x1b[":        "unterminated \x1b[",
+	} {
+		if got := plainText(s); got != want {
+			t.Errorf("plainText(%q) = %q, want %q", s, got, want)
+		}
 	}
 }
 

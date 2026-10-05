@@ -56,17 +56,21 @@ func formatTable(rows [][]string, color bool) string {
 	return strings.Join(lines, "\n")
 }
 
-// ruleBetween reports whether a rule goes between two rows, as upstream's lineBetween decides: when their second cells, the resource or group, differ.
+// ruleBetween reports whether a rule goes between two rows, as upstream's lineBetween decides: when their second cells, the resource or group, differ, compared as plain text, so the rules are the same with colour on or off.
 //
-// This mirrors upstream, and is a finding beside J.5-D9 that no decision covers yet: upstream compares the cells as it holds them, coloured when colour is on, so with colour on a row marked "+" and one marked "-" for the same resource always have a rule between them, and with colour off they don't.
-// D9's proposed fix, colouring after sorting, doesn't change that; comparing the cells' plain text would make the rules the same either way.
+// J.5-D9 fixes an upstream defect (#75): upstream compares the cells as it holds them, coloured when colour is on, so with colour on a row marked "+" and one marked "-" for the same resource always have a rule between them, and with colour off they don't.
 func ruleBetween(a, b []string) bool {
-	return a[1] != b[1]
+	return plainText(a[1]) != plainText(b[1])
 }
 
 // visibleWidth returns the number of runes in s, not counting the SGR colour codes paint writes.
 func visibleWidth(s string) int {
-	n := 0
+	return utf8.RuneCountInString(plainText(s))
+}
+
+// plainText returns s without the SGR colour codes paint writes.
+func plainText(s string) string {
+	var b strings.Builder
 	for len(s) > 0 {
 		if strings.HasPrefix(s, "\x1b[") {
 			if end := strings.IndexByte(s, 'm'); end >= 0 {
@@ -75,8 +79,8 @@ func visibleWidth(s string) int {
 			}
 		}
 		_, size := utf8.DecodeRuneInString(s)
+		b.WriteString(s[:size])
 		s = s[size:]
-		n++
 	}
-	return n
+	return b.String()
 }

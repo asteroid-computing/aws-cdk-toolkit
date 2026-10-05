@@ -476,7 +476,7 @@ func (f *formatter) fallibleTable(rows [][]string, err error) {
 	f.table(rows)
 }
 
-// table writes a summary table: with colour, each row coloured and sorted again as upstream's are (see colorRows), then each cell with logical IDs written as construct paths, laid out by formatTable.
+// table writes a summary table: with colour, each row coloured in the order J.4 sorted it (see colorRows), then each cell with logical IDs written as construct paths, laid out by formatTable.
 func (f *formatter) table(rows [][]string) {
 	if f.color {
 		rows = colorRows(rows)
@@ -491,24 +491,22 @@ func (f *formatter) table(rows [][]string) {
 	f.print(formatTable(cells, f.color))
 }
 
-// colorRows returns a summary table with each cell of each row after the header coloured green for a row marked "+" and red for one marked "-", and the rows sorted again, stably, by their coloured second cell.
-// Upstream's security-group sort then puts ingress before egress; rows that tie on the coloured cell have the same mark and group, and are already in that order, so the stable sort keeps it.
+// colorRows returns a summary table with each cell of each row after the header coloured green for a row marked "+" and red for one marked "-", the rows in the order they were given, which J.4 sorted on their plain text (see sortRows), so the order is the same with colour on or off.
 //
-// J.5-D9: mirrors upstream pending review: upstream colours each cell before it sorts the rows (see sortRows, J.4-D6), so the sort compares red's escape code with green's first, and with colour on every row marked "-" comes before every row marked "+", each group in the order without colour.
-// The proposed fix colours the rows without sorting them again, so their order is the same with colour on or off.
+// J.5-D9 fixes an upstream defect (#75): upstream colours each cell before it sorts the rows (see sortRows, J.4-D6), so the sort compares red's escape code with green's first, and with colour on every row marked "-" comes before every row marked "+", each group in the order without colour.
 func colorRows(rows [][]string) [][]string {
-	body := make([][]string, 0, len(rows)-1)
+	colored := make([][]string, 0, len(rows))
+	colored = append(colored, rows[0])
 	for _, row := range rows[1:] {
 		st := red
 		if row[0] == "+" {
 			st = green
 		}
-		colored := make([]string, len(row))
+		cells := make([]string, len(row))
 		for i, cell := range row {
-			colored[i] = paint(true, cell, st)
+			cells[i] = paint(true, cell, st)
 		}
-		body = append(body, colored)
+		colored = append(colored, cells)
 	}
-	slices.SortStableFunc(body, func(a, b []string) int { return cfntemplate.CompareStrings(a[1], b[1]) })
-	return append([][]string{rows[0]}, body...)
+	return colored
 }

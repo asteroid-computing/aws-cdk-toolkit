@@ -126,16 +126,19 @@
 //   - The tables are as wide as their content, each column as wide as its widest line counted in runes; upstream shrinks them to the terminal's width, which it reads from the process (J.5-D5).
 //   - A Fn::ForEach entry is written as upstream's ForEachDiffFormatter writes it, except that a collection of more than five elements shows its first three as JSON, where upstream's join writes a string without quotes and an object as "[object Object]", and that a template fragment, or its Properties, that isn't an object has no members, where upstream reads a string's characters as members and fails on null (J.5-D8).
 //
+// # Rendering defects fixed
+//
+// One upstream defect in the renderer is fixed, in two small functions whose tests show what upstream gets wrong (#75):
+//
+//   - J.5-D9, colorRows and ruleBetween: the security tables' rows are coloured in the order J.4 sorted them on their plain text (see J.4-D6), and a rule goes between two rows whose second cells differ as plain text, so with colour on the tables are the tables with colour off, coloured.
+//     Upstream colours the rows before it sorts them, so with colour on every removal comes before every addition, and it compares the cells as it holds them, coloured when colour is on, so a row marked "+" and one marked "-" for the same resource have a rule between them with colour on and not with colour off.
+//
 // # Rendering defects mirrored pending review
 //
-// Three upstream defects in the renderer are mirrored, each in small functions with their own tests, until their fixes are reviewed:
+// Two upstream defects in the renderer are mirrored, each in small functions with their own tests, until their fixes are reviewed:
 //
 //   - J.5-D6, walksKeys and formatValue: upstream picks how to show a change by the values' JavaScript types, so a property changing between two booleans shows its name and no values, null against an object fails the whole render with upstream's TypeError, after part of it is written, and an object against a list is shown by the list's indexes; and it writes null as undefined.
 //     The proposed fix walks only two objects that are neither lists nor null, shows any other pair as values or as JSON, and writes null as null.
 //   - J.5-D7, constructPaths: upstream means to show each resource's aws:cdk:path metadata as its construct path, but reads the wrong object and finds none, so only the caller's [FormatOptions.Paths] are shown.
 //     The proposed fix reads the metadata where Paths has no path.
-//   - J.5-D9, colorRows: upstream colours the security tables' rows before it sorts them (see J.4-D6), so with colour on every removal comes before every addition.
-//     The proposed fix colours the rows without sorting them again.
-//
-// Also mirrored, and covered by no decision yet: a rule goes between two table rows whose second cells differ as upstream holds them, coloured when colour is on, so with colour on, and only then, a row marked "+" and one marked "-" for the same resource have a rule between them (see ruleBetween).
 package cfndiff
