@@ -193,9 +193,33 @@ func TestPublishAssetsUpstream(t *testing.T) {
 		if len(e.uploaded()) != 0 || len(e.rec.WithCode(iohost.ToolkitI9401.ID)) != 0 || len(e.rec.WithCode(iohost.ToolkitI9402.ID)) != 0 {
 			t.Errorf("uploaded %q, with I9401 or I9402; want nothing published", e.uploaded())
 		}
-		// H.2-D5: mirrors upstream pending review: the check doesn't read the toolkit stack for the cross-account rule.
-		if n := len(e.f.CallsTo("DescribeStacks")); n != 0 {
-			t.Errorf("%d DescribeStacks calls, want none while checking what is published", n)
+		// The check reads the toolkit stack for the cross-account rule, once for the environment, where upstream's reads nothing (H.2-D5).
+		if n := len(e.f.CallsTo("DescribeStacks")); n != 1 {
+			t.Errorf("%d DescribeStacks calls, want the toolkit stack read once while checking what is published", n)
+		}
+	})
+	t.Run("an object in another account's bucket isn't published where the rule forbids publishing there (H.2-D5)", func(t *testing.T) {
+		e := newPublishEnv(t)
+		e.published()
+		// A staging bucket and a bootstrap version below 21 forbid publishing to another account's bucket.
+		e.m.CreateStackSync(awsfake.StackSetup{Name: "CDKToolkit", Outputs: []types.Output{{OutputKey: aws.String("BucketName"), OutputValue: aws.String("cdk-hnb659fds-assets-123456789012-us-east-1")}, {OutputKey: aws.String("BootstrapVersion"), OutputValue: aws.String("20")}}})
+		e.f.On("GetBucketLocation")
+		e.f.Handle("GetBucketLocation", func(c awsfake.Call) awsfake.Response {
+			if c.Header.Get("X-Amz-Expected-Bucket-Owner") != "" {
+				return awsfake.Response{Status: http.StatusForbidden, Body: awsfake.S3Error("AccessDenied", "Access Denied")}
+			}
+			return awsfake.Response{Status: http.StatusOK, Body: "<LocationConstraint/>"}
+		})
+		_, err := e.publish(t, fixture("stack-with-asset"), PublishAssetsOptions{Stacks: all()})
+		if ce := findError(err, func(e *cdkerr.Error) bool { return e.Code == "AssetPublishFailed" }); ce == nil || !strings.Contains(err.Error(), "UNEXPECTED BUCKET OWNER DETECTED") {
+			t.Fatalf("PublishAssets() error = %v, want the publishes to refuse the bucket", err)
+		}
+		// Upstream's check lists the keys, finds them, and leaves the assets out: I9400, with nothing published and no error.
+		if len(e.rec.WithCode(iohost.ToolkitI9400.ID)) != 0 || len(e.rec.WithCode(iohost.ToolkitI9401.ID)) != 1 {
+			t.Errorf("messages %+v, want the assets to publish listed, none taken as published", e.rec.Messages())
+		}
+		if len(e.uploaded()) != 0 || len(e.f.CallsTo("ListObjectsV2")) != 0 {
+			t.Errorf("uploaded %q after %d listings, want neither", e.uploaded(), len(e.f.CallsTo("ListObjectsV2")))
 		}
 	})
 }
@@ -375,9 +399,9 @@ func TestPublishAssetsFailure(t *testing.T) {
 		if n := len(e.rec.WithCode(iohost.ToolkitI9402.ID)); n != 0 {
 			t.Errorf("%d I9402 messages, want none", n)
 		}
-		// K.3-D10: mirrors upstream pending review: the failed publish's span isn't ended.
-		if starts, ends := len(e.rec.WithCode(iohost.ToolkitI5220.ID)), len(e.rec.WithCode(iohost.ToolkitI5221.ID)); starts != 2 || ends != 1 {
-			t.Errorf("%d I5220 and %d I5221 messages, want 2 and 1", starts, ends)
+		// The failed publish's span is ended too, where upstream's is left open (K.3-D10).
+		if starts, ends := len(e.rec.WithCode(iohost.ToolkitI5220.ID)), len(e.rec.WithCode(iohost.ToolkitI5221.ID)); starts != 2 || ends != 2 {
+			t.Errorf("%d I5220 and %d I5221 messages, want 2 and 2", starts, ends)
 		}
 	})
 	t.Run("every failure is returned, joined (EI-1)", func(t *testing.T) {
@@ -403,9 +427,9 @@ func TestPublishAssetsFailure(t *testing.T) {
 		if len(e.uploaded()) != 0 || len(e.rec.WithCode(iohost.AssetsI5270.ID)) != 0 {
 			t.Errorf("uploaded %q, with %d asset start messages; want nothing built or published", e.uploaded(), len(e.rec.WithCode(iohost.AssetsI5270.ID)))
 		}
-		// K.3-D10: mirrors upstream pending review: the failed builds' spans aren't ended.
-		if starts, ends := len(e.rec.WithCode(iohost.ToolkitI5210.ID)), len(e.rec.WithCode(iohost.ToolkitI5211.ID)); starts == 0 || ends != 0 {
-			t.Errorf("%d I5210 and %d I5211 messages, want builds started and none ended", starts, ends)
+		// The failed builds' spans are ended too, where upstream's are left open (K.3-D10).
+		if starts, ends := len(e.rec.WithCode(iohost.ToolkitI5210.ID)), len(e.rec.WithCode(iohost.ToolkitI5211.ID)); starts == 0 || ends != starts {
+			t.Errorf("%d I5210 and %d I5211 messages, want builds started and each ended", starts, ends)
 		}
 	})
 	t.Run("validation findings fail the action before any AWS call", func(t *testing.T) {
@@ -473,6 +497,55 @@ func TestPublishAssetsCancellation(t *testing.T) {
 	}
 	if n := len(e.f.CallsTo("PutObject")); n != 1 {
 		t.Errorf("%d uploads, want only the one cancelled", n)
+	}
+}
+
+// A cancelled publish's span is ended, with a context that isn't done, where upstream's is left open (K.3-D10).
+func TestPublishAssetsCancelledSpanEnds(t *testing.T) {
+	e := newPublishEnv(t)
+	var err error
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		e.f.On("PutObject")
+		e.f.Handle("PutObject", func(awsfake.Call) awsfake.Response {
+			cancel()
+			return awsfake.Response{Status: http.StatusOK}
+		})
+		tk, nerr := New(Options{Host: strictHost{e.rec}, AWS: e.tk.aws})
+		if nerr != nil {
+			t.Fatal(nerr)
+		}
+		_, err = tk.PublishAssets(ctx, manyAssets(1)(t), PublishAssetsOptions{Concurrency: 1})
+	})
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("PublishAssets() = %v, want the context's error", err)
+	}
+	if starts, ends := len(e.rec.WithCode(iohost.ToolkitI5220.ID)), len(e.rec.WithCode(iohost.ToolkitI5221.ID)); starts != 1 || ends != 1 {
+		t.Errorf("%d I5220 and %d I5221 messages, want 1 and 1", starts, ends)
+	}
+
+	// A build cancelled while it checks the bootstrap version.
+	e = newPublishEnv(t)
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		e.f.On("GetParameter")
+		e.f.Handle("GetParameter", func(awsfake.Call) awsfake.Response {
+			cancel()
+			return awsfake.Response{Status: http.StatusOK, Body: `{"Parameter":{"Name":"/cdk-bootstrap/hnb659fds/version","Value":"23"}}`}
+		})
+		tk, nerr := New(Options{Host: strictHost{e.rec}, AWS: e.tk.aws})
+		if nerr != nil {
+			t.Fatal(nerr)
+		}
+		_, err = tk.PublishAssets(ctx, manyAssets(1)(t), PublishAssetsOptions{Concurrency: 1})
+	})
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("PublishAssets() = %v, want the context's error", err)
+	}
+	if starts, ends := len(e.rec.WithCode(iohost.ToolkitI5210.ID)), len(e.rec.WithCode(iohost.ToolkitI5211.ID)); starts != 1 || ends != 1 {
+		t.Errorf("%d I5210 and %d I5211 messages, want 1 and 1", starts, ends)
 	}
 }
 

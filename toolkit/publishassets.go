@@ -42,19 +42,20 @@ type PublishAssetsResult struct {
 //
 // The selected stacks' validation findings are checked first, as [Toolkit.Synth] checks them; a selection of no stacks gets CDK_TOOLKIT_E5001 and an empty result.
 // The assets are those of the stacks' asset manifests, every one built before any stack would need it, as I.1's work graph builds them; a stack's CDK v1 metadata assets, which aren't in an asset manifest, are ignored, as upstream ignores them.
-// Unless Force is set, the destinations that have their assets already are left out, as I.2's pruning leaves them out; when none is left, CDK_TOOLKIT_I9400 says so and the result is empty.
+// Unless Force is set, the destinations that have their assets already are left out, as I.2's pruning leaves them out, following the cross-account rule of each stack's environment, as publishing does; when none is left, CDK_TOOLKIT_I9400 says so and the result is empty.
 // Otherwise CDK_TOOLKIT_I9401 lists the assets to publish, they are built and published, Concurrency builds and Concurrency publishes at once, and CDK_TOOLKIT_I9402 lists them again.
 // Each build checks first that the environment's bootstrap stack is at least the version the asset manifest requires, read through the stack's deploy role, and each publish follows the cross-account rule of the stack's environment, read once per environment from its toolkit stack.
 // Each build and publish is a span, CDK_TOOLKIT_I5210 and CDK_TOOLKIT_I5220, around the publisher's messages.
 // Container images are built and pushed with the docker CLI that CDK_DOCKER names, or docker, run with the process's environment, as upstream runs it (H.3-D2).
 //
-// It departs from upstream in three places:
+// It departs from upstream in five places:
 //
 //   - it runs without opting in to an unstable feature, where upstream refuses it (H.5-D2);
 //   - a negative Concurrency is refused before synthesis, and zero means 4, where upstream's work graph never settles for either (I.1-D4);
-//   - when an asset fails, the assets published until then are returned beside the errors of every asset that failed, joined, where upstream rejects with the last error only (H.5-D4, EI-1, EI-4).
+//   - when an asset fails, the assets published until then are returned beside the errors of every asset that failed, joined, where upstream rejects with the last error only (H.5-D4, EI-1, EI-4);
+//   - where the cross-account rule forbids publishing to another account's bucket, an object in such a bucket isn't counted as published, so that its publish runs and refuses the bucket, where upstream's check reads no rule and counts it published (H.2-D5);
+//   - an asset's span ends when its build or publish fails, where upstream leaves it open (K.3-D10).
 //
-// An asset's span isn't ended when it fails, as upstream's isn't.
 // Cancelling ctx stops new builds and publishes; an upload already started is stopped too, and a multipart upload aborted, as the toolkit's Cancellation section says.
 func (t *Toolkit) PublishAssets(ctx context.Context, src Source, opts PublishAssetsOptions) (*PublishAssetsResult, error) {
 	if opts.Concurrency < 0 {

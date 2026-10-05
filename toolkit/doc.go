@@ -179,9 +179,11 @@
 // [Toolkit.PublishAssets] builds and publishes the file assets and container images of the selected stacks' asset manifests, without deploying the stacks, as cdk publish-assets does, with each destination's role and the cross-account rule of each stack's environment, so that either tool finds published what the other published.
 // It leaves out the destinations that have their assets already, unless forced, and ignores a stack's CDK v1 metadata assets, as upstream does.
 // The glue between the work graph's asset nodes and the publisher is the action's own, and deploy's asset publishing will share it (H.5-D3).
-// It departs from upstream where an approved rule applies:
+// It departs from upstream where upstream is wrong, or where an approved rule applies:
 //
 //   - it runs for every caller, where upstream refuses it unless the toolkit enables the unstable feature publish-assets, since this toolkit has no list of unstable features (H.5-D2);
 //   - a negative concurrency is refused, and zero means 4, where upstream's run never settles for either (I.1-D4);
-//   - a failure returns the assets published until then beside every asset's error, where upstream rejects with the last error only and returns none (H.5-D4).
+//   - a failure returns the assets published until then beside every asset's error, where upstream rejects with the last error only and returns none (H.5-D4);
+//   - leaving out the destinations that have their assets already follows each environment's cross-account rule, read from its toolkit stack, so that an object in another account's bucket isn't taken as published where that is forbidden, where upstream's check reads no rule and takes it as published (H.2-D5);
+//   - an asset's span ends when its build or publish fails, where upstream's is left open (K.3-D10).
 package toolkit

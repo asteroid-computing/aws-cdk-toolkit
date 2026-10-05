@@ -47,7 +47,18 @@ func (s *assetSteps) build(ctx context.Context, n *workgraph.AssetBuildNode) err
 	if err != nil {
 		return err
 	}
-	// K.3-D10: mirrors upstream pending review: the span isn't ended when the build fails.
+	if err := s.buildInSpan(ctx, n); err != nil {
+		// The span ends when the build fails too, under WithoutCancel, since it is cleanup, which fixes an upstream defect (K.3-D10, #82): upstream ends it only on success, so a host timing the build waits for an end that never comes.
+		// Its own error is dropped, as the build's is returned.
+		_, _ = span.End(context.WithoutCancel(ctx), iohost.SpanEnd{})
+		return err
+	}
+	_, err = span.End(ctx, iohost.SpanEnd{})
+	return err
+}
+
+// buildInSpan is the work of build inside its span.
+func (s *assetSteps) buildInSpan(ctx context.Context, n *workgraph.AssetBuildNode) error {
 	t, err := s.access.ForStack(ctx, n.ParentStack, awsauth.ForReading)
 	if err != nil {
 		return err
@@ -63,11 +74,7 @@ func (s *assetSteps) build(ctx context.Context, n *workgraph.AssetBuildNode) err
 	if err != nil {
 		return err
 	}
-	if err := s.publisher.Build(ctx, e); err != nil {
-		return err
-	}
-	_, err = span.End(ctx, iohost.SpanEnd{})
-	return err
+	return s.publisher.Build(ctx, e)
 }
 
 // publish publishes the node's asset to its destination in a CDK_TOOLKIT_I5220 span, with the cross-account rule of its stack's environment, uploading it even when the destination has it already if force is set: upstream's publishAsset function and publishSingleAsset.
@@ -77,7 +84,18 @@ func (s *assetSteps) publish(ctx context.Context, n *workgraph.AssetPublishNode,
 	if err != nil {
 		return err
 	}
-	// K.3-D10: mirrors upstream pending review: the span isn't ended when the publish fails.
+	if err := s.publishInSpan(ctx, n, force); err != nil {
+		// The span ends when the publish fails too, under WithoutCancel, since it is cleanup, which fixes an upstream defect (K.3-D10, #82): upstream ends it only on success, so a host timing the publish waits for an end that never comes.
+		// Its own error is dropped, as the publish's is returned.
+		_, _ = span.End(context.WithoutCancel(ctx), iohost.SpanEnd{})
+		return err
+	}
+	_, err = span.End(ctx, iohost.SpanEnd{})
+	return err
+}
+
+// publishInSpan is the work of publish inside its span.
+func (s *assetSteps) publishInSpan(ctx context.Context, n *workgraph.AssetPublishNode, force bool) error {
 	e, err := s.entry(ctx, n.Manifest, n.Entry, n.ParentStack)
 	if err != nil {
 		return err
@@ -86,23 +104,22 @@ func (s *assetSteps) publish(ctx context.Context, n *workgraph.AssetPublishNode,
 	if err != nil {
 		return err
 	}
-	if err := s.publisher.Publish(ctx, e, assets.PublishOptions{AllowCrossAccount: allow, Force: force}); err != nil {
-		return err
-	}
-	_, err = span.End(ctx, iohost.SpanEnd{})
-	return err
+	return s.publisher.Publish(ctx, e, assets.PublishOptions{AllowCrossAccount: allow, Force: force})
 }
 
 // isPublished reports whether the node's destination has its asset already, for [workgraph.Graph.RemovePublished]: upstream's isSingleAssetPublished.
 //
-// H.2-D5: mirrors upstream pending review: upstream's check doesn't look at the bucket's owner, so it never reads the toolkit stack for the cross-account rule, and neither does this; it passes true, which [assets.Publisher.IsPublished] ignores while H.2-D5 is mirrored.
-// The fix passes s.allowCrossAccount's answer for the stack's environment.
+// It reads the cross-account rule of the stack's environment, as publish does, once per environment, and passes it on, so that where cross-account publishing is forbidden an object in another account's bucket isn't published, and its publish runs and refuses the bucket, which fixes an upstream defect (H.2-D5, #63): upstream's check doesn't look at the bucket's owner, and never reads the toolkit stack for the rule.
 func (s *assetSteps) isPublished(ctx context.Context, n *workgraph.AssetPublishNode) (bool, error) {
 	e, err := s.entry(ctx, n.Manifest, n.Entry, n.ParentStack)
 	if err != nil {
 		return false, err
 	}
-	return s.publisher.IsPublished(ctx, e, true)
+	allow, err := s.allowCrossAccount(ctx, n.ParentStack, e.Env)
+	if err != nil {
+		return false, err
+	}
+	return s.publisher.IsPublished(ctx, e, allow)
 }
 
 // entry returns the publisher's entry for asset a of manifest m, whose stack is stack: the manifest's directory, the stack's environment, resolved, and its name, which starts the publisher's messages, as upstream's cachedPublisher is given them.
