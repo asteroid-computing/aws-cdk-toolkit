@@ -455,7 +455,7 @@ func rollbackApp(ctx context.Context, dir, profile, region string, verbose bool,
 	return printJSON(out, err)
 }
 
-// driftApp checks every stack of the assembly in dir for drift with Toolkit.Drift, and prints what came of it, with the number of drift records CloudFormation returned for each stack, which shows the size of the page read (K.5-D1, K.5-D11).
+// driftApp checks every stack of the assembly in dir for drift with Toolkit.Drift, and prints what came of it, with the number of drift records CloudFormation returned for each stack, every page of them (K.5-D1, K.5-D11).
 func driftApp(ctx context.Context, dir, profile, region string, verbose bool) error {
 	tk, host, err := appToolkit(profile, region, verbose)
 	if err != nil {

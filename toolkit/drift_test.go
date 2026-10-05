@@ -12,6 +12,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/cloudformation"
 	"github.com/aws/aws-sdk-go-v2/service/cloudformation/types"
+	"github.com/aws/smithy-go"
 
 	"github.com/asteroid-computing/aws-cdk-toolkit/cdkerr"
 	"github.com/asteroid-computing/aws-cdk-toolkit/internal/awsfake"
@@ -279,15 +280,15 @@ func TestDriftDecisions(t *testing.T) {
 			t.Errorf("messages %+v, want the unchecked section at debug", e.rec.Messages())
 		}
 	})
-	t.Run("one page of records is read (K.5-D1: mirrors upstream pending review)", func(t *testing.T) {
+	t.Run("every page of records is read, so drift on the last page is seen (K.5-D1)", func(t *testing.T) {
 		e := newDriftEnv(t)
 		var resources []string
 		var drifts []types.StackResourceDrift
-		for i := range 7 {
+		for i := range 11 {
 			id := fmt.Sprintf("Handle%d", i)
 			resources = append(resources, fmt.Sprintf("%q: {\"Type\": \"AWS::CloudFormation::WaitConditionHandle\"}", id))
 			status := types.StackResourceDriftStatusInSync
-			if i == 5 {
+			if i == 10 {
 				status = types.StackResourceDriftStatusModified
 			}
 			drifts = append(drifts, types.StackResourceDrift{LogicalResourceId: aws.String(id), ResourceType: aws.String("AWS::CloudFormation::WaitConditionHandle"), StackResourceDriftStatus: status})
@@ -298,9 +299,9 @@ func TestDriftDecisions(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		// The model's pages hold 5 records, so the sixth, which drifted, and the seventh are unchecked.
-		if len(res.Stacks) != 1 || res.Stacks[0].NumResourcesWithDrift != 0 || res.Stacks[0].NumResourcesUnchecked != 2 || len(res.Stacks[0].ResourceDrifts) != 5 || len(e.f.CallsTo("DescribeStackResourceDrifts")) != 1 {
-			t.Errorf("result %+v, want the first page only: 0 drifted and 2 unchecked", res)
+		// The model's pages hold 5 records, so upstream, reading the first only, reports 0 drifted and 6 unchecked, the eleventh, which drifted, among them.
+		if len(res.Stacks) != 1 || res.Stacks[0].NumResourcesWithDrift != 1 || res.Stacks[0].NumResourcesUnchecked != 0 || len(res.Stacks[0].ResourceDrifts) != 11 || len(e.f.CallsTo("DescribeStackResourceDrifts")) != 3 {
+			t.Errorf("result %+v, want three pages read: 1 drifted and 0 unchecked", res)
 		}
 	})
 	t.Run("the result is in selection order, with each stack's names and resolved environment (K.5-D2, K.5-D3)", func(t *testing.T) {
@@ -337,7 +338,7 @@ func TestDriftDecisions(t *testing.T) {
 			t.Errorf("sections %#v, want %#v", res.Stacks[0].Formatted, want)
 		}
 	})
-	t.Run("the stacks checked before a failure are returned beside it, and the span isn't ended (K.5-D5, K.3-D10)", func(t *testing.T) {
+	t.Run("the stacks checked before a failure are returned beside it, and the span is ended, where upstream's is left open (K.5-D5, K.3-D10)", func(t *testing.T) {
 		e := newDriftEnv(t)
 		e.deployed("First")
 		e.deployed("Third")
@@ -351,24 +352,52 @@ func TestDriftDecisions(t *testing.T) {
 				t.Error("Third was checked after Missing failed")
 			}
 		}
-		if n := len(e.rec.WithCode(iohost.ToolkitI4592.ID)); n != 0 {
-			t.Errorf("%d span ends, want none", n)
+		ends := e.rec.WithCode(iohost.ToolkitI4592.ID)
+		if len(ends) != 1 || !strings.HasSuffix(ends[0].Text, "Number of resources with drift: 0 (1 unchecked)") {
+			t.Errorf("span ends %+v, want one, with the count so far", ends)
 		}
 	})
-	t.Run("a stack's error is returned as it is (K.5-D6: mirrors upstream pending review)", func(t *testing.T) {
+	t.Run("a cancelled check's span is ended, with a context that isn't done (K.3-D10)", func(t *testing.T) {
+		e := newDriftEnv(t)
+		e.deployed("Stack1")
+		var err error
+		synctest.Test(t, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			e.f.Handle("DetectStackDrift", func(c awsfake.Call) awsfake.Response {
+				cancel()
+				return e.m.Serve(c)
+			})
+			tk, nerr := New(Options{Host: strictHost{e.rec}, AWS: e.tk.aws})
+			if nerr != nil {
+				t.Fatal(nerr)
+			}
+			_, err = tk.Drift(ctx, fixture("stack-with-bucket")(t), DriftOptions{})
+		})
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("Drift() = %v, want the context's error", err)
+		}
+		if n := len(e.rec.WithCode(iohost.ToolkitI4592.ID)); n != 1 {
+			t.Errorf("%d span ends, want 1", n)
+		}
+	})
+	t.Run("a stack's error names the stack, where upstream's doesn't (K.5-D6)", func(t *testing.T) {
 		e := newDriftEnv(t)
 		dir := writeStacks(t, testStack{name: "Missing"})
 		_, err := e.drift(t, inDir(dir), DriftOptions{})
-		if err == nil || !strings.HasSuffix(err.Error(), "Stack with id Missing does not exist") || strings.HasPrefix(err.Error(), "Missing") {
-			t.Errorf("Drift() = %v, want CloudFormation's error without the stack's name", err)
+		if err == nil || !strings.HasSuffix(err.Error(), "Stack with id Missing does not exist") || !strings.HasPrefix(err.Error(), "Missing: ") {
+			t.Errorf("Drift() = %v, want CloudFormation's error after the stack's name", err)
+		}
+		if _, ok := errors.AsType[smithy.APIError](err); !ok {
+			t.Errorf("Drift() = %v, want CloudFormation's error found by errors.As", err)
 		}
 		e = newDriftEnv(t)
 		e.deployed("Failing")
 		e.f.On("DescribeStackDriftDetectionStatus", awsfake.QueryResponse("DescribeStackDriftDetectionStatus", &cloudformation.DescribeStackDriftDetectionStatusOutput{DetectionStatus: types.StackDriftDetectionStatusDetectionFailed, DetectionStatusReason: aws.String("Boom")}))
 		_, err = e.drift(t, inDir(writeStacks(t, testStack{name: "Failing"})), DriftOptions{})
 		// K.5-D9: a failed detection fails the stack.
-		if ce, ok := errors.AsType[*cdkerr.Error](err); !ok || ce.Code != "DriftDetectionFailed" || err.Error() != "Drift detection failed: Boom" {
-			t.Errorf("Drift() = %v, want DriftDetectionFailed as it is", err)
+		if ce, ok := errors.AsType[*cdkerr.Error](err); !ok || ce.Code != "DriftDetectionFailed" || err.Error() != "Failing: Drift detection failed: Boom" {
+			t.Errorf("Drift() = %v, want DriftDetectionFailed after the stack's name", err)
 		}
 	})
 	t.Run("validation findings aren't checked (K.5-D7)", func(t *testing.T) {

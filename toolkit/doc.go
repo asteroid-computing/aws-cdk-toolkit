@@ -165,11 +165,12 @@
 // # Drift
 //
 // [Toolkit.Drift] checks the selected stacks, one at a time, for drift, as cdk drift does, with CloudFormation's drift detection and the base credentials for each stack's environment, assuming no role, as upstream does.
-// It reads one page of each stack's drift records, as upstream does, while K.5-D1 waits for review, so that on a stack with more resources than a page holds, those beyond it are reported unchecked.
-// A stack's error is returned as upstream's is, without the stack's name, while K.5-D6 waits for review.
 // Its formatted sections carry no colour: ADR 0001's translation of coloured strings inside results into structured results, rendered separately, applied (K.5-D4).
-// It departs from upstream where Go idiom differs, or where an approved rule applies:
+// It departs from upstream where upstream is wrong, where Go idiom differs, or where an approved rule applies:
 //
 //   - the result is a slice of the stacks in the order they were selected, where upstream's is an object keyed by display name, and each entry carries the stack's name, its environment, resolved, and its drift records, besides upstream's counts and sections (K.5-D2, K.5-D3);
-//   - a failure returns the stacks checked until then beside the error, as rollback's does, where upstream returns none (K.5-D5).
+//   - a failure returns the stacks checked until then beside the error, as rollback's does, where upstream returns none (K.5-D5);
+//   - every page of each stack's drift records is read, where upstream reads the first only, so that on a stack with more resources than a page holds, those beyond it are reported unchecked and their drift is never seen (K.5-D1);
+//   - a stack's error names the stack, where upstream's doesn't say which stack failed (K.5-D6);
+//   - the span ends when the checks fail, where upstream's is left open (K.3-D10).
 package toolkit

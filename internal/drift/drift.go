@@ -2,7 +2,8 @@
 //
 // [Detect] starts CloudFormation's drift detection of a stack, waits for it, and reads the resources' drift records, as upstream's detectStackDrift does: it polls every 2 seconds, sends a trace every 10 seconds while it waits, and gives up after 5 minutes (K.5-D10).
 // A detection CloudFormation reports failed fails the stack, as upstream's does, though CloudFormation keeps the results of the resources it could check (K.5-D9).
-// It reads one page of the records, as upstream does, pending review of K.5-D1.
+// It reads every page of the records, where upstream reads only the first, so that on a large stack the resources beyond it aren't reported unchecked with their drift unseen (K.5-D1, an upstream defect fixed).
+// "No drift results available" keeps upstream's meaning: the first page has no StackResourceDrifts member.
 //
 // [Format] is upstream's DriftFormatter without colour (K.5-D4): the counts, the four sections, the header and the summary, as upstream writes them.
 // Its construct paths come from the template's aws:cdk:path metadata, then the assembly's logical-ID metadata, as upstream's buildLogicalToPathMap reads them, and are shortened as upstream's formatLogicalId shortens them, which differs from [cloudassembly.ResourceMetadata]'s simplified path: it drops the first component, whatever it is, and a final Default as well as a final Resource.
@@ -87,15 +88,24 @@ func Detect(ctx context.Context, cfn CloudFormation, io *iohelper.Helper, stackN
 	return d, nil
 }
 
-// readResourceDrifts reads the stack's resource drift records.
+// readResourceDrifts reads the stack's resource drift records, every page of them, with the SDK's paginator, sending no MaxResults, so that each page is the service's default; the results are available when the first page has a StackResourceDrifts member.
 //
-// K.5-D1: mirrors upstream pending review: one DescribeStackResourceDrifts call, so only the first page is read, and on a stack with more records than a page holds, the resources on later pages are reported as unchecked and their drift is never seen.
+// Reading every page fixes an upstream defect (K.5-D1, #84): upstream makes one DescribeStackResourceDrifts call, so only the first page is read, and on a stack with more records than a page holds, the resources on later pages are reported as unchecked and their drift is never seen.
 func readResourceDrifts(ctx context.Context, cfn CloudFormation, stackName string) (*Detection, error) {
-	out, err := cfn.DescribeStackResourceDrifts(ctx, &cloudformation.DescribeStackResourceDriftsInput{StackName: aws.String(stackName)})
-	if err != nil {
-		return nil, err
+	pages := cloudformation.NewDescribeStackResourceDriftsPaginator(cfn, &cloudformation.DescribeStackResourceDriftsInput{StackName: aws.String(stackName)})
+	var d *Detection
+	for pages.HasMorePages() {
+		out, err := pages.NextPage(ctx)
+		if err != nil {
+			return nil, err
+		}
+		if d == nil {
+			d = &Detection{Available: out.StackResourceDrifts != nil, ResourceDrifts: out.StackResourceDrifts}
+			continue
+		}
+		d.ResourceDrifts = append(d.ResourceDrifts, out.StackResourceDrifts...)
 	}
-	return &Detection{Available: out.StackResourceDrifts != nil, ResourceDrifts: out.StackResourceDrifts}, nil
+	return d, nil
 }
 
 // waitForDetection polls the detection with the ID until it finishes, and returns its status: upstream's waitForDriftDetection.

@@ -175,7 +175,7 @@ func (f *formatter) sections() iohost.FormattedDrift {
 
 // treeDiff writes one property difference as a branch of a tree, the last one when last: upstream's formatTreeDiff.
 // The marker follows which value is absent, as upstream's Difference has it, whatever the difference's type: [+] with no expected value, [-] with no actual value, and otherwise [~], followed by both values.
-// With both absent, which CloudFormation's API doesn't allow, upstream's Difference throws an AssertionError, and this shows [+]: a notice, of J.2-D8's kind, not a decision.
+// With both absent, which CloudFormation's API doesn't allow, upstream's Difference throws an AssertionError, and this shows [+]: a notice, of J.2-D8's kind, approved by the owner (#84).
 func treeDiff(p types.PropertyDifference, last bool) string {
 	branch := "├"
 	if last {

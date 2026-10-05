@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 	"testing/synctest"
@@ -218,10 +219,11 @@ func TestDetectUpstream(t *testing.T) {
 
 // Tests of K.5's decisions and of what upstream's tests leave out.
 func TestDetectDecisions(t *testing.T) {
-	t.Run("one page of records is read (K.5-D1: mirrors upstream pending review)", func(t *testing.T) {
+	t.Run("every page of records is read, where upstream reads the first only (K.5-D1)", func(t *testing.T) {
 		e := newDetectEnv(t, awsfake.CloudFormationOptions{})
+		ids := []string{"A", "B", "C", "D", "E", "F", "G", "H", "I", "J", "K"}
 		e.m.EditStack("test-stack", func(st *awsfake.FakeStack) {
-			for _, id := range []string{"A", "B", "C", "D", "E", "F", "G"} {
+			for _, id := range ids {
 				st.ResourceDrifts = append(st.ResourceDrifts, types.StackResourceDrift{LogicalResourceId: aws.String(id), ResourceType: aws.String("AWS::S3::Bucket"), StackResourceDriftStatus: types.StackResourceDriftStatusModified})
 			}
 		})
@@ -229,9 +231,21 @@ func TestDetectDecisions(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		var got []string
+		for _, r := range d.ResourceDrifts {
+			got = append(got, aws.ToString(r.LogicalResourceId))
+		}
+		if !slices.Equal(got, ids) || !d.Available {
+			t.Errorf("records %q, available %v; want all %d, in order", got, d.Available, len(ids))
+		}
 		calls := e.f.CallsTo("DescribeStackResourceDrifts")
-		if len(d.ResourceDrifts) != 5 || len(calls) != 1 || calls[0].Params.Has("NextToken") || calls[0].Params.Has("MaxResults") {
-			t.Errorf("%d records in %d calls %+v, want the first page's 5 in one call", len(d.ResourceDrifts), len(calls), calls)
+		if len(calls) != 3 || calls[0].Params.Has("NextToken") || !calls[1].Params.Has("NextToken") || !calls[2].Params.Has("NextToken") {
+			t.Errorf("calls %+v, want three pages, the later two with the token", calls)
+		}
+		for _, c := range calls {
+			if c.Params.Has("MaxResults") {
+				t.Errorf("call %+v sends MaxResults, want the service's default page", c)
+			}
 		}
 	})
 	t.Run("results are unavailable only when the member is absent", func(t *testing.T) {
@@ -244,6 +258,15 @@ func TestDetectDecisions(t *testing.T) {
 		e.records(&cloudformation.DescribeStackResourceDriftsOutput{StackResourceDrifts: []types.StackResourceDrift{}})
 		if d, err := e.detect(t); err != nil || !d.Available {
 			t.Errorf("Detect() with an empty member = %+v, %v; want results available", d, err)
+		}
+		// Only the first page decides, as upstream's one page does (K.5-D1).
+		e = newDetectEnv(t, awsfake.CloudFormationOptions{})
+		e.f.On("DescribeStackResourceDrifts",
+			awsfake.QueryResponse("DescribeStackResourceDrifts", &cloudformation.DescribeStackResourceDriftsOutput{NextToken: aws.String("next")}),
+			awsfake.QueryResponse("DescribeStackResourceDrifts", &cloudformation.DescribeStackResourceDriftsOutput{StackResourceDrifts: []types.StackResourceDrift{{LogicalResourceId: aws.String("R")}}}),
+		)
+		if d, err := e.detect(t); err != nil || d.Available || len(d.ResourceDrifts) != 1 {
+			t.Errorf("Detect() with no member on the first page = %+v, %v; want results unavailable, with the later page's record", d, err)
 		}
 	})
 	t.Run("AWS errors are returned as they are", func(t *testing.T) {

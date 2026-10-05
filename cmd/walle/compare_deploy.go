@@ -32,7 +32,7 @@ import (
 // Then, when the region is bootstrapped, the CLI prepares the change set of a stack from the fixture corpus's two-empty-stacks, whose template is an asset, with --method=prepare-change-set, which publishes it, and Toolkit.Deploy executes it with ExecuteChangeSetDeployment.
 //
 // Last, the drift action runs on a stack of its own (K.5-D11): the CLI deploys walle-compare-drift-<random>, 150 SSM parameters, more than a page of DescribeStackResourceDrifts holds by default; one is changed outside CloudFormation and one deleted; Toolkit.Drift checks the stack, and reports the counts and how many drift records it read, which shows the page size; and the CLI's cdk drift checks it too, its output printed beside the toolkit's for the record.
-// The toolkit reads one page of records, as upstream does, pending review of K.5-D1, so the step fails only when the action does, or when every resource was checked and the counts aren't two drifted and none unchecked.
+// The toolkit reads every page of records (K.5-D1), so the step fails unless the counts are two drifted and none unchecked.
 //
 // After each step, the stack must be in the status the deployment leaves it in, with the resources its template declares.
 // The stacks are named walle-compare-deploy-<random>, walle-compare-direct-<random>, walle-compare-rollback-<random>, walle-compare-producer-<random> and walle-compare-consumer-<random>; the first two hold only wait conditions and their handles, the last two only wait condition handles, and the third a Lambda function, its role, which has no permissions, and the custom resource, all of which cost nothing at rest; and they are deleted at the end, whatever happened.
@@ -295,10 +295,10 @@ func (c *compareDeployCmd) drift(work, suffix, cdk string, env []string, deployc
 		return fmt.Errorf("checking %s for drift gave %+v, want its drift", stack, res)
 	}
 	s := res.Stacks[0]
-	// Reported, not judged, while K.5-D1 waits for review: with one page read, the resources beyond it are unchecked.
+	// The records read show the page size upstream's single call would have stopped at (K.5-D1).
 	fmt.Fprintf(os.Stderr, "walle: report for K.5-D1: Toolkit.Drift read %d drift records for %d resources, and found %d drifted and %d unchecked\n", s.Records, driftParameters, s.Drifted, s.Unchecked)
-	if s.Unchecked == 0 && s.Drifted != 2 {
-		return fmt.Errorf("checking %s for drift found %d drifted with every resource checked, want 2: one modified and one deleted", stack, s.Drifted)
+	if s.Unchecked != 0 || s.Drifted != 2 {
+		return fmt.Errorf("checking %s for drift found %d drifted and %d unchecked, want 2, one modified and one deleted, and none unchecked", stack, s.Drifted, s.Unchecked)
 	}
 	fmt.Fprintf(os.Stderr, "==> cdk %s drift %s, for the record\n", upstream.CLIVersion, stack)
 	return runEnv(work, env, cdk, "drift", stack, "--app", dir, "--no-notices")

@@ -32,20 +32,23 @@ type DriftResult struct {
 //
 // The checks are a span, CDK_TOOLKIT_I4000 to CDK_TOOLKIT_I4592, whose start code is the diff's, as upstream's is (A.3-D2).
 // Each stack is checked with the base credentials for its environment, resolved, and no role, as upstream checks it, so that a stack in another account needs credentials for that account, and others fail with Code "IncorrectDefaultCredentials" (K.5-D8).
-// CloudFormation's drift detection is started, waited for, and its records read, as the internal drift package's Detect does, failing with Code "DriftDetectionFailed" when CloudFormation reports the detection failed (K.5-D9), or "DriftDetectionTimeout" after 5 minutes (K.5-D10); only the first page of records is read, as upstream reads it (K.5-D1, pending review).
+// CloudFormation's drift detection is started, waited for, and its records read, as the internal drift package's Detect does, failing with Code "DriftDetectionFailed" when CloudFormation reports the detection failed (K.5-D9), or "DriftDetectionTimeout" after 5 minutes (K.5-D10); every page of records is read.
 // A stack for which CloudFormation returns no drift results gets CDK_TOOLKIT_W4591 and no entry in the result; the others get their header at info, their sections in sync and unchecked at debug, modified and deleted at info, and CDK_TOOLKIT_I4590 with the summary.
 // The span ends with the number of resources with drift, and of those unchecked, and a warning follows when any stack had no drift results.
 //
 // The selected stacks' validation findings aren't checked, as upstream's drift doesn't check them, unlike [Toolkit.Synth], [Toolkit.Deploy] and [Toolkit.Rollback], so that an app with error annotations can still be checked for drift (K.5-D7).
 //
-// A stack's error is returned as it is, without the stack's name, as upstream's is (K.5-D6, pending review); the stacks after it aren't checked, and the span isn't ended, as upstream's isn't.
+// A stack's error is "<display name>: " and its cause, which errors.Is and errors.As find; the stacks after it aren't checked.
 //
 // The formatted sections carry no colour, as ADR 0001 translates coloured strings inside results into structured results, rendered separately (K.5-D4).
 //
-// It departs from upstream in two places:
+// It departs from upstream in five places:
 //
 //   - the result is a slice in selection order, where upstream's is an object keyed by display name, and each entry carries the stack's name, display name, resolved environment and drift records besides upstream's counts and sections (K.5-D2, K.5-D3);
-//   - when a stack fails, the stacks checked until then are returned beside the error, where upstream returns none (K.5-D5).
+//   - when a stack fails, the stacks checked until then are returned beside the error, where upstream returns none (K.5-D5);
+//   - every page of a stack's drift records is read, where upstream reads the first only, so that on a large stack the resources beyond it are reported unchecked and their drift is never seen (K.5-D1);
+//   - a stack's error names the stack, where upstream's doesn't say which stack failed (K.5-D6);
+//   - the span ends when the checks fail, with the counts so far, where upstream leaves it open (K.3-D10).
 //
 // Cancelling ctx stops the wait for a detection, which goes on in CloudFormation, and no further stack is checked.
 func (t *Toolkit) Drift(ctx context.Context, src Source, opts DriftOptions) (*DriftResult, error) {
@@ -69,18 +72,31 @@ func (t *Toolkit) drift(ctx context.Context, sv services, a *cloudassembly.Assem
 		return nil, err
 	}
 	sio := span.Helper()
+	unavailable, total, unchecked := 0, 0, 0
+	endText := func() string {
+		text := fmt.Sprintf("\n✨  Number of resources with drift: %d", total)
+		if unchecked > 0 {
+			text += fmt.Sprintf(" (%d unchecked)", unchecked)
+		}
+		return text
+	}
+	// fail ends the span with the counts so far, under WithoutCancel, since it is cleanup, and returns res and err, which fixes an upstream defect (K.3-D10, #82): upstream ends the span only on success, so a host timing the checks waits for an end that never comes.
+	// The span's own error is dropped, as err is returned.
+	fail := func(res *DriftResult, err error) (*DriftResult, error) {
+		_, _ = span.EndText(context.WithoutCancel(ctx), endText(), iohost.SpanEnd{})
+		return res, err
+	}
 	p, err := sv.aws(ctx)
 	if err != nil {
-		return nil, err
+		return fail(nil, err)
 	}
 	res := &DriftResult{Stacks: []iohost.StackDrift{}}
-	unavailable, total, unchecked := 0, 0, 0
 	for _, s := range selection.Stacks {
 		d, err := driftStack(ctx, sio, p, s)
 		if err != nil {
-			// K.5-D5: the stacks checked until then are returned beside the error.
-			// K.3-D10: mirrors upstream pending review: the span isn't ended when a stack fails.
-			return res, driftStackError(s, err)
+			// The stacks checked until then are returned beside the error (K.5-D5).
+			// The error names the stack, so that errors.Is and errors.As still find its cause, which fixes an upstream defect (K.5-D6, #84): upstream returns the error as it is, so that when several stacks are checked it doesn't say which one failed.
+			return fail(res, fmt.Errorf("%s: %w", cmp.Or(s.DisplayName, s.StackName), err))
 		}
 		if d == nil {
 			unavailable++
@@ -90,11 +106,7 @@ func (t *Toolkit) drift(ctx context.Context, sv services, a *cloudassembly.Assem
 		total += d.NumResourcesWithDrift
 		unchecked += d.NumResourcesUnchecked
 	}
-	text := fmt.Sprintf("\n✨  Number of resources with drift: %d", total)
-	if unchecked > 0 {
-		text += fmt.Sprintf(" (%d unchecked)", unchecked)
-	}
-	if _, err := span.EndText(ctx, text, iohost.SpanEnd{}); err != nil {
+	if _, err := span.EndText(ctx, endText(), iohost.SpanEnd{}); err != nil {
 		return res, err
 	}
 	if unavailable > 0 {
@@ -161,11 +173,4 @@ func driftStack(ctx context.Context, io *iohelper.Helper, p *awsauth.Provider, s
 		return nil, err
 	}
 	return d, nil
-}
-
-// driftStackError returns the error of checking the stack s for drift.
-//
-// K.5-D6: mirrors upstream pending review: the error is returned as it is, without the stack's name, so that when several stacks are checked it doesn't say which one failed.
-func driftStackError(s *cloudassembly.Stack, err error) error {
-	return err
 }

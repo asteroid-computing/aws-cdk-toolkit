@@ -403,7 +403,7 @@ type StackDrift struct {
 	// NumResourcesUnchecked is the number of the template's resources, not counting the CDK's metadata resource, that have no drift record, or one with status UNKNOWN.
 	NumResourcesUnchecked int
 
-	// ResourceDrifts are the stack's resource drift records, as CloudFormation returned them: the first page only, as upstream reads them (K.5-D1, pending review).
+	// ResourceDrifts are the stack's resource drift records, as CloudFormation returned them: every page, where upstream reads the first only (K.5-D1).
 	ResourceDrifts []types.StackResourceDrift
 
 	// Formatted is the drift as upstream's formatter writes it, without colour (K.5-D4).
