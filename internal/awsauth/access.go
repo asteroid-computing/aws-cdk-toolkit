@@ -190,6 +190,11 @@ func (a *Access) cached(ctx context.Context, env cloudassembly.Environment, mode
 	return v.(access), nil
 }
 
+// Placeholders returns the resolver of the placeholders in a stack's role ARNs for env, the stack's environment, resolved: ${AWS::AccountId} and ${AWS::Region} from env, and ${AWS::Partition} from env's base credentials, as upstream's replacePlaceholders does.
+func (a *Access) Placeholders(env cloudassembly.Environment) cloudassembly.PlaceholderResolver {
+	return placeholders{p: a.p, env: env}
+}
+
 // placeholders resolves ${AWS::AccountId} and ${AWS::Region} from an environment, and ${AWS::Partition} from its base credentials, as upstream's replaceEnvPlaceholders does.
 type placeholders struct {
 	p   *Provider

@@ -305,3 +305,43 @@ func TestBuildWithAssets(t *testing.T) {
 		wantTraversal(t, traverse(t, g, false), []string{"build-abcdef-", "publish-abcdef-", "StackA", "publish-abcdef-", "StackB"})
 	})
 }
+
+func TestBuildDestroy(t *testing.T) {
+	a := newAsm(t)
+	a.stack("stackA", "")
+	a.assets("stackBassets", map[string]any{"F1": file("xyz", map[string]string{"D1": "bucket"})})
+	a.stack("stackB", "", "stackA", "stackBassets")
+	a.stack("stackC", "", "stackA", "stackB")
+	a.stack("unselected", "")
+	a.stack("stackD", "", "unselected")
+	stacks := slices.DeleteFunc(a.load().Stacks(), func(s *cloudassembly.Stack) bool { return s.ID == "unselected" })
+	g, err := BuildDestroy(stacks)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var ids []string
+	for n := range g.Nodes() {
+		if _, ok := n.(*StackNode); !ok || n.Info().Priority != 0 {
+			t.Errorf("node %s is %T with priority %d, want a stack with priority 0", n.Info().ID, n, n.Info().Priority)
+		}
+		ids = append(ids, n.Info().ID)
+	}
+	if want := []string{"stackA", "stackB", "stackC", "stackD"}; !slices.Equal(ids, want) {
+		t.Errorf("nodes = %v, want %v, with no asset nodes", ids, want)
+	}
+	for id, want := range map[string][]string{"stackA": {"stackB", "stackC"}, "stackB": {"stackC"}, "stackC": nil, "stackD": nil} {
+		if deps := g.dependencies(id); !slices.Equal(deps, want) {
+			t.Errorf("%s depends on %v, want %v", id, deps, want)
+		}
+	}
+	wantTraversal(t, traverse(t, g, false), []string{"stackC", "stackD", "stackB", "stackA"})
+}
+
+func TestBuildDestroyDuplicate(t *testing.T) {
+	a := newAsm(t)
+	a.stack("stackA", "")
+	s := a.load().Stacks()
+	if _, err := BuildDestroy([]*cloudassembly.Stack{s[0], s[0]}); err == nil || !strings.Contains(err.Error(), "Duplicate use of node id: stackA") {
+		t.Errorf("BuildDestroy of a stack given twice = %v, want a duplicate node error", err)
+	}
+}

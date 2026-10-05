@@ -2,7 +2,7 @@
 //
 // Run it from the repository root, with credentials for the account to deploy to:
 //
-//	go run ./internal/tools/deploycheck [-profile name] [-region name] [-no-rollback] [-force] [-orphan ids] [-v] <command> <assembly dir> <stack> [change set]
+//	go run ./internal/tools/deploycheck [-profile name] [-region name] [-no-rollback] [-force] [-orphan ids] [-v] <command> <assembly dir> [stack] [change set]
 //
 // The commands are:
 //
@@ -13,7 +13,8 @@
 //   - skip: print whether a deployment of the stack would be skipped, as JSON: {"skip": true} or false;
 //   - delete-change-set: delete the named change set, leaving the stack, as a REVIEW_IN_PROGRESS stack whose last change set goes is left;
 //   - status: print the stack's status and the logical IDs of its template's resources, as JSON;
-//   - destroy: delete the stack, if it exists, and wait for it to go, with deploy.Destroy (G.8).
+//   - destroy: delete the stack, if it exists, and wait for it to go, with deploy.Destroy (G.8);
+//   - destroy-app: destroy every stack of the assembly with Toolkit.Destroy, two at once, which takes no stack (G.8-D7).
 //
 // The stack's template must be small enough to send inline, since nothing is published.
 package main
@@ -39,9 +40,10 @@ import (
 	"github.com/asteroid-computing/aws-cdk-toolkit/internal/iohelper"
 	"github.com/asteroid-computing/aws-cdk-toolkit/iohost"
 	"github.com/asteroid-computing/aws-cdk-toolkit/iohost/console"
+	"github.com/asteroid-computing/aws-cdk-toolkit/toolkit"
 )
 
-const usage = "usage: deploycheck [-profile name] [-region name] [-no-rollback] [-v] <prepare|execute|direct|rollback|skip|delete-change-set|status|destroy> <assembly dir> <stack> [change set]"
+const usage = "usage: deploycheck [-profile name] [-region name] [-no-rollback] [-v] <prepare|execute|direct|rollback|skip|delete-change-set|status|destroy|destroy-app> <assembly dir> [stack] [change set]"
 
 func main() {
 	profile := flag.String("profile", "", "AWS profile to use")
@@ -52,6 +54,13 @@ func main() {
 	verbose := flag.Bool("v", false, "show debug messages")
 	flag.Parse()
 	args := flag.Args()
+	if len(args) == 2 && args[0] == "destroy-app" {
+		if err := destroyApp(context.Background(), args[1], *profile, *region, *verbose); err != nil {
+			fmt.Fprintln(os.Stderr, "deploycheck:", err)
+			os.Exit(1)
+		}
+		return
+	}
 	if len(args) < 3 || (args[0] == "prepare" || args[0] == "execute" || args[0] == "delete-change-set") != (len(args) == 4) {
 		fmt.Fprintln(os.Stderr, usage)
 		os.Exit(2)
@@ -264,6 +273,26 @@ func skip(ctx context.Context, io *iohelper.Helper, t deploy.Target, stack *clou
 		return err
 	}
 	fmt.Println(string(b))
+	return nil
+}
+
+// destroyApp destroys every stack of the assembly in dir with Toolkit.Destroy, two at once, so that it fails unless the work graph orders a stack's deletion before that of a stack it depends on.
+func destroyApp(ctx context.Context, dir, profile, region string, verbose bool) error {
+	host := console.Default()
+	if verbose {
+		host.Level = iohost.LevelDebug
+	}
+	tk, err := toolkit.New(toolkit.Options{Host: host, AWS: toolkit.AWSOptions{Profile: profile, Region: region}})
+	if err != nil {
+		return err
+	}
+	res, err := tk.Destroy(ctx, toolkit.FromAssemblyDirectory(dir, toolkit.AssemblyDirectoryOptions{}), toolkit.DestroyOptions{Concurrency: 2})
+	if err != nil {
+		return err
+	}
+	for _, s := range res.Stacks {
+		fmt.Fprintf(os.Stderr, "deploycheck: destroyed %s, existed %t\n", s.StackName, s.StackExisted)
+	}
 	return nil
 }
 

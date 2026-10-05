@@ -51,6 +51,10 @@ var payloads = map[string]string{
 	"DiagnosedStack":                     "DiagnosedStack",
 	"BootstrapEnvironmentProgress":       "BootstrapEnvironmentProgress",
 	"{ environment: cxapi.Environment }": "EnvironmentPayload",
+	"ConfirmationRequest":                "ConfirmationRequest",
+	"StackDestroy":                       "StackDestroy",
+	"StackDestroyProgress":               "StackDestroyProgress",
+	"cxapi.CloudFormationStackArtifact":  "StackArtifact",
 }
 
 // Entry is one code in upstream's registry.

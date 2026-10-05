@@ -171,3 +171,22 @@ func hash(assetID string, part any) string {
 	sum := sha256.Sum256(b)
 	return hex.EncodeToString(sum[:])
 }
+
+// BuildDestroy returns the graph that destroys stacks: upstream's buildDestroyWorkGraph.
+// Each stack is a [*StackNode] keyed by its hierarchical ID, with priority 0, and the dependencies are reversed, so that a stack is destroyed before the stacks it depends on (EI-3, G.8-D1).
+// Only direct dependencies between the given stacks count, as upstream's; one through a stack that wasn't given doesn't order the two.
+func BuildDestroy(stacks []*cloudassembly.Stack) (*Graph, error) {
+	g := New()
+	for _, s := range stacks {
+		if err := g.Add(&StackNode{NodeInfo: NodeInfo{ID: s.HierarchicalID()}, Stack: s}); err != nil {
+			return nil, err
+		}
+	}
+	for _, s := range stacks {
+		for _, id := range stackIDs(s.Dependencies) {
+			// A dependency on a stack that wasn't given is left out with the absent node.
+			g.AddDependency(id, s.HierarchicalID())
+		}
+	}
+	return g, nil
+}

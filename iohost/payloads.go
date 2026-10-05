@@ -59,6 +59,34 @@ type ErrorPayload struct {
 	Err error
 }
 
+// ConfirmationRequest is the payload of a request to confirm an action, such as destroying stacks (CDK_TOOLKIT_I7010) or rolling back during a deployment (CDK_TOOLKIT_I5050).
+type ConfirmationRequest struct {
+	// Motivation is why the action needs confirming, which a host may show the person it asks.
+	Motivation string
+
+	// Concurrency is the number of operations in progress, when there is more than one, in which case a host may decide that asking is too confusing; zero means there are none.
+	Concurrency int
+}
+
+// StackDestroy is the payload of the message that starts destroying stacks (CDK_TOOLKIT_I7101).
+type StackDestroy struct {
+	// Stacks are the stacks to destroy.
+	Stacks []*cloudassembly.Stack
+}
+
+// StackDestroyProgress is the payload of the message that starts destroying one stack (CDK_TOOLKIT_I7100).
+type StackDestroyProgress struct {
+	// Total is the number of stacks being destroyed, and Current this one's place among them, from 1, counted as each starts.
+	Total   int
+	Current int
+
+	// Stack is the stack being destroyed.
+	Stack *cloudassembly.Stack
+}
+
+// StackArtifact is the payload of a message about one stack, such as the result of destroying it (CDK_TOOLKIT_I7900): the stack's cloud assembly artifact.
+type StackArtifact = *cloudassembly.Stack
+
 // BootstrapEnvironmentProgress is the payload of the message that starts bootstrapping one environment (CDK_TOOLKIT_I9100).
 type BootstrapEnvironmentProgress struct {
 	// Total is the number of environments being bootstrapped, and Current this one's place among them, from 1.

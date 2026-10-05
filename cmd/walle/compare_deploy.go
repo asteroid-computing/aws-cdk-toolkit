@@ -23,8 +23,10 @@ import (
 // Then the toolkit rolls back: the second stack, paused in UPDATE_FAILED again, is rolled back, and a second rollback finds nothing to do; and a third stack is put in UPDATE_ROLLBACK_FAILED on purpose, by a custom resource whose handler fails the rollback's update, which a plain rollback can't recover and a forced one does, skipping it.
 // On that stack it also reports, without judging, whether CloudFormation creates a change set for a stack in UPDATE_ROLLBACK_FAILED, the question open on #47.
 //
+// Then the toolkit destroys an app of two stacks, deployed by the CLI, in which walle-compare-consumer-<random> imports an output that walle-compare-producer-<random> exports, and so depends on it: Toolkit.Destroy, two stacks at once, must delete the consumer first, since CloudFormation refuses to delete an export in use (G.8-D7).
+//
 // After each step, the stack must be in the status the deployment leaves it in, with the resources its template declares.
-// The stacks are named walle-compare-deploy-<random>, walle-compare-direct-<random> and walle-compare-rollback-<random>; the first two hold only wait conditions and their handles, the third a Lambda function, its role, which has no permissions, and the custom resource, all of which cost nothing at rest; and they are deleted at the end, whatever happened.
+// The stacks are named walle-compare-deploy-<random>, walle-compare-direct-<random>, walle-compare-rollback-<random>, walle-compare-producer-<random> and walle-compare-consumer-<random>; the first two hold only wait conditions and their handles, the last two only wait condition handles, and the third a Lambda function, its role, which has no permissions, and the custom resource, all of which cost nothing at rest; and they are deleted at the end, whatever happened.
 type compareDeployCmd struct {
 	Profile string `help:"AWS profile to use; empty means the default credentials, which may come from instance metadata."`
 	Region  string `help:"AWS region to use; empty means AWS_REGION or AWS_DEFAULT_REGION, one of which must then be set."`
@@ -49,6 +51,8 @@ func (c *compareDeployCmd) Run(r *repo) (err error) {
 	stack := "walle-compare-deploy-" + hex.EncodeToString(suffix)
 	directStack := "walle-compare-direct-" + hex.EncodeToString(suffix)
 	rollbackStack := "walle-compare-rollback-" + hex.EncodeToString(suffix)
+	producer := "walle-compare-producer-" + hex.EncodeToString(suffix)
+	consumer := "walle-compare-consumer-" + hex.EncodeToString(suffix)
 
 	deploycheck := func(args ...string) (string, error) {
 		flags := []string{"run", "./internal/tools/deploycheck", "-region", region}
@@ -111,11 +115,25 @@ func (c *compareDeployCmd) Run(r *repo) (err error) {
 	if err != nil {
 		return err
 	}
+	app, err := writeDestroyAssembly(work, "destroy-app", producer, consumer)
+	if err != nil {
+		return err
+	}
 	// Each stack is deleted through an assembly that holds it, since deploycheck finds a stack by name in its assembly.
 	for s, dir := range map[string]string{stack: first, directStack: directFirst, rollbackStack: rollbackFirst} {
 		defer func() {
 			fmt.Fprintf(os.Stderr, "==> deleting stack %s\n", s)
 			if _, derr := deploycheck("destroy", dir, s); derr != nil {
+				err = fmt.Errorf("%w; and deleting stack %s failed, so delete it yourself: %v", err, s, derr)
+			}
+		}()
+	}
+
+	// The consumer is deleted before the producer whose export it imports, since deferred calls run last first.
+	for _, s := range []string{producer, consumer} {
+		defer func() {
+			fmt.Fprintf(os.Stderr, "==> deleting stack %s\n", s)
+			if _, derr := deploycheck("destroy", app, s); derr != nil {
 				err = fmt.Errorf("%w; and deleting stack %s failed, so delete it yourself: %v", err, s, derr)
 			}
 		}()
@@ -166,6 +184,25 @@ func (c *compareDeployCmd) Run(r *repo) (err error) {
 		return err
 	}
 	fmt.Fprintln(os.Stderr, "walle: rollbacks behave as G.7 says")
+
+	if err := cli(app, "--all"); err != nil {
+		return err
+	}
+	for _, s := range []string{producer, consumer} {
+		if err := want(app, s, "CREATE_COMPLETE", "Handle"); err != nil {
+			return err
+		}
+	}
+	fmt.Fprintln(os.Stderr, "==> toolkit destroys the app, two stacks at once")
+	if _, err := deploycheck("destroy-app", app); err != nil {
+		return err
+	}
+	for _, s := range []string{producer, consumer} {
+		if err := want(app, s, "NOT_FOUND"); err != nil {
+			return err
+		}
+	}
+	fmt.Fprintln(os.Stderr, "walle: the toolkit destroys a stack before the stack it depends on")
 	return nil
 }
 
@@ -415,6 +452,40 @@ func writeDeployTemplate(work, name, stack string, resources map[string]any) (st
 		return "", err
 	}
 	if err := os.WriteFile(filepath.Join(dir, stack+".template.json"), template, 0o644); err != nil {
+		return "", err
+	}
+	return dir, os.WriteFile(filepath.Join(dir, "manifest.json"), manifest, 0o644)
+}
+
+// writeDestroyAssembly writes, in the directory name under work, an assembly with two environment-agnostic stacks, each holding a wait condition handle: producer, which exports the handle's name, and consumer, which imports it in an output and depends on producer; and returns the directory.
+func writeDestroyAssembly(work, name, producer, consumer string) (string, error) {
+	dir := filepath.Join(work, name)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return "", err
+	}
+	handle := map[string]any{"Handle": map[string]string{"Type": "AWS::CloudFormation::WaitConditionHandle"}}
+	templates := map[string]map[string]any{
+		producer: {"Resources": handle, "Outputs": map[string]any{"Handle": map[string]any{"Value": map[string]string{"Ref": "Handle"}, "Export": map[string]string{"Name": producer + "-handle"}}}},
+		consumer: {"Resources": handle, "Outputs": map[string]any{"Imported": map[string]any{"Value": map[string]string{"Fn::ImportValue": producer + "-handle"}}}},
+	}
+	artifacts := map[string]any{}
+	for stack, template := range templates {
+		b, err := json.Marshal(template, json.Deterministic(true))
+		if err != nil {
+			return "", err
+		}
+		if err := os.WriteFile(filepath.Join(dir, stack+".template.json"), b, 0o644); err != nil {
+			return "", err
+		}
+		artifacts[stack] = map[string]any{
+			"type":        "aws:cloudformation:stack",
+			"environment": "aws://unknown-account/unknown-region",
+			"properties":  map[string]string{"templateFile": stack + ".template.json"},
+		}
+	}
+	artifacts[consumer].(map[string]any)["dependencies"] = []string{producer}
+	manifest, err := json.Marshal(map[string]any{"version": "54.0.0", "artifacts": artifacts})
+	if err != nil {
 		return "", err
 	}
 	return dir, os.WriteFile(filepath.Join(dir, "manifest.json"), manifest, 0o644)
