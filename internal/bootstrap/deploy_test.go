@@ -1,6 +1,7 @@
 package bootstrap
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"strconv"
@@ -580,4 +581,38 @@ func TestTemplateVersion(t *testing.T) {
 			t.Errorf("TemplateVersion(%s) = %d, want %d", tc.template, got, tc.want)
 		}
 	}
+}
+
+// cancelOn is a host that cancels a context when it is sent a message containing want.
+type cancelOn struct {
+	iohost.Host
+	want   string
+	cancel context.CancelFunc
+}
+
+func (h *cancelOn) Notify(ctx context.Context, msg iohost.Message) error {
+	if strings.Contains(msg.Text, h.want) {
+		h.cancel()
+	}
+	return h.Host.Notify(ctx, msg)
+}
+
+func TestDeployCancellation(t *testing.T) {
+	runDeploy(t, "a bootstrap cancelled before its change set is executed leaves nothing behind", func(t *testing.T, e *deployEnv) {
+		// Found by G.10's audit (#56): the change set and the REVIEW_IN_PROGRESS stack it made were left.
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		o := e.o
+		o.Parameters.CloudFormationExecutionPolicies = policies
+		o.IO = iohelper.New(&cancelOn{Host: e.rec, want: "Initiating execution of changeset", cancel: cancel}, iohost.ActionBootstrap)
+		_, err := Deploy(ctx, o)
+		if !errors.Is(err, context.Canceled) {
+			t.Errorf("Deploy() = %v, want it cancelled", err)
+		}
+		for _, s := range e.m.Stacks() {
+			if s.Status != "DELETE_COMPLETE" || len(s.ChangeSets) != 0 {
+				t.Errorf("left behind: stack %s, %s, with %d change sets", s.Name, s.Status, len(s.ChangeSets))
+			}
+		}
+	})
 }

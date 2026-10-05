@@ -325,6 +325,10 @@ func update(ctx context.Context, o DeployOptions, name string, info *ToolkitInfo
 	}
 	res, err := cs.Execute(ctx)
 	if err != nil {
+		// A change set left unexecuted, as when the deployment is cancelled before it is executed, is removed, so that nothing is left behind (EG-5); after execution this does nothing.
+		if cerr := cs.Cleanup(ctx); cerr != nil {
+			return Result{}, errors.Join(err, cerr)
+		}
 		return Result{}, err
 	}
 	d, ok := res.(*deploy.Deployed)
