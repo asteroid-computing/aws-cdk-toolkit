@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"time"
 
@@ -11,6 +12,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/cloudformation"
 	"github.com/aws/aws-sdk-go-v2/service/cloudformation/types"
 
+	"github.com/asteroid-computing/aws-cdk-toolkit/cdkerr"
 	"github.com/asteroid-computing/aws-cdk-toolkit/internal/iohelper"
 )
 
@@ -94,7 +96,9 @@ func (d *Describer) DescribeForExecution(ctx context.Context, diagnoser *Diagnos
 }
 
 // WaitForGone waits for the change set to be deleted, or not to exist.
-// As upstream, a change set that failed to delete counts as gone.
+//
+// A change set that failed to delete fails with a [cdkerr.KindDeployment] error with DeploymentCode "ChangeSetDeleteFailed" and CloudFormation's reason.
+// Upstream counts it as gone, and deploy then fails to create a change set of the same name (G.1-D5).
 func (d *Describer) WaitForGone(ctx context.Context) error {
 	if err := d.io.Debugf(ctx, "Waiting for changeset %s on stack %s to finish deleting...", d.name, d.stackDisplay); err != nil {
 		return err
@@ -107,8 +111,11 @@ func (d *Describer) WaitForGone(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
-		if out.Status == types.ChangeSetStatusDeleteComplete || out.Status == types.ChangeSetStatusDeleteFailed {
+		switch out.Status {
+		case types.ChangeSetStatusDeleteComplete:
 			return nil
+		case types.ChangeSetStatusDeleteFailed:
+			return &cdkerr.Error{Kind: cdkerr.KindDeployment, Code: "DeploymentError", DeploymentCode: "ChangeSetDeleteFailed", Msg: fmt.Sprintf("Change set %s on stack %s failed to delete: %s", d.name, d.stackDisplay, aws.ToString(out.StatusReason))}
 		}
 		if err := sleep(ctx, pollInterval); err != nil {
 			return err

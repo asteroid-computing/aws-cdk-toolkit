@@ -24,6 +24,7 @@ type compareCmd struct {
 	Lookups compareLookupsCmd `cmd:"" help:"Synthesize the lookup fixture app with the CDK CLI and with the toolkit's context providers, against a real account, and compare the context values they find. Needs credentials, a bootstrapped region, and the CDK CLI and Node that mise.toml pins."`
 	Interop compareInteropCmd `cmd:"" help:"Catch the toolkit and the CDK CLI each holding the lock on a cloud assembly directory while the other tries to take it, with an app that blocks. Needs the CDK CLI and Node that mise.toml pins, but no AWS."`
 	Actions compareActionsCmd `cmd:"" help:"Run the CDK CLI's ls and synth and the toolkit's List and Synth on every fixture assembly, and compare what they report. Needs the CDK CLI and Node that mise.toml pins, but no AWS credentials."`
+	Deploy  compareDeployCmd  `cmd:"" help:"Deploy a stack without assets with change sets that the toolkit prepares and the CDK CLI executes, and the other way round, against a real account. Creates and deletes a stack. Needs credentials, and the CDK CLI and Node that mise.toml pins."`
 }
 
 // compareLookupsCmd compares the context the CDK CLI and the toolkit look up for the lookup fixture app (Epic D's D.2-D6, and the comparison #28 and #32 wait for).
@@ -41,24 +42,9 @@ func (c *compareLookupsCmd) Run(r *repo) error {
 	if err != nil {
 		return err
 	}
-	region := c.Region
-	for _, k := range []string{"AWS_REGION", "AWS_DEFAULT_REGION"} {
-		if region == "" {
-			region = os.Getenv(k)
-		}
-	}
-	if region == "" {
-		// The Go SDK doesn't read the region from instance metadata, and the CLI only does on EC2, so the two could otherwise disagree.
-		return errors.New("set --region, AWS_REGION or AWS_DEFAULT_REGION, so the CLI and the toolkit use the same region")
-	}
-	env := []string{"AWS_REGION=" + region}
-	if c.Profile != "" {
-		env = append(env, "AWS_PROFILE="+c.Profile)
-	}
-	if _, ok := os.LookupEnv("AWS_EC2_METADATA_DISABLED"); !ok {
-		// Off EC2, the CLI turns instance metadata off unless this is set.
-		env = append(env, "AWS_EC2_METADATA_DISABLED=false")
-		fmt.Fprintln(os.Stderr, "walle: setting AWS_EC2_METADATA_DISABLED=false, so the CLI can use instance metadata credentials off EC2")
+	region, env, err := awsEnv(c.Profile, c.Region)
+	if err != nil {
+		return err
 	}
 
 	work, err := os.MkdirTemp("", "walle-compare-")
@@ -111,6 +97,29 @@ func (c *compareLookupsCmd) Run(r *repo) error {
 	os.RemoveAll(work)
 	fmt.Fprintf(os.Stderr, "walle: the CLI and the toolkit found the same %d context values\n", keys)
 	return nil
+}
+
+// awsEnv returns the region the CLI and the toolkit are to use, given profile and region, which may be empty, and the environment entries that make the CLI use it and the profile.
+func awsEnv(profile, region string) (string, []string, error) {
+	for _, k := range []string{"AWS_REGION", "AWS_DEFAULT_REGION"} {
+		if region == "" {
+			region = os.Getenv(k)
+		}
+	}
+	if region == "" {
+		// The Go SDK doesn't read the region from instance metadata, and the CLI only does on EC2, so the two could otherwise disagree.
+		return "", nil, errors.New("set --region, AWS_REGION or AWS_DEFAULT_REGION, so the CLI and the toolkit use the same region")
+	}
+	env := []string{"AWS_REGION=" + region}
+	if profile != "" {
+		env = append(env, "AWS_PROFILE="+profile)
+	}
+	if _, ok := os.LookupEnv("AWS_EC2_METADATA_DISABLED"); !ok {
+		// Off EC2, the CLI turns instance metadata off unless this is set.
+		env = append(env, "AWS_EC2_METADATA_DISABLED=false")
+		fmt.Fprintln(os.Stderr, "walle: setting AWS_EC2_METADATA_DISABLED=false, so the CLI can use instance metadata credentials off EC2")
+	}
+	return region, env, nil
 }
 
 // pinnedCDK returns the path of the CDK CLI that mise.toml pins, the release built from the pinned upstream commit, rather than whatever cdk is on the PATH.
