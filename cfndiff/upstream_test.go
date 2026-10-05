@@ -22,10 +22,20 @@ func template(t testing.TB, s string) *Object {
 	return o
 }
 
+// diffTemplates returns FullDiff of two templates, failing the test if it fails.
+func diffTemplates(t testing.TB, current, new *Object, opts Options) *TemplateDiff {
+	t.Helper()
+	d, err := FullDiff(current, new, opts)
+	if err != nil {
+		t.Fatalf("FullDiff: %v", err)
+	}
+	return d
+}
+
 // fullDiff returns FullDiff of two templates written as JSON, without a change set.
 func fullDiff(t testing.TB, current, new string) *TemplateDiff {
 	t.Helper()
-	return FullDiff(template(t, current), template(t, new), Options{})
+	return diffTemplates(t, template(t, current), template(t, new), Options{})
 }
 
 // changedResource returns the resource's change from d's changed resources, failing if it isn't among them.
@@ -385,7 +395,7 @@ func TestSameLengthDependsOnArraysWithDifferentElementsAreUnequal(t *testing.T) 
 func TestDependsOnArraysWithTheSameElementsInADifferentOrderAreEqualAndInputsAreNotMutated(t *testing.T) {
 	current := template(t, dependsOnTemplate(`["SomeResource", "AnotherResource", "SomeResource"]`))
 	new := template(t, dependsOnTemplate(`["SomeResource", "SomeResource", "AnotherResource"]`))
-	d := FullDiff(current, new, Options{})
+	d := diffTemplates(t, current, new, Options{})
 	checkCount(t, "resources.differenceCount", d.Resources.DifferenceCount(), 0)
 	if got, want := format(t, current), `{"Resources":{"BucketResource":{"Type":"AWS::S3::Bucket","DependsOn":["SomeResource","AnotherResource","SomeResource"]}}}`; got != want {
 		t.Errorf("current template after the diff = %s, want %s", got, want)
@@ -400,7 +410,7 @@ func TestDependsOnArrayOrderOnTheInputIsPreserved(t *testing.T) {
 	src := `{"Resources": {"Function": {"Type": "AWS::Lambda::Function", "Properties": {}, "DependsOn": ["FnServiceRoleDefaultPolicy", "FnServiceRole"]}}}`
 	current, new := template(t, src), template(t, src)
 	want := format(t, current)
-	FullDiff(current, new, Options{})
+	diffTemplates(t, current, new, Options{})
 	if got := format(t, current); got != want {
 		t.Errorf("current template after the diff = %s, want %s", got, want)
 	}
@@ -416,7 +426,7 @@ func TestDependsOnArrayOrderOnTheInputIsPreserved(t *testing.T) {
 func TestFnGetAttShortFormOnTheInputIsNotRewrittenToAnArray(t *testing.T) {
 	src := `{"Resources": {"Bucket": {"Type": "AWS::S3::Bucket", "Properties": {}}}, "Outputs": {"Arn": {"Value": {"Fn::GetAtt": "Bucket.Arn"}}}}`
 	current, new := template(t, src), template(t, src)
-	FullDiff(current, new, Options{})
+	diffTemplates(t, current, new, Options{})
 	outputs, _ := current.Get("Outputs")
 	arn, _ := outputs.(*Object).Get("Arn")
 	value, _ := arn.(*Object).Get("Value")
@@ -429,7 +439,7 @@ func TestFnGetAttShortFormOnTheInputIsNotRewrittenToAnArray(t *testing.T) {
 func TestTheDiffIsStillComputedCorrectlyWhileLeavingInputsIntact(t *testing.T) {
 	current := template(t, `{"Resources": {"Bucket": {"Type": "AWS::S3::Bucket", "DependsOn": ["B", "A"]}}}`)
 	new := template(t, `{"Resources": {"Bucket": {"Type": "AWS::S3::Bucket", "DependsOn": ["A", "B"]}}}`)
-	d := FullDiff(current, new, Options{})
+	d := diffTemplates(t, current, new, Options{})
 	checkCount(t, "resources.differenceCount", d.Resources.DifferenceCount(), 0)
 	if got := format(t, current); !strings.Contains(got, `"DependsOn":["B","A"]`) {
 		t.Errorf("current template after the diff = %s", got)
@@ -467,7 +477,7 @@ func TestUpdatingAForEachResourceProducesDiffOutput(t *testing.T) {
 // format-foreach.test.ts: "unchanged ForEach resource produces no diff".
 func TestUnchangedForEachResourceProducesNoDiff(t *testing.T) {
 	tmpl := template(t, forEachTemplate(`"Fn::ForEach::Env": [["dev", "prod"], {"Bucket${Env}": {"Type": "AWS::S3::Bucket", "Properties": {}}}]`))
-	checkCount(t, "resources.differenceCount", FullDiff(tmpl, tmpl, Options{}).Resources.DifferenceCount(), 0)
+	checkCount(t, "resources.differenceCount", diffTemplates(t, tmpl, tmpl, Options{}).Resources.DifferenceCount(), 0)
 }
 
 // format-foreach.test.ts: "ForEach alongside regular resources diffs correctly", its model assertions; J.5 checks its text.
