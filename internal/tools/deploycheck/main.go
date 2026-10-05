@@ -1,4 +1,4 @@
-// Command deploycheck runs the toolkit's deployment steps against a real AWS account, one step per invocation, so that `./walle compare deploy` and `./walle compare validate` can interleave them with the CDK CLI's (G.1-D11, G.2-D6, G.6-D6, G.7-D8, K.3-D13, K.5-D11, M.10-D9).
+// Command deploycheck runs the toolkit's deployment steps against a real AWS account, one step per invocation, so that `./walle compare deploy` and `./walle compare validate` can interleave them with the CDK CLI's, and `./walle compare orphan` can check orphaning (G.1-D11, G.2-D6, G.6-D6, G.7-D8, K.3-D13, K.5-D11, M.10-D9, M.5-D10).
 //
 // Run it from the repository root, with credentials for the account to deploy to:
 //
@@ -21,7 +21,10 @@
 //   - toolkit-stack: print the status of the bootstrap stack named in place of the assembly directory, and its bootstrap version, as JSON, {"status": ..., "version": ...}, reading it without changing it, which status, whose lookup deletes a stack whose creation failed, can't promise;
 //   - drift-app: check every stack of the assembly for drift with Toolkit.Drift, which takes no stack, and print what came of it as JSON, {"stacks": [{"name": ..., "drifted": ..., "unchecked": ..., "records": ...}], "codes": [codes], "error": ...}, the number of drift records CloudFormation returned beside the counts, exiting with status 1 when the action failed (K.5-D11);
 //   - drift-tamper: change an SSM parameter outside CloudFormation, overwriting the value of the parameter named in place of the assembly directory, and delete the parameter named in place of the stack, so that a drift check finds one modified and one deleted (K.5-D11);
-//   - validate-app: validate every stack of the assembly online with Toolkit.Validate, which takes no stack, and print what came of it as JSON, {"conclusion": ..., "reports": [{"plugin": ..., "violations": [{"rule": ..., "description": ..., "logicalId": ...}]}], "codes": [codes], "error": ...}, exiting with status 1 when the action failed, but not when the report concludes in failure (M.10-D9).
+//   - validate-app: validate every stack of the assembly online with Toolkit.Validate, which takes no stack, and print what came of it as JSON, {"conclusion": ..., "reports": [{"plugin": ..., "violations": [{"rule": ..., "description": ..., "logicalId": ...}]}], "codes": [codes], "error": ...}, exiting with status 1 when the action failed, but not when the report concludes in failure (M.10-D9);
+//   - orphan-app: orphan the resources under the construct path given in place of the stack with Toolkit.Orphan, and print what came of it as JSON, {"stack": ..., "resources": [logical IDs], "mapping": {logical ID: {identifier: value}}, "codes": [codes], "error": ...}, exiting with status 1 when the action failed (M.5-D10);
+//   - bucket: print whether the S3 bucket named in place of the assembly directory exists, from HeadBucket, as JSON, {"exists": true} or false (M.5-D10);
+//   - delete-bucket: delete the empty S3 bucket named in place of the assembly directory (M.5-D10).
 //
 // For the commands that take a stack, its template must be small enough to send inline, since they publish nothing; deploy-app publishes the assets, as Toolkit.Deploy does (K.7).
 package main
@@ -38,7 +41,9 @@ import (
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/cloudformation"
+	"github.com/aws/aws-sdk-go-v2/service/s3"
 	"github.com/aws/aws-sdk-go-v2/service/ssm"
+	"github.com/aws/smithy-go"
 
 	"github.com/asteroid-computing/aws-cdk-toolkit/cdkerr"
 	"github.com/asteroid-computing/aws-cdk-toolkit/cloudassembly"
@@ -53,7 +58,7 @@ import (
 	"github.com/asteroid-computing/aws-cdk-toolkit/toolkit"
 )
 
-const usage = "usage: deploycheck [-profile name] [-region name] [-no-rollback] [-force] [-orphan ids] [-concurrency n] [-outputs-file path] [-method name] [-change-set name] [-v] <prepare|execute|direct|rollback|skip|delete-change-set|status|destroy|destroy-app|deploy-app|rollback-app|toolkit-stack|drift-app|drift-tamper|validate-app> <assembly dir> [stack] [change set]"
+const usage = "usage: deploycheck [-profile name] [-region name] [-no-rollback] [-force] [-orphan ids] [-concurrency n] [-outputs-file path] [-method name] [-change-set name] [-v] <prepare|execute|direct|rollback|skip|delete-change-set|status|destroy|destroy-app|deploy-app|rollback-app|toolkit-stack|drift-app|drift-tamper|validate-app|orphan-app|bucket|delete-bucket> <assembly dir> [stack] [change set]"
 
 func main() {
 	profile := flag.String("profile", "", "AWS profile to use")
@@ -71,6 +76,20 @@ func main() {
 	var orphans []string
 	if *orphan != "" {
 		orphans = strings.Split(*orphan, ",")
+	}
+	if len(args) == 3 && args[0] == "orphan-app" {
+		if err := orphanApp(context.Background(), args[1], args[2], *profile, *region, *verbose); err != nil {
+			fmt.Fprintln(os.Stderr, "deploycheck:", err)
+			os.Exit(1)
+		}
+		return
+	}
+	if len(args) == 2 && (args[0] == "bucket" || args[0] == "delete-bucket") {
+		if err := bucket(context.Background(), args[0] == "delete-bucket", args[1], *profile, *region); err != nil {
+			fmt.Fprintln(os.Stderr, "deploycheck:", err)
+			os.Exit(1)
+		}
+		return
 	}
 	if len(args) == 3 && args[0] == "drift-tamper" {
 		if err := driftTamper(context.Background(), args[1], args[2], *profile, *region); err != nil {
@@ -523,6 +542,56 @@ func validateApp(ctx context.Context, dir, profile, region string, verbose bool)
 		}
 	}
 	return printJSON(out, err)
+}
+
+// orphanApp orphans the resources under path from their stack in the assembly in dir with Toolkit.Orphan, and prints what came of it (M.5-D10).
+func orphanApp(ctx context.Context, dir, path, profile, region string, verbose bool) error {
+	tk, host, err := appToolkit(profile, region, verbose)
+	if err != nil {
+		return err
+	}
+	res, err := tk.Orphan(ctx, toolkit.FromAssemblyDirectory(dir, toolkit.AssemblyDirectoryOptions{}), toolkit.OrphanOptions{ConstructPaths: []string{path}})
+	out := struct {
+		Stack     string                       `json:"stack"`
+		Resources []string                     `json:"resources"`
+		Mapping   map[string]map[string]string `json:"mapping"`
+		Codes     []string                     `json:"codes"`
+		Error     string                       `json:"error"`
+	}{Resources: []string{}, Mapping: map[string]map[string]string{}, Codes: host.codes, Error: errorText(err)}
+	if res != nil {
+		out.Stack, out.Mapping = res.StackName, res.ResourceMapping
+		for _, r := range res.Resources {
+			out.Resources = append(out.Resources, r.LogicalID)
+		}
+	}
+	return printJSON(out, err)
+}
+
+// bucket prints whether the S3 bucket name exists in the default environment, or, when remove is set, deletes it, empty (M.5-D10).
+func bucket(ctx context.Context, remove bool, name, profile, region string) error {
+	io := iohelper.New(console.Default(), iohost.ActionOrphan)
+	p, err := awsauth.NewProvider(ctx, io, awsauth.Options{Profile: profile, Region: region})
+	if err != nil {
+		return err
+	}
+	env, err := p.ResolveEnvironment(ctx, cloudassembly.Environment{Name: "aws://unknown-account/unknown-region", Account: "unknown-account", Region: "unknown-region"})
+	if err != nil {
+		return err
+	}
+	cfg, _, err := p.ForEnvironment(ctx, env, awsauth.ForWriting, nil)
+	if err != nil {
+		return err
+	}
+	client := s3.NewFromConfig(cfg)
+	if remove {
+		_, err := client.DeleteBucket(ctx, &s3.DeleteBucketInput{Bucket: aws.String(name)})
+		return err
+	}
+	_, err = client.HeadBucket(ctx, &s3.HeadBucketInput{Bucket: aws.String(name)})
+	if apiErr, ok := errors.AsType[smithy.APIError](err); ok && apiErr.ErrorCode() == "NotFound" {
+		return printJSON(map[string]bool{"exists": false}, nil)
+	}
+	return printJSON(map[string]bool{"exists": err == nil}, err)
 }
 
 // driftTamper changes SSM parameters outside CloudFormation, in the default environment: it overwrites the value of the parameter named modify, and deletes the parameter named remove (K.5-D11).

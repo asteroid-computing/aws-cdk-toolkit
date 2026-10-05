@@ -3,6 +3,7 @@ package awsfake
 import (
 	"cmp"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/url"
 	"reflect"
@@ -55,7 +56,8 @@ import (
 //   - DescribeStacks: by name or ID, ValidationError "Stack with id X does not exist" otherwise; without a name, every stack but deleted ones, a page at a time.
 //   - ListStacks: every stack, deleted ones too, filtered by status, a page at a time.
 //   - GetTemplate: the stack's or change set's template as JSON.stringify writes it.
-//   - GetTemplateSummary: a template body's or a stack's parameter declarations and distinct resource types.
+//   - GetTemplateSummary: a template body's or a stack's parameter declarations and distinct resource types, and the ResourceIdentifierSummaries of those types the model knows the import identifiers of: AWS::S3::Bucket, AWS::DynamoDB::Table, AWS::Lambda::Function, AWS::SNS::Topic, and AWS::IAM::RolePolicy, which has two.
+//   - ListStackResources: the stack must exist; the resources it holds, as DeleteStack would delete them, each with its type, its physical ID, if it has one, and CREATE_COMPLETE, a page at a time.
 //   - DescribeStackEvents: newest first, a page at a time; a page's token names the event it starts at, so pages don't shift as events arrive.
 //   - ListChangeSets: the stack's change sets, a page at a time.
 //   - DescribeEvents: only with a change set and Filters.FailedEvents, else ValidationError; the change set's failure events, then its early-validation errors as VALIDATION_ERROR events.
@@ -67,6 +69,11 @@ import (
 //
 // A parameter sent with UsePreviousValue, to UpdateStack or CreateChangeSet, takes the stack's value before it is compared or applied, as CloudFormation resolves it (G.2-D6).
 // A template's parameter that an operation sending parameters leaves out takes its default, and the stack records it, as DescribeStacks shows CloudFormation's; and parameters compare by key, whatever their order (G.6).
+//
+// Each resource a stack holds has a physical ID, "<stack name>-<logical ID>-<n>" in lower case, given when it is created, or set up, and kept while the stack holds it; [StackSetup] can give its own.
+// A deployment that succeeds, CreateStack, UpdateStack or ExecuteChangeSet, gives each resource it adds a physical ID, and resolves the stack's outputs from its template's Outputs: a string is itself, a Ref to a resource is its physical ID, and to a parameter its value, a Fn::GetAtt of a resource's attribute is "<physical ID>.<attribute>", and anything else is the value's JSON.
+// Outputs are left as they are when neither the template nor the one it replaces has Outputs, so that outputs a test set up stay.
+// A resource whose DeletionPolicy is Retain isn't deleted: when a deployment that succeeds leaves it out of the template, or DeleteStack deletes its stack, with a DELETE_SKIPPED event, it is kept among the model's retained resources, which [CloudFormation.RetainedResources] returns.
 //
 // Every operation that changes a stack has an OperationId, recorded on every event it emits.
 // A resource fails when its Properties have Fail: true, of any type, when every resource is set to fail, or on the first deploy when that is set to fail.
@@ -90,6 +97,16 @@ type CloudFormation struct {
 	overrideFailureEvents   []types.OperationEvent
 
 	driftDetections []*driftDetection
+	retained        []RetainedResource
+}
+
+// RetainedResource is a resource a stack no longer holds, which wasn't deleted because its DeletionPolicy is Retain.
+type RetainedResource struct {
+	StackName  string
+	StackID    string
+	LogicalID  string
+	Type       string
+	PhysicalID string
 }
 
 // CloudFormationOptions are the model's behaviour: upstream's FakeCloudFormationBehaviorOptions.
@@ -125,6 +142,9 @@ type FakeStack struct {
 	Outputs               []types.Output
 	TerminationProtection bool
 	RoleARN               string
+
+	// PhysicalIDs are the physical IDs of the stack's resources, by logical ID.
+	PhysicalIDs map[string]string
 
 	CreationTime    time.Time
 	LastUpdatedTime *time.Time
@@ -212,6 +232,7 @@ var cloudFormationOps = []string{
 	"GetTemplate", "GetTemplateSummary", "ListChangeSets", "DescribeEvents",
 	"ContinueUpdateRollback", "RollbackStack", "UpdateTerminationProtection",
 	"DetectStackDrift", "DescribeStackDriftDetectionStatus", "DescribeStackResourceDrifts",
+	"ListStackResources",
 }
 
 // NewCloudFormation returns a model with opts, answering f's calls to the operations it covers.
@@ -237,7 +258,7 @@ func (m *CloudFormation) Reset(opts CloudFormationOptions) {
 	m.opts, m.stacks, m.nextID = opts, nil, 0
 	m.overrideChanges, m.hasOverrideChanges, m.overrideStatus = nil, false, nil
 	m.overrideEarlyValidation, m.hasOverrideEarly, m.overrideFailureEvents = nil, false, nil
-	m.driftDetections = nil
+	m.driftDetections, m.retained = nil, nil
 }
 
 // Serve answers a call to one of the operations the model covers.
@@ -288,6 +309,8 @@ func (m *CloudFormation) Serve(c Call) Response {
 		result, err = m.describeStackDriftDetectionStatus(req)
 	case "DescribeStackResourceDrifts":
 		result, err = m.describeStackResourceDrifts(req)
+	case "ListStackResources":
+		result, err = m.listStackResources(req)
 	default:
 		err = validationError("the CloudFormation model doesn't answer %s", c.Op)
 	}
@@ -345,6 +368,9 @@ type StackSetup struct {
 	TerminationProtection bool
 	RoleARN               string
 
+	// PhysicalIDs are physical IDs for the template's resources, by logical ID; a resource without one is given one.
+	PhysicalIDs map[string]string
+
 	// CreationTime is when the stack was created; zero means now.
 	CreationTime    time.Time
 	LastUpdatedTime *time.Time
@@ -375,12 +401,16 @@ func (m *CloudFormation) CreateStackSync(s StackSetup) string {
 		Outputs:               s.Outputs,
 		TerminationProtection: s.TerminationProtection,
 		RoleARN:               s.RoleARN,
+		PhysicalIDs:           maps.Clone(s.PhysicalIDs),
 		CreationTime:          s.CreationTime,
 		LastUpdatedTime:       s.LastUpdatedTime,
 		DeletionTime:          s.DeletionTime,
 	}
 	if st.ID == "" {
 		st.ID = m.stackARN("us-east-1", s.Name)
+	}
+	for _, id := range templateResources(tpl).Keys() {
+		m.givePhysicalID(st, id)
 	}
 	if st.CreationTime.IsZero() {
 		st.CreationTime = time.Now()
@@ -530,7 +560,15 @@ func (st *FakeStack) copy() FakeStack {
 	c.Events = slices.Clone(st.Events)
 	c.ResourceDrifts = slices.Clone(st.ResourceDrifts)
 	c.detectedDrifts = slices.Clone(st.detectedDrifts)
+	c.PhysicalIDs = maps.Clone(st.PhysicalIDs)
 	return c
+}
+
+// RetainedResources returns the resources that stacks no longer hold and weren't deleted, because their DeletionPolicy is Retain, in the order they were left.
+func (m *CloudFormation) RetainedResources() []RetainedResource {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return slices.Clone(m.retained)
 }
 
 // OverrideNextChangeSetChanges makes the next change set created have changes, computed no further; an empty list makes it fail for having none.
@@ -601,6 +639,7 @@ func (m *CloudFormation) createStack(r cfnRequest) (any, *cfnError) {
 		created, failed := m.createResources(st, tpl, op)
 		switch {
 		case !failed:
+			m.completeDeployment(st, &cfntemplate.Object{}, tpl)
 			m.transition(st, "CREATE_COMPLETE", "", op)
 		case disableRollback:
 			st.created = created
@@ -658,6 +697,7 @@ func (m *CloudFormation) updateStack(r cfnRequest) (any, *cfnError) {
 			if role != "" {
 				st.RoleARN = role
 			}
+			m.completeDeployment(st, before.template, tpl)
 			m.transition(st, "UPDATE_COMPLETE", "", op)
 		case disableRollback:
 			// The failed update's template stays, as ExecuteChangeSet's does, for a rollback to restore what was before.
@@ -696,6 +736,11 @@ func (m *CloudFormation) deleteStack(r cfnRequest) (any, *cfnError) {
 		var failures []string
 		for _, id := range slices.Backward(held) {
 			t := resourceType(resources, id)
+			if retained(field(resources, id)) {
+				m.addResourceEvent(st, id, t, "DELETE_SKIPPED", op)
+				m.retain(st, resources, id)
+				continue
+			}
 			m.addResourceEvent(st, id, t, "DELETE_IN_PROGRESS", op)
 			if deleteFails(field(resources, id)) {
 				m.addResourceEvent(st, id, t, "DELETE_FAILED", op)
@@ -981,6 +1026,7 @@ func (m *CloudFormation) executeChangeSet(r cfnRequest) (any, *cfnError) {
 	m.after(func() {
 		switch {
 		case !m.shouldFail(exec.Template):
+			m.completeDeployment(st, previous.Template, exec.Template)
 			m.transition(st, complete, "", op)
 		case disableRollback:
 			if !create {
@@ -1148,6 +1194,48 @@ func (m *CloudFormation) getTemplateSummary(r cfnRequest) (any, *cfnError) {
 		if t := resourceType(resources, id); !slices.Contains(out.ResourceTypes, t) {
 			out.ResourceTypes = append(out.ResourceTypes, t)
 		}
+	}
+	for _, t := range out.ResourceTypes {
+		identifiers, ok := importIdentifiers[t]
+		if !ok {
+			continue
+		}
+		s := types.ResourceIdentifierSummary{ResourceType: aws.String(t), ResourceIdentifiers: identifiers}
+		for _, id := range resources.Keys() {
+			if resourceType(resources, id) == t {
+				s.LogicalResourceIds = append(s.LogicalResourceIds, id)
+			}
+		}
+		out.ResourceIdentifierSummaries = append(out.ResourceIdentifierSummaries, s)
+	}
+	return out, nil
+}
+
+// importIdentifiers are the import identifiers of the resource types the model knows them for.
+var importIdentifiers = map[string][]string{
+	"AWS::S3::Bucket":       {"BucketName"},
+	"AWS::DynamoDB::Table":  {"TableName"},
+	"AWS::Lambda::Function": {"FunctionName"},
+	"AWS::SNS::Topic":       {"TopicArn"},
+	"AWS::IAM::RolePolicy":  {"PolicyName", "RoleName"},
+}
+
+func (m *CloudFormation) listStackResources(r cfnRequest) (any, *cfnError) {
+	st, err := m.requireStack(r.Get("StackName"))
+	if err != nil {
+		return nil, err
+	}
+	resources := templateResources(st.Template)
+	page, next := pageOf(heldResources(st), r.Get("NextToken"), m.opts.PageSize)
+	out := &cloudformation.ListStackResourcesOutput{NextToken: optional(next)}
+	for _, id := range page {
+		out.StackResourceSummaries = append(out.StackResourceSummaries, types.StackResourceSummary{
+			LogicalResourceId:    aws.String(id),
+			PhysicalResourceId:   optional(st.PhysicalIDs[id]),
+			ResourceType:         aws.String(resourceType(resources, id)),
+			ResourceStatus:       types.ResourceStatusCreateComplete,
+			LastUpdatedTimestamp: new(time.Now()),
+		})
 	}
 	return out, nil
 }
@@ -1364,9 +1452,89 @@ func (m *CloudFormation) createResources(st *FakeStack, tpl *cfntemplate.Object,
 			return created, true
 		}
 		m.addResourceEvent(st, id, t, "CREATE_COMPLETE", op)
+		m.givePhysicalID(st, id)
 		created = append(created, id)
 	}
 	return created, false
+}
+
+// givePhysicalID gives the stack's resource id a physical ID, unless it has one.
+func (m *CloudFormation) givePhysicalID(st *FakeStack, id string) {
+	if _, ok := st.PhysicalIDs[id]; ok {
+		return
+	}
+	if st.PhysicalIDs == nil {
+		st.PhysicalIDs = map[string]string{}
+	}
+	st.PhysicalIDs[id] = strings.ToLower(fmt.Sprintf("%s-%s-%d", st.Name, id, m.newID()))
+}
+
+// completeDeployment does what a deployment of tpl that succeeds does to the stack besides its status, where from is the template it replaces: it gives each resource of tpl a physical ID, retains the resources from has with DeletionPolicy Retain that tpl leaves out, and deletes the others, and resolves the outputs.
+func (m *CloudFormation) completeDeployment(st *FakeStack, from, tpl *cfntemplate.Object) {
+	before, after := templateResources(from), templateResources(tpl)
+	for _, id := range after.Keys() {
+		m.givePhysicalID(st, id)
+	}
+	for _, id := range before.Keys() {
+		if _, ok := after.Get(id); ok {
+			continue
+		}
+		if retained(field(before, id)) {
+			m.retain(st, before, id)
+		}
+		delete(st.PhysicalIDs, id)
+	}
+	declared, ok := field(tpl, "Outputs").(*cfntemplate.Object)
+	if !ok {
+		if field(from, "Outputs") == nil {
+			return
+		}
+		declared = &cfntemplate.Object{}
+	}
+	st.Outputs = nil
+	for _, key := range declared.Keys() {
+		o, _ := field(declared, key).(*cfntemplate.Object)
+		out := types.Output{OutputKey: aws.String(key), OutputValue: aws.String(resolveValue(st, field(o, "Value")))}
+		if d, ok := field(o, "Description").(string); ok {
+			out.Description = aws.String(d)
+		}
+		st.Outputs = append(st.Outputs, out)
+	}
+}
+
+// resolveValue returns an output's value as the model resolves it: a string as it is, a Ref to a resource its physical ID, and to a parameter its value, a Fn::GetAtt "<physical ID>.<attribute>", and anything else its JSON.
+func resolveValue(st *FakeStack, v any) string {
+	o, ok := v.(*cfntemplate.Object)
+	if !ok || o.Len() != 1 {
+		return jsonText(v)
+	}
+	if ref, ok := field(o, "Ref").(string); ok {
+		if id, ok := st.PhysicalIDs[ref]; ok {
+			return id
+		}
+		if i := slices.IndexFunc(st.Parameters, func(p types.Parameter) bool { return aws.ToString(p.ParameterKey) == ref }); i >= 0 {
+			return aws.ToString(st.Parameters[i].ParameterValue)
+		}
+	}
+	if att, ok := field(o, "Fn::GetAtt").([]any); ok && len(att) == 2 {
+		id, _ := att[0].(string)
+		attr, _ := att[1].(string)
+		if physical, ok := st.PhysicalIDs[id]; ok && attr != "" {
+			return physical + "." + attr
+		}
+	}
+	return jsonText(v)
+}
+
+// retained reports whether a resource's DeletionPolicy is Retain.
+func retained(resource any) bool {
+	r, _ := resource.(*cfntemplate.Object)
+	return field(r, "DeletionPolicy") == "Retain"
+}
+
+// retain keeps the stack's resource id, of resources, among the retained resources.
+func (m *CloudFormation) retain(st *FakeStack, resources *cfntemplate.Object, id string) {
+	m.retained = append(m.retained, RetainedResource{StackName: st.Name, StackID: st.ID, LogicalID: id, Type: resourceType(resources, id), PhysicalID: st.PhysicalIDs[id]})
 }
 
 func (m *CloudFormation) transition(st *FakeStack, status, reason, op string) {

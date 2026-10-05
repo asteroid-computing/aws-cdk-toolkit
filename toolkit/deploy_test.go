@@ -137,6 +137,7 @@ type handStack struct {
 	outputs   map[string]any
 	deps      []string
 	props     map[string]any // further properties of the artifact
+	metadata  map[string]any // the artifact's metadata, by construct path
 }
 
 // writeAssembly writes an assembly of the stacks to a new directory and returns it.
@@ -166,6 +167,9 @@ func writeAssembly(t *testing.T, stacks ...handStack) string {
 		a := map[string]any{"type": "aws:cloudformation:stack", "environment": "aws://unknown-account/unknown-region", "properties": props}
 		if s.deps != nil {
 			a["dependencies"] = s.deps
+		}
+		if s.metadata != nil {
+			a["metadata"] = s.metadata
 		}
 		artifacts[s.id] = a
 	}

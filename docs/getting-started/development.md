@@ -213,5 +213,16 @@ It needs the CLI release `mise.toml` pins: the one built from the [upstream base
 - After each tool's validation, neither stack may exist; one that does is deleted at the end, whatever happened.
 - The toolkit's steps run through `internal/tools/deploycheck`'s `validate-app`.
 
+`./walle compare orphan` checks that a resource the toolkit's `Orphan` detaches from its stack survives the stack's deletion (M.5-D10); it needs credentials for a real account, and creates and deletes a stack and an S3 bucket, but doesn't use the CDK CLI:
+
+```bash
+./walle compare orphan --profile <profile> --region eu-west-2
+```
+
+- It writes an assembly with one stack, `walle-compare-orphan-<random>`, holding an empty S3 bucket of the same name and a Lambda function, with a role that has no permissions, whose environment references the bucket by `Ref` and by `Fn::GetAtt`, so that all three of `Orphan`'s steps run; none of it costs anything at rest.
+- The toolkit deploys the stack, and orphans the bucket, which must leave the stack holding only the function and its role, and report the bucket's name as its import identifier; it then destroys the stack, and the bucket must still exist.
+- The bucket is deleted at the end, and the stack too if it is left, whatever happened; if deleting either fails, walle says so, and it must be deleted by hand.
+- The toolkit's steps run through `internal/tools/deploycheck`'s `deploy-app`, `orphan-app`, `status`, `destroy-app`, `bucket` and `delete-bucket`.
+
 The content types file assets are uploaded with come from a table, `internal/assets/mime_gen.go`, generated from the type lists of the mime package upstream's cdk-assets-lib uses, at the version its `yarn.lock` resolves.
 `./walle upstream mime` downloads that package from the npm registry, keeps its lists in `cmd/walle/internal/mimetypes`, and regenerates the table, which `./walle check` verifies against them; until it has run, the table is empty, and every file asset but a zip is uploaded as `application/octet-stream`.

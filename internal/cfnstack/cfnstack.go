@@ -8,6 +8,7 @@
 //
 // [BodyParameter] decides how a deployment passes a stack's template to CloudFormation, as upstream's makeBodyParameter does: by URL when the assembly published it, inline as YAML when it is small enough, and otherwise uploaded to the bootstrap bucket through the deployment's asset manifest.
 // The bootstrap stack and the asset manifest come in through small interfaces, which deploy provides (F.3-D3).
+// [ResourceIdentifierSummaries] reads the import identifiers of a template body's resource types, for orphaning's import mapping and G.13's import (M.5-D8).
 //
 // The CloudFormation client is an interface of the few operations used, which *cloudformation.Client satisfies, so tests run real SDK clients against internal/awsfake.
 package cfnstack
