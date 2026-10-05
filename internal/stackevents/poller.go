@@ -11,6 +11,8 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/cloudformation"
 	"github.com/aws/aws-sdk-go-v2/service/cloudformation/types"
 	"github.com/aws/smithy-go"
+
+	"github.com/asteroid-computing/aws-cdk-toolkit/iohost"
 )
 
 // Decision is what a [PollRange] decides about an event.
@@ -124,19 +126,12 @@ type nestedPoller struct {
 }
 
 // DeleteFailure is a resource that CloudFormation failed to delete, other than a nested stack; during an update CloudFormation skips it and completes anyway.
-type DeleteFailure struct {
-	LogicalResourceID  string
-	PhysicalResourceID string
-	ResourceType       string
-	Reason             string
-}
+// It is iohost's type, since the deploy action's result and its CDK_TOOLKIT_I5900 message carry it (K.3-D12).
+type DeleteFailure = iohost.ResourceDeleteFailure
 
 // StabilizingResource is a resource that Express Mode reports complete while it is still settling, with the reason CloudFormation gives.
-type StabilizingResource struct {
-	LogicalResourceID string
-	ResourceType      string
-	Reason            string
-}
+// It is iohost's type, for the same reason as DeleteFailure.
+type StabilizingResource = iohost.StabilizingResource
 
 // NewPoller returns a poller of the stack named by stackARN, a name or an ARN, whose first poll reads as far back as initial says.
 func NewPoller(cfn CloudFormation, stackARN string, initial PollRange) *Poller {

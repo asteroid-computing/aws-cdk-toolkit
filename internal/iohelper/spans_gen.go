@@ -10,11 +10,11 @@ var SpanSynthAssembly = SpanDef[iohost.StackSelectionDetails, iohost.Operation]{
 
 // SpanDeployStack is upstream's DEPLOY_STACK span, "Deployment".
 // It starts with CDK_TOOLKIT_I5100 and ends with CDK_TOOLKIT_I5001.
-var SpanDeployStack = SpanDef[any, iohost.SpanEnd]{Name: "Deployment", Start: iohost.ToolkitI5100, End: iohost.ToolkitI5001}
+var SpanDeployStack = SpanDef[iohost.StackDeployProgress, iohost.SpanEnd]{Name: "Deployment", Start: iohost.ToolkitI5100, End: iohost.ToolkitI5001}
 
 // SpanRollbackStack is upstream's ROLLBACK_STACK span, "Rollback".
 // It starts with CDK_TOOLKIT_I6100 and ends with CDK_TOOLKIT_I6000.
-var SpanRollbackStack = SpanDef[any, iohost.SpanEnd]{Name: "Rollback", Start: iohost.ToolkitI6100, End: iohost.ToolkitI6000}
+var SpanRollbackStack = SpanDef[iohost.StackRollbackProgress, iohost.SpanEnd]{Name: "Rollback", Start: iohost.ToolkitI6100, End: iohost.ToolkitI6000}
 
 // SpanDiffStack is upstream's DIFF_STACK span, "Diff".
 // It starts with CDK_TOOLKIT_I4000 and ends with CDK_TOOLKIT_I4001.

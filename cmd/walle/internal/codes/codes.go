@@ -54,6 +54,10 @@ var payloads = map[string]string{
 	"ConfirmationRequest":                "ConfirmationRequest",
 	"StackDestroy":                       "StackDestroy",
 	"StackDestroyProgress":               "StackDestroyProgress",
+	"StackDeployProgress":                "StackDeployProgress",
+	"DeployConfirmationRequest":          "DeployConfirmationRequest",
+	"SuccessfulDeployStackResult":        "DeployStackResult",
+	"StackRollbackProgress":              "StackRollbackProgress",
 	"cxapi.CloudFormationStackArtifact":  "StackArtifact",
 }
 

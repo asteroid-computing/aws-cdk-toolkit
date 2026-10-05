@@ -180,14 +180,14 @@ var ToolkitI5050 = ConfirmCode[ConfirmationRequest]{ID: "CDK_TOOLKIT_I5050", Lev
 // ToolkitI5060 is CDK_TOOLKIT_I5060: Confirm deploy security sensitive changes
 //
 // It is a yes/no request, sent at info level, which defaults to yes.
-// Its payload is upstream's DeployConfirmationRequest, which is not ported yet, so Data is untyped.
-var ToolkitI5060 = ConfirmCode[any]{ID: "CDK_TOOLKIT_I5060", Level: LevelInfo, Description: "Confirm deploy security sensitive changes"}
+// Its payload is [DeployConfirmationRequest].
+var ToolkitI5060 = ConfirmCode[DeployConfirmationRequest]{ID: "CDK_TOOLKIT_I5060", Level: LevelInfo, Description: "Confirm deploy security sensitive changes"}
 
 // ToolkitI5100 is CDK_TOOLKIT_I5100: Stack deploy progress
 //
 // It is sent at info level.
-// Its payload is upstream's StackDeployProgress, which is not ported yet, so Data is untyped.
-var ToolkitI5100 = Code[any]{ID: "CDK_TOOLKIT_I5100", Level: LevelInfo, Description: "Stack deploy progress"}
+// Its payload is [StackDeployProgress].
+var ToolkitI5100 = Code[StackDeployProgress]{ID: "CDK_TOOLKIT_I5100", Level: LevelInfo, Description: "Stack deploy progress"}
 
 // ToolkitI5210 is CDK_TOOLKIT_I5210: Started building a specific asset
 //
@@ -324,8 +324,8 @@ var ToolkitI5503 = Code[StackMonitoringControlEvent]{ID: "CDK_TOOLKIT_I5503", Le
 // ToolkitI5900 is CDK_TOOLKIT_I5900: Deployment results on success
 //
 // It is sent at result level.
-// Its payload is upstream's SuccessfulDeployStackResult, which is not ported yet, so Data is untyped.
-var ToolkitI5900 = Code[any]{ID: "CDK_TOOLKIT_I5900", Level: LevelResult, Description: "Deployment results on success"}
+// Its payload is [DeployStackResult].
+var ToolkitI5900 = Code[DeployStackResult]{ID: "CDK_TOOLKIT_I5900", Level: LevelResult, Description: "Deployment results on success"}
 
 // ToolkitI5901 is CDK_TOOLKIT_I5901: Generic deployment success messages
 //
@@ -372,8 +372,8 @@ var ToolkitI6000 = Code[SpanEnd]{ID: "CDK_TOOLKIT_I6000", Level: LevelInfo, Desc
 // ToolkitI6100 is CDK_TOOLKIT_I6100: Stack rollback progress
 //
 // It is sent at info level.
-// Its payload is upstream's StackRollbackProgress, which is not ported yet, so Data is untyped.
-var ToolkitI6100 = Code[any]{ID: "CDK_TOOLKIT_I6100", Level: LevelInfo, Description: "Stack rollback progress"}
+// Its payload is [StackRollbackProgress].
+var ToolkitI6100 = Code[StackRollbackProgress]{ID: "CDK_TOOLKIT_I6100", Level: LevelInfo, Description: "Stack rollback progress"}
 
 // ToolkitE6001 is CDK_TOOLKIT_E6001: No stacks found
 //

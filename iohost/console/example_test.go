@@ -13,7 +13,7 @@ func ExampleNonInteractive() {
 	h := &console.NonInteractive{Stdout: os.Stdout, Stderr: os.Stdout}
 	ctx := context.Background()
 	h.Notify(ctx, iohost.Message{Level: iohost.LevelInfo, Text: "MyStack: deploying... [1/1]"})
-	h.Request(ctx, iohost.ToolkitI5060.Req("Do you wish to deploy these changes?", nil))
+	h.Request(ctx, iohost.ToolkitI5060.Req("Do you wish to deploy these changes?", iohost.DeployConfirmationRequest{}))
 	// Output:
 	// MyStack: deploying... [1/1]
 	// Do you wish to deploy these changes? (auto-confirmed)
@@ -35,7 +35,7 @@ func (g gated) Request(ctx context.Context, req iohost.Request) (any, error) {
 // A program that must not approve security-sensitive changes unattended answers that request itself, here by wrapping NonInteractive.
 func ExampleNonInteractive_gatingApprovals() {
 	h := gated{&console.NonInteractive{Stdout: os.Stdout, Stderr: os.Stdout}}
-	h.Request(context.Background(), iohost.ToolkitI5060.Req("Do you wish to deploy these changes?", nil))
+	h.Request(context.Background(), iohost.ToolkitI5060.Req("Do you wish to deploy these changes?", iohost.DeployConfirmationRequest{}))
 	// Output:
 	// Do you wish to deploy these changes? (denied: approval required)
 }

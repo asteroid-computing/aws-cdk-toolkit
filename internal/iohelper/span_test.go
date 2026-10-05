@@ -73,7 +73,7 @@ func TestSpanMessages(t *testing.T) {
 func TestSpanCountersAndTimers(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		h := &toolkittest.Recorder{}
-		span, err := iohelper.Begin(t.Context(), iohelper.New(h, iohost.ActionDeploy), iohelper.SpanDeployStack, nil)
+		span, err := iohelper.Begin(t.Context(), iohelper.New(h, iohost.ActionDeploy), iohelper.SpanDeployStack, iohost.StackDeployProgress{})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -112,7 +112,7 @@ func TestSpanCountersAndTimers(t *testing.T) {
 func TestSpanTiming(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		h := &toolkittest.Recorder{}
-		span, err := iohelper.BeginText(t.Context(), iohelper.New(h, iohost.ActionDeploy), iohelper.SpanDeployStack, "MyStack: deploying... [1/1]", nil)
+		span, err := iohelper.BeginText(t.Context(), iohelper.New(h, iohost.ActionDeploy), iohelper.SpanDeployStack, "MyStack: deploying... [1/1]", iohost.StackDeployProgress{})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -142,7 +142,7 @@ func TestSpansHaveDistinctIDs(t *testing.T) {
 	h := &toolkittest.Recorder{}
 	helper := iohelper.New(h, iohost.ActionDeploy)
 	for range 2 {
-		if _, err := iohelper.Begin(t.Context(), helper, iohelper.SpanDeployStack, nil); err != nil {
+		if _, err := iohelper.Begin(t.Context(), helper, iohelper.SpanDeployStack, iohost.StackDeployProgress{}); err != nil {
 			t.Fatal(err)
 		}
 	}

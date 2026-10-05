@@ -15,7 +15,7 @@ func TestRecorder(t *testing.T) {
 	if err := r.Notify(ctx, iohost.Message{Code: "CDK_TOOLKIT_I5100", Text: "deploying"}); err != nil {
 		t.Fatal(err)
 	}
-	canned, err := r.Request(ctx, iohost.ToolkitI5060.Req("deploy?", nil))
+	canned, err := r.Request(ctx, iohost.ToolkitI5060.Req("deploy?", iohost.DeployConfirmationRequest{}))
 	if err != nil || canned != false {
 		t.Errorf("Request with a canned response = %v, %v, want false", canned, err)
 	}

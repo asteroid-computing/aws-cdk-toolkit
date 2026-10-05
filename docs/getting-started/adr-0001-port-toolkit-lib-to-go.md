@@ -134,6 +134,9 @@ Decided so far:
   - A negative destroy concurrency is refused before synthesis; upstream's `concurrency || 1` lets it through, and the work graph then starts nothing and never settles (G.8-D5, #54).
   - A destroyed stack's environment in the result is the one it was destroyed in, resolved, as upstream's `PhysicalStack` documents; upstream's is the manifest's, `unknown-account` and `unknown-region` for an environment-agnostic stack (G.8-D6, #54).
   - Termination protection is set when the change set is executed; upstream sets it when the change set is created, which protects the empty stack of a new one, so that declining the deployment can't clean it up (G.1-D7, #47).
+  - The deploy action writes its outputs file once, when it returns, however it returns; upstream writes it after each stack that gets far enough, so that stacks finishing together write it at the same time, and a deployment that fails early leaves an earlier run's file (G.11-D3, #57).
+  - An outputs file that can't be written is joined with the deployment's error, or returned beside the result of a deployment that succeeded; upstream's write error replaces the deployment's (G.11-D4, #57).
+  - Two selected stacks with one name fail the deploy action before anything is deployed, when an outputs file is asked for; upstream writes the outputs of whichever finished last (G.11-D6, #57).
   - The 50 KiB limit on a template passed inline is measured in bytes, as CloudFormation measures it, not in UTF-16 code units, so a template with enough text outside ASCII is uploaded rather than rejected (F.3-D2, #44).
 
 ## Consequences
