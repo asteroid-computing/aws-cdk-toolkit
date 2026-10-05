@@ -82,13 +82,12 @@ type RolledBackStack struct {
 // A stack that fails to roll back gets CDK_TOOLKIT_E6900, and the action fails with a [cdkerr.KindToolkit] error with Code "RollbackFailed" wrapping the stack's error, with upstream's message.
 // When no selected stack could be rolled back, it fails with Code "NoRollbackableStacks", and returns no result.
 //
-// It departs from upstream in three places:
+// It departs from upstream in four places:
 //
 //   - each result's environment is resolved (G.8-D6);
 //   - when a stack fails, the stacks rolled back until then are returned beside the error, where upstream returns none (K.3-D4);
-//   - StackEventPollingInterval is an option of its own (K.3-D8).
-//
-// A stack's span isn't ended when it fails, as upstream's isn't.
+//   - StackEventPollingInterval is an option of its own (K.3-D8);
+//   - a stack's span ends when the stack fails, after CDK_TOOLKIT_E6900, where upstream leaves it open (K.3-D10).
 func (t *Toolkit) Rollback(ctx context.Context, src Source, opts RollbackOptions) (*RollbackResult, error) {
 	sv := t.services(iohost.ActionRollback)
 	a, err := synthAndMeasure(ctx, sv, src, opts.Stacks)
@@ -96,11 +95,13 @@ func (t *Toolkit) Rollback(ctx context.Context, src Source, opts RollbackOptions
 		return nil, err
 	}
 	defer a.Close()
-	return t.rollback(ctx, sv, a.Assembly, iohost.ActionRollback, opts)
+	return t.rollback(ctx, sv, a.Assembly, opts)
 }
 
-// rollback rolls back the selected stacks of a, for action, rollback, or deploy when the deploy action's loop rolls a stack back first, whose messages sv sends: upstream's _rollback.
-func (t *Toolkit) rollback(ctx context.Context, sv services, a *cloudassembly.Assembly, action iohost.Action, opts RollbackOptions) (*RollbackResult, error) {
+// rollback rolls back the selected stacks of a, whose messages sv sends with its action, rollback, or deploy when the deploy action's loop rolls a stack back first: upstream's _rollback.
+//
+// Every message is sent with the caller's action, the work's included, the event monitor's among them, which fixes an upstream defect (K.3-D8, #82): upstream's _rollback sends its own messages, the span's and CDK_TOOLKIT_E6900, with the caller's action, but makes its Deployments for "rollback", so that inside a deploy the work's messages carry "rollback", and no span.
+func (t *Toolkit) rollback(ctx context.Context, sv services, a *cloudassembly.Assembly, opts RollbackOptions) (*RollbackResult, error) {
 	io := sv.io
 	selection, err := selectStacks(a, opts.Stacks)
 	if err != nil {
@@ -121,9 +122,8 @@ func (t *Toolkit) rollback(ctx context.Context, sv services, a *cloudassembly.As
 	if err != nil {
 		return nil, err
 	}
-	workIO := t.rollbackWorkIO(action, io)
-	registry := bootstrap.NewRegistry(t.toolkitStackName, workIO)
-	access := awsauth.NewAccess(p, workIO, registry)
+	registry := bootstrap.NewRegistry(t.toolkitStackName, io)
+	access := awsauth.NewAccess(p, io, registry)
 	anyRollbackable := false
 	for i, s := range selection.Stacks {
 		span, err := iohelper.BeginText(ctx, io, iohelper.SpanRollbackStack, "Rolling back "+s.DisplayName, iohost.StackRollbackProgress{Total: len(selection.Stacks), Current: i + 1, Stack: s})
@@ -131,10 +131,13 @@ func (t *Toolkit) rollback(ctx context.Context, sv services, a *cloudassembly.As
 			return res, err
 		}
 		sio := span.Helper()
-		r, env, err := rollbackInEnvironment(ctx, t.rollbackWorkIO(action, sio), access, registry, s, opts)
+		r, env, err := rollbackInEnvironment(ctx, sio, access, registry, s, opts)
 		if err != nil {
-			// K.3-D10: mirrors upstream pending review: a stack's span isn't ended when it fails.
-			if nerr := sio.Notify(ctx, iohost.ToolkitE6900.Msg(fmt.Sprintf("\n ❌  %s failed: %s", s.DisplayName, err), iohost.ErrorPayload{Err: err})); nerr != nil {
+			nerr := sio.Notify(ctx, iohost.ToolkitE6900.Msg(fmt.Sprintf("\n ❌  %s failed: %s", s.DisplayName, err), iohost.ErrorPayload{Err: err}))
+			// The span ends when the stack fails too, under WithoutCancel, since it is cleanup, which fixes an upstream defect (K.3-D10, #82): upstream ends it only on success, so a host timing the stack waits for an end that never comes.
+			// Its own error is dropped, as the stack's is returned.
+			_, _ = span.End(context.WithoutCancel(ctx), iohost.SpanEnd{})
+			if nerr != nil {
 				return res, nerr
 			}
 			return res, &cdkerr.Error{Kind: cdkerr.KindToolkit, Code: "RollbackFailed", Msg: "Rollback failed (use --force to orphan failing resources)", Err: err}
@@ -155,16 +158,6 @@ func (t *Toolkit) rollback(ctx context.Context, sv services, a *cloudassembly.As
 		return nil, &cdkerr.Error{Kind: cdkerr.KindToolkit, Code: "NoRollbackableStacks", Msg: "No stacks were in a state that could be rolled back"}
 	}
 	return res, nil
-}
-
-// rollbackWorkIO returns the helper the work of rolling a stack back sends its messages with, upstream's Deployments' helper: io, the helper of the rollback action or of its span, or, when action is another, a helper for the rollback action.
-//
-// K.3-D8: mirrors upstream pending review: upstream's _rollback sends its own messages, the span's and CDK_TOOLKIT_E6900, with the caller's action, but makes its Deployments for "rollback", so that inside a deploy the work's messages, the event monitor's included, carry "rollback", and no span.
-func (t *Toolkit) rollbackWorkIO(action iohost.Action, io *iohelper.Helper) *iohelper.Helper {
-	if action == iohost.ActionRollback {
-		return io
-	}
-	return iohelper.New(t.host, iohost.ActionRollback)
 }
 
 // rollbackInEnvironment rolls the stack back with its deploy role assumed and its execution role, or opts.RoleARN, both with their placeholders replaced, after checking the bootstrap stack's version: upstream's Deployments.rollbackStack.

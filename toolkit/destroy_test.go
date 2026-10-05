@@ -168,6 +168,18 @@ func TestDestroyUpstream(t *testing.T) {
 			t.Errorf("CDK_TOOLKIT_E7900 messages = %+v, want the failure", msgs)
 		}
 	})
+	t.Run("a failed stack's span is ended, after CDK_TOOLKIT_E7900, where upstream's is left open (K.3-D10)", func(t *testing.T) {
+		e := newDestroyEnv(t)
+		e.m.CreateStackSync(awsfake.StackSetup{Name: "Stack1", TerminationProtection: true})
+		if _, err := e.destroy(t, "stack-with-role", DestroyOptions{Stacks: all()}); err == nil {
+			t.Fatal("Destroy() succeeded, want termination protection's refusal")
+		}
+		starts, ends := e.rec.WithCode(iohost.ToolkitI7100.ID), e.rec.WithCode(iohost.ToolkitI7001.ID)
+		if len(starts) != 1 || len(ends) != 1 || ends[0].SpanID != starts[0].SpanID {
+			t.Errorf("%d spans started and %d ended, want 1 and 1, the same", len(starts), len(ends))
+		}
+		wantAfter(t, e.rec.Messages(), iohost.ToolkitE7900.ID, iohost.ToolkitI7001.ID)
+	})
 	t.Run("destroy with concurrency", func(t *testing.T) {
 		e := newDestroyEnv(t)
 		e.given("Stack1", "Stack2")

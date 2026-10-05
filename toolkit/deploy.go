@@ -191,23 +191,24 @@ type DeployedStack struct {
 // The deployment is a span, CDK_TOOLKIT_I5100 to CDK_TOOLKIT_I5001.
 // A stack paused in a failed state is rolled back first, as [Toolkit.Rollback] rolls it back, with opts.RoleARN and the polling interval, once CDK_TOOLKIT_I5050 confirms it, and deployed again with rollback enabled, without asking CDK_TOOLKIT_I5060 again (K.3-D6); so is a deployment with rollback disabled whose change set replaces a resource, which is prepared again with rollback enabled and executed.
 // Declining CDK_TOOLKIT_I5050 fails the stack with Code "RollbackAborted", or "ReplacementRollbackAborted".
-// The rollback's own messages, its span's and CDK_TOOLKIT_E6900, carry the deploy action, and those of its work, the event monitor's included, the rollback action, as upstream's do.
+// Every message of the rollback carries the deploy action, its work's included, the event monitor's among them, where upstream's work sends its own with the rollback action (K.3-D8).
 // A deployed stack gets CDK_TOOLKIT_I5900, with "(no changes)" when nothing changed, CDK_TOOLKIT_I5000, CDK_TOOLKIT_W5902 for the resources express mode left stabilizing, and CDK_TOOLKIT_I5901 with its outputs and its ARN.
 // A change set that was executed, or a direct deployment that wasn't a no-op, also deletes the CDK CLI's hotswap cache for the stack, in the assembly's directory (G.6-D5).
 //
 // A stack's error is "<stack name> failed: " and its cause, which errors.Is and errors.As find, as they do a cancellation's (K.3-D11); the errors of stacks that failed together are joined.
 // A change set the deployment prepared and didn't execute is deleted on every way out, and with it a stack that was only its shell.
 //
-// It departs from upstream in six places:
+// It departs from upstream in eight places:
 //
 //   - a negative Concurrency is refused before synthesis, where upstream's work graph never settles (G.8-D5);
 //   - when a stack fails, the stacks deployed until then are returned beside the errors of every stack that failed, joined, where upstream rejects with the last error only (EI-1, EI-4);
 //   - each result's environment is resolved (G.8-D6);
 //   - the CDK_TOOLKIT_I5060 request carries the change set, which upstream's lacks (K.3-D12);
 //   - a stack's error wraps its cause, so that errors.As finds a deployment's or a bootstrap stack's error directly, where upstream's is a new error naming the cause's code (K.3-D11);
-//   - the outputs file is written once, when Deploy returns, however it returns, where upstream writes it after each stack that gets far enough; a file that can't be written is joined with the deployment's error, or returned beside the result of a deployment that succeeded, where upstream's write error replaces the deployment's; and two selected stacks with one name fail the action before anything is deployed, where upstream writes the outputs of whichever finished last (G.11-D3, G.11-D4, G.11-D6).
+//   - the outputs file is written once, when Deploy returns, however it returns, where upstream writes it after each stack that gets far enough; a file that can't be written is joined with the deployment's error, or returned beside the result of a deployment that succeeded, where upstream's write error replaces the deployment's; and two selected stacks with one name fail the action before anything is deployed, where upstream writes the outputs of whichever finished last (G.11-D3, G.11-D4, G.11-D6);
+//   - every message of a rollback the deployment performs first carries the deploy action, where upstream's work sends its own with the rollback action (K.3-D8);
+//   - a stack's span ends when the stack fails, with its usual "Total time" text, where upstream leaves it open (K.3-D10).
 //
-// A stack's span isn't ended when it fails, as upstream's isn't.
 // Cancelling ctx stops new deployments; a CloudFormation operation already started goes on, as the toolkit's Cancellation section says.
 func (t *Toolkit) Deploy(ctx context.Context, src Source, opts DeployOptions) (*DeployResult, error) {
 	if opts.Concurrency < 0 {
@@ -517,10 +518,19 @@ func (st *stackDeployment) run(ctx context.Context, resources int) (_ *DeployedS
 		return nil, err
 	}
 	span.IncCounter("resources", resources)
-	// K.3-D10: mirrors upstream pending review: the span isn't ended when the stack fails.
 	result, err := st.deploy(ctx, span.Helper(), first, rollback)
+	var deployDuration time.Duration
 	if err == nil {
-		err = st.report(ctx, span, result)
+		deployDuration, err = st.report(ctx, span, result)
+	}
+	endCtx := ctx
+	if err != nil {
+		deployDuration = span.Elapsed()
+		// The span ends when the stack fails too, under WithoutCancel, since it is cleanup, which fixes an upstream defect (K.3-D10, #82): upstream ends it only on success, so a host timing the stack waits for an end that never comes.
+		endCtx = context.WithoutCancel(ctx)
+	}
+	if _, eerr := span.EndText(endCtx, fmt.Sprintf("\n✨  Total time: %ss\n", formatSeconds(d.synthDuration+deployDuration)), iohost.SpanEnd{}); err == nil {
+		err = eerr
 	}
 	if err != nil {
 		return nil, err
@@ -579,7 +589,7 @@ func (st *stackDeployment) deploy(ctx context.Context, sio *iohelper.Helper, fir
 			if err := confirmRollback(ctx, sio, motivation, concurrency, "RollbackAborted"); err != nil {
 				return nil, err
 			}
-			if _, err := d.t.rollback(ctx, d.sv, d.a, iohost.ActionDeploy, RollbackOptions{
+			if _, err := d.t.rollback(ctx, d.sv, d.a, RollbackOptions{
 				Stacks:                    cloudassembly.Selector{Strategy: cloudassembly.StrategyPatternMustMatchSingle, Patterns: []string{st.s.HierarchicalID()}},
 				RoleARN:                   d.opts.RoleARN,
 				OrphanFailedResources:     d.opts.OrphanFailedResourcesDuringRollback,
@@ -716,8 +726,8 @@ func (st *stackDeployment) execute(ctx context.Context, p pass) (deploy.Result, 
 	return r, err
 }
 
-// report sends the messages of a stack deployed, adds its outputs to the outputs file, and ends its span.
-func (st *stackDeployment) report(ctx context.Context, span *iohelper.Span[iohost.SpanEnd, *iohost.SpanEnd], r *deploy.Deployed) error {
+// report sends the messages of a stack deployed, and adds its outputs to the outputs file; it returns how long the deployment took, which its span's end reports.
+func (st *stackDeployment) report(ctx context.Context, span *iohelper.Span[iohost.SpanEnd, *iohost.SpanEnd], r *deploy.Deployed) (time.Duration, error) {
 	d, s := st.d, st.s
 	sio := span.Helper()
 	msg := "✅  " + s.DisplayName
@@ -726,16 +736,16 @@ func (st *stackDeployment) report(ctx context.Context, span *iohelper.Span[iohos
 	}
 	outputs := outputsOf(r)
 	if err := sio.Notify(ctx, iohost.ToolkitI5900.Msg("\n"+msg, iohost.DeployStackResult{NoOp: r.NoOp, StackARN: r.StackARN, Outputs: outputs, ChangeSet: r.ChangeSet, DeleteFailures: r.DeleteFailures, StabilizingResources: r.StabilizingResources})); err != nil {
-		return err
+		return 0, err
 	}
 	deployDuration, err := span.Timing(ctx, iohost.ToolkitI5000, "")
 	if err != nil {
-		return err
+		return 0, err
 	}
 	if d.opts.Express {
 		if w := expressDeployWarning(r.StabilizingResources); w != "" {
 			if err := sio.Notify(ctx, iohost.ToolkitW5902.Msg(w, nil)); err != nil {
-				return err
+				return 0, err
 			}
 		}
 	}
@@ -744,14 +754,13 @@ func (st *stackDeployment) report(ctx context.Context, span *iohelper.Span[iohos
 	}
 	if text := deploy.OutputsText(s.ID, outputs); text != "" {
 		if err := sio.Notify(ctx, iohost.ToolkitI5901.Msg(text, nil)); err != nil {
-			return err
+			return 0, err
 		}
 	}
 	if err := sio.Notify(ctx, iohost.ToolkitI5901.Msg("Stack ARN:\n"+r.StackARN, nil)); err != nil {
-		return err
+		return 0, err
 	}
-	_, err = span.EndText(ctx, fmt.Sprintf("\n✨  Total time: %ss\n", formatSeconds(d.synthDuration+deployDuration)), iohost.SpanEnd{})
-	return err
+	return deployDuration, nil
 }
 
 // outputsOf returns a deployment's outputs, empty rather than nil.

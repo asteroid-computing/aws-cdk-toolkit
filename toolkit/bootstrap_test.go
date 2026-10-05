@@ -113,6 +113,11 @@ func TestBootstrap(t *testing.T) {
 			if len(failed) != 1 || !strings.HasPrefix(failed[0].Text, "❌  "+bootstrapEnv+" failed: ") {
 				t.Errorf("CDK_TOOLKIT_E9900 messages = %+v, want the failure", failed)
 			}
+			// Upstream leaves the environment's span open (K.3-D10).
+			if n := len(messagesWithCode(msgs(), iohost.ToolkitI9000.ID)); n != 1 {
+				t.Errorf("%d CDK_TOOLKIT_I9000 messages, want the span ended", n)
+			}
+			wantAfter(t, msgs(), iohost.ToolkitE9900.ID, iohost.ToolkitI9000.ID)
 		})
 	})
 	t.Run("several environments keep their order", func(t *testing.T) {

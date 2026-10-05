@@ -66,14 +66,14 @@ type DestroyedStack struct {
 // Then it asks CDK_TOOLKIT_I7010 to confirm, which defaults to yes, so that a host that doesn't answer requests, console.Default() included, destroys without asking, as upstream's non-interactive host does.
 // Each stack is deleted with deploy.Destroy, with its deploy role assumed and its execution role, or opts.RoleARN, both with their placeholders replaced, Concurrency stacks at once, in the order I.1's work graph gives.
 //
-// It departs from upstream in four places:
+// It departs from upstream in five places:
 //
 //   - declining the confirmation sends CDK_TOOLKIT_E7010 and fails with a [cdkerr.KindAborted] error with Code "DestroyAborted", the CDK CLI's, where upstream's library returns success with no stacks (G.8-D4);
 //   - a negative Concurrency is refused before synthesis, where upstream's work graph never settles (G.8-D5);
 //   - when a stack fails to delete, the stacks destroyed until then are returned beside the errors of every stack that failed, joined, where upstream rejects with the last error only (EI-1, EI-4);
-//   - each result's environment is resolved (G.8-D6).
+//   - each result's environment is resolved (G.8-D6);
+//   - a stack's span ends when the stack fails, after CDK_TOOLKIT_E7900, where upstream leaves it open (K.3-D10).
 //
-// A stack's span isn't ended when it fails, as upstream's isn't.
 // Cancelling ctx stops new deletions; a deletion already started goes on in CloudFormation, as the toolkit's Cancellation section says.
 func (t *Toolkit) Destroy(ctx context.Context, src Source, opts DestroyOptions) (*DestroyResult, error) {
 	if opts.Concurrency < 0 {
@@ -178,7 +178,11 @@ func (t *Toolkit) destroyStack(ctx context.Context, io *iohelper.Helper, access 
 	sio := span.Helper()
 	res, env, err := destroyInEnvironment(ctx, sio, access, s, opts)
 	if err != nil {
-		if nerr := sio.Notify(ctx, iohost.ToolkitE7900.Msg(fmt.Sprintf("\n ❌  %s: %s failed %s", s.DisplayName, action, err), iohost.ErrorPayload{Err: err})); nerr != nil {
+		nerr := sio.Notify(ctx, iohost.ToolkitE7900.Msg(fmt.Sprintf("\n ❌  %s: %s failed %s", s.DisplayName, action, err), iohost.ErrorPayload{Err: err}))
+		// The span ends when the stack fails too, under WithoutCancel, since it is cleanup, which fixes an upstream defect (K.3-D10, #82): upstream ends it only on success, so a host timing the stack waits for an end that never comes.
+		// Its own error is dropped, as the stack's is returned.
+		_, _ = span.End(context.WithoutCancel(ctx), iohost.SpanEnd{})
+		if nerr != nil {
 			return DestroyedStack{}, nerr
 		}
 		return DestroyedStack{}, err

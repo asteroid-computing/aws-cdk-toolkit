@@ -927,7 +927,7 @@ func TestDeployDecisions(t *testing.T) {
 			t.Errorf("stack is %s, want UPDATE_COMPLETE", st.Status)
 		}
 	})
-	t.Run("the rollback inside a deploy polls at the deployment's interval, with upstream's action labels (K.3-D8: labels mirror upstream pending review)", func(t *testing.T) {
+	t.Run("the rollback inside a deploy polls at the deployment's interval, and every message carries the deploy action (K.3-D8)", func(t *testing.T) {
 		e := newDeployEnv(t)
 		e.paused("Stack1", "UPDATE_FAILED")
 		reads := e.readsAfter("RollbackStack")
@@ -948,8 +948,14 @@ func TestDeployDecisions(t *testing.T) {
 				step = &m
 			}
 		}
-		if step == nil || step.Action != iohost.ActionRollback || step.SpanID != "" {
-			t.Errorf("rollback step message %+v, want the rollback action and no span", step)
+		// Upstream's step messages carry the rollback action, and no span.
+		if step == nil || step.Action != iohost.ActionDeploy || step.SpanID != starts[0].SpanID {
+			t.Errorf("rollback step message %+v, want the deploy action and the rollback's span", step)
+		}
+		for _, m := range e.rec.Messages() {
+			if m.Action != iohost.ActionDeploy {
+				t.Errorf("message %+v, want the deploy action", m)
+			}
 		}
 		if ends := e.rec.WithCode(iohost.ToolkitI6000.ID); len(ends) != 1 || ends[0].Action != iohost.ActionDeploy {
 			t.Errorf("CDK_TOOLKIT_I6000 messages = %+v, want one, with the deploy action", ends)
@@ -1003,14 +1009,18 @@ func TestDeployDecisions(t *testing.T) {
 			t.Errorf("status read at %v after the deletion, want reads 5s apart, the default", *reads)
 		}
 	})
-	t.Run("a failed stack's span isn't ended (K.3-D10: mirrors upstream pending review)", func(t *testing.T) {
+	t.Run("a failed stack's span is ended, where upstream's is left open (K.3-D10)", func(t *testing.T) {
 		e := newDeployEnv(t)
 		dir := writeAssembly(t, handStack{id: "Failing", resources: map[string]any{"F": map[string]any{"Type": "Test::Resource::Type", "Properties": map[string]any{"Fail": true}}}})
 		if _, err := e.deploy(t, inDir(dir), DeployOptions{}); err == nil {
 			t.Fatal("Deploy() succeeded, want the failure")
 		}
-		if len(e.rec.WithCode(iohost.ToolkitI5100.ID)) != 1 || len(e.rec.WithCode(iohost.ToolkitI5001.ID)) != 0 {
-			t.Errorf("messages = %+v, want the span started and not ended", e.rec.Messages())
+		starts, ends := e.rec.WithCode(iohost.ToolkitI5100.ID), e.rec.WithCode(iohost.ToolkitI5001.ID)
+		if len(starts) != 1 || len(ends) != 1 || ends[0].SpanID != starts[0].SpanID || !strings.Contains(ends[0].Text, "Total time: ") {
+			t.Errorf("messages = %+v, want the span started and ended, with the total time", e.rec.Messages())
+		}
+		if len(e.rec.WithCode(iohost.ToolkitI5900.ID)) != 0 {
+			t.Errorf("messages = %+v, want no CDK_TOOLKIT_I5900 for the failed stack", e.rec.Messages())
 		}
 	})
 	t.Run("a stack's error names it and wraps its cause (K.3-D11)", func(t *testing.T) {
@@ -1217,6 +1227,16 @@ func (h *cancellingHost) Request(ctx context.Context, req iohost.Request) (any, 
 	return h.Recorder.Request(ctx, req)
 }
 
+// strictHost is a recorder that refuses a message sent with a context that is done, as a host may.
+type strictHost struct{ *toolkittest.Recorder }
+
+func (h strictHost) Notify(ctx context.Context, m iohost.Message) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	return h.Recorder.Notify(ctx, m)
+}
+
 // Tests of G.10-D6's cancellation of the deploy action, each releasing the lock, writing the outputs file and leaving no change set, and then making no calls.
 func TestDeployCancellation(t *testing.T) {
 	run := func(t *testing.T, e *deployEnv, fixture string, opts DeployOptions, cancelOn string, setup func(cancel func())) error {
@@ -1269,6 +1289,25 @@ func TestDeployCancellation(t *testing.T) {
 		})
 		if !errors.Is(err, context.Canceled) || errors.Is(err, cdkerr.ErrDeployment) || len(e.f.CallsTo("ExecuteChangeSet")) != 1 {
 			t.Errorf("Deploy() = %v, want the context's error, after the execution was sent", err)
+		}
+	})
+	t.Run("the cancelled stack's span is ended, with a context that isn't done (K.3-D10)", func(t *testing.T) {
+		e := newDeployEnv(t)
+		var err error
+		synctest.Test(t, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			e.f.Handle("ExecuteChangeSet", func(c awsfake.Call) awsfake.Response {
+				cancel()
+				return e.m.Serve(c)
+			})
+			_, err = e.toolkitWith(t, strictHost{e.rec}).Deploy(ctx, strippedSource(t, "stack-with-role", ""), DeployOptions{})
+		})
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("Deploy() = %v, want the context's error", err)
+		}
+		if starts, ends := len(e.rec.WithCode(iohost.ToolkitI5100.ID)), len(e.rec.WithCode(iohost.ToolkitI5001.ID)); starts != 1 || ends != 1 {
+			t.Errorf("%d spans started and %d ended, want 1 and 1", starts, ends)
 		}
 	})
 	t.Run("among concurrent stacks", func(t *testing.T) {

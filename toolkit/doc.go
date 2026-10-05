@@ -120,7 +120,8 @@
 //   - [BootstrapEnvironmentsFromSource] bootstraps an environment that several stacks share once, where upstream bootstraps it once for each, concurrently;
 //   - the results are in the order the environments were given, where upstream's are in the order they finished;
 //   - a failure doesn't leave the other environments running unwatched: the action waits for every environment it started, and starts none still queued once its context is done, where upstream's returns at the first failure while the others carry on (G.10-D3);
-//   - a legacy bootstrap template, one without a bootstrap version, is refused, because bootstrapping with it is left to the CDK CLI.
+//   - a legacy bootstrap template, one without a bootstrap version, is refused, because bootstrapping with it is left to the CDK CLI;
+//   - an environment's span ends when it fails, where upstream's is left open, so that a host timing it waits for an end that never comes.
 //
 // # Deploy
 //
@@ -133,7 +134,9 @@
 //   - each deployed stack's environment is resolved, where upstream's is the manifest's, unknown for an environment-agnostic stack;
 //   - the request to approve a stack's deployment carries the change set it will execute, a field upstream's lacks, which carries a template diff instead, not yet ported;
 //   - a stack's error is "<stack name> failed: " and its cause, which errors.Is and errors.As find, such as a deployment's or a bootstrap stack's error, where upstream's is a new error named after the cause's code;
-//   - the outputs file is written once, however the deployment ends, a file that can't be written is joined with the deployment's error, and two selected stacks with one name are refused before anything is deployed, where upstream writes the file after each stack, replaces the deployment's error with the file's, and writes the outputs of whichever of the two finished last.
+//   - the outputs file is written once, however the deployment ends, a file that can't be written is joined with the deployment's error, and two selected stacks with one name are refused before anything is deployed, where upstream writes the file after each stack, replaces the deployment's error with the file's, and writes the outputs of whichever of the two finished last;
+//   - every message of a rollback the deployment performs first carries the deploy action, where upstream's work sends its own with the rollback action;
+//   - a stack's span ends when it fails, where upstream's is left open.
 //
 // # Rollback
 //
@@ -142,7 +145,8 @@
 //
 //   - a failure returns the stacks rolled back until then beside the error, where upstream returns none;
 //   - each stack's environment is resolved, where upstream's is the manifest's;
-//   - the polling interval is an option, where upstream always polls at its defaults.
+//   - the polling interval is an option, where upstream always polls at its defaults;
+//   - a stack's span ends when it fails, where upstream's is left open.
 //
 // # Destroy
 //
@@ -153,5 +157,6 @@
 //   - a negative concurrency is refused, where upstream's run never settles;
 //   - a failure returns the stacks destroyed until then beside every stack's error, where upstream rejects with the last error only;
 //   - each destroyed stack's environment is resolved, where upstream's is the manifest's, unknown for an environment-agnostic stack;
-//   - only a deletion that fails is [cdkerr.KindDeployment]; an AWS error, such as a refused DeleteStack for a stack with termination protection, is returned as it is, where upstream wraps every error as a failed destroy.
+//   - only a deletion that fails is [cdkerr.KindDeployment]; an AWS error, such as a refused DeleteStack for a stack with termination protection, is returned as it is, where upstream wraps every error as a failed destroy;
+//   - a stack's span ends when it fails, where upstream's is left open.
 package toolkit

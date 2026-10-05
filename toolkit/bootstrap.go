@@ -203,6 +203,7 @@ const bootstrapConcurrency = 20
 //
 // For each environment, the parameters are merged with the deployed stack's and validated, and the template is deployed through a change set, as the CDK CLI's cdk bootstrap does, so that either can bootstrap again what the other bootstrapped (E.2-D2).
 // Each environment is a span, CDK_TOOLKIT_I9100 to CDK_TOOLKIT_I9000, and ends with CDK_TOOLKIT_I9900 on success or CDK_TOOLKIT_E9900 on failure, and CDK_TOOLKIT_W9902 when express mode left resources stabilizing.
+// The span ends on failure too, after CDK_TOOLKIT_E9900, where upstream's is left open (K.3-D10).
 // The first environment to fail fails the action, once the others have finished.
 //
 // Validation fails with a [cdkerr.KindToolkit] error whose Code is upstream's, such as "MissingExecutionPoliciesForTrust" or "AccountBothTrustedAndUntrusted".
@@ -255,7 +256,11 @@ func (t *Toolkit) bootstrapEnvironment(ctx context.Context, io *iohelper.Helper,
 	sio := span.Helper()
 	res, err := t.deployBootstrap(ctx, sio, p, template, env, opts)
 	if err != nil {
-		if nerr := sio.Notify(ctx, iohost.ToolkitE9900.Msg(fmt.Sprintf("\n ❌  %s failed: %s", env.Name, err), iohost.ErrorPayload{Err: err})); nerr != nil {
+		nerr := sio.Notify(ctx, iohost.ToolkitE9900.Msg(fmt.Sprintf("\n ❌  %s failed: %s", env.Name, err), iohost.ErrorPayload{Err: err}))
+		// The span ends when the environment fails too, under WithoutCancel, since it is cleanup, which fixes an upstream defect (K.3-D10, #82): upstream ends it only on success, so a host timing the environment waits for an end that never comes.
+		// Its own error is dropped, as the environment's is returned.
+		_, _ = span.End(context.WithoutCancel(ctx), iohost.SpanEnd{})
+		if nerr != nil {
 			return EnvironmentBootstrapResult{}, nerr
 		}
 		return EnvironmentBootstrapResult{}, err

@@ -1,6 +1,7 @@
 package toolkit
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"strings"
@@ -167,7 +168,7 @@ func TestRollbackDecisions(t *testing.T) {
 			t.Errorf("Rollback() = %+v, %v; want Stack1 beside Stack2's failure", res, err)
 		}
 	})
-	t.Run("a failed stack's span isn't ended (K.3-D10: mirrors upstream pending review)", func(t *testing.T) {
+	t.Run("a failed stack's span is ended, after CDK_TOOLKIT_E6900, where upstream's is left open (K.3-D10)", func(t *testing.T) {
 		e := newDeployEnv(t)
 		e.paused("Stack1", "UPDATE_FAILED")
 		e.paused("Stack2", "UPDATE_FAILED")
@@ -175,8 +176,29 @@ func TestRollbackDecisions(t *testing.T) {
 		if _, err := e.rollback(t, "two-empty-stacks", RollbackOptions{Stacks: all()}); err == nil {
 			t.Fatal("Rollback() succeeded, want Stack2's failure")
 		}
-		if starts, ends := len(e.rec.WithCode(iohost.ToolkitI6100.ID)), len(e.rec.WithCode(iohost.ToolkitI6000.ID)); starts != 2 || ends != 1 {
-			t.Errorf("%d spans started and %d ended, want 2 and 1", starts, ends)
+		if starts, ends := len(e.rec.WithCode(iohost.ToolkitI6100.ID)), len(e.rec.WithCode(iohost.ToolkitI6000.ID)); starts != 2 || ends != 2 {
+			t.Errorf("%d spans started and %d ended, want 2 and 2", starts, ends)
+		}
+		wantAfter(t, e.rec.Messages(), iohost.ToolkitE6900.ID, iohost.ToolkitI6000.ID)
+	})
+	t.Run("a cancelled stack's span is ended, with a context that isn't done (K.3-D10)", func(t *testing.T) {
+		e := newDeployEnv(t)
+		e.paused("Stack1", "UPDATE_FAILED")
+		var err error
+		synctest.Test(t, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			e.f.Handle("RollbackStack", func(c awsfake.Call) awsfake.Response {
+				cancel()
+				return e.m.Serve(c)
+			})
+			_, err = e.toolkitWith(t, strictHost{e.rec}).Rollback(ctx, fixtureSource(t, "stack-with-role", ""), RollbackOptions{})
+		})
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("Rollback() = %v, want the context's error", err)
+		}
+		if starts, ends := len(e.rec.WithCode(iohost.ToolkitI6100.ID)), len(e.rec.WithCode(iohost.ToolkitI6000.ID)); starts != 1 || ends != 1 {
+			t.Errorf("%d spans started and %d ended, want 1 and 1", starts, ends)
 		}
 	})
 	t.Run("the polling interval and the role are passed (K.3-D8)", func(t *testing.T) {
@@ -201,4 +223,21 @@ func TestRollbackDecisions(t *testing.T) {
 			}
 		}
 	})
+}
+
+// wantAfter fails t unless msgs have a message with code after that comes after one with code before.
+func wantAfter(t *testing.T, msgs []iohost.Message, before, after string) {
+	t.Helper()
+	seen := false
+	for _, m := range msgs {
+		switch m.Code {
+		case before:
+			seen = true
+		case after:
+			if seen {
+				return
+			}
+		}
+	}
+	t.Errorf("no %s after %s in %+v", after, before, msgs)
 }
