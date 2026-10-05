@@ -1,0 +1,382 @@
+package cfndiff
+
+import (
+	"math"
+	"slices"
+	"strings"
+
+	"github.com/asteroid-computing/aws-cdk-toolkit/internal/cfntemplate"
+	"github.com/asteroid-computing/aws-cdk-toolkit/internal/spec"
+)
+
+// Options configures [FullDiff].
+type Options struct {
+	// Import marks every changed resource as an import, so its impact is [WillImport]: upstream's isImport.
+	Import bool
+}
+
+// FullDiff returns the differences between the deployed template, current, and the new one: upstream's fullDiff without a change set.
+// A nil template is an empty one.
+//
+// It normalizes copies of both templates, leaving its arguments as they were, so the model holds the normalized values: a DependsOn string becomes a one-element array, a DependsOn array is sorted, and the short form of Fn::GetAtt, "Resource.Attribute", becomes the long form's list, split at every dot (see splitGetAtt, J.2-D6).
+// It then diffs them as [DiffTemplate] does, and, with [Options.Import], marks every changed resource as an import.
+func FullDiff(current, new *Object, opts Options) *TemplateDiff {
+	current, new = cloneTemplate(current), cloneTemplate(new)
+	normalize(current)
+	normalize(new)
+	d := DiffTemplate(current, new)
+	if opts.Import {
+		for _, r := range d.Resources.Ordered() {
+			r.Import = true
+		}
+	}
+	return d
+}
+
+// DiffTemplate returns the differences between two templates, without normalizing them: upstream's diffTemplate.
+// A nil template is an empty one.
+//
+// A resource that will be replaced changes every reference to it, so the diff follows replacements through references to a fixed point, as upstream does (J.2-D7): when a resource is replaced, a property of another resource that refers to it is reported as changing, with the impact the specification gives that property, and so on downstream.
+// The references followed are a {"Ref": id} and a one-member object whose key starts with "Fn::" and whose value is a list starting with id, such as Fn::GetAtt, or Fn::FindInMap with a mapping named like the resource; a reference inside another intrinsic function, such as Fn::Join, Fn::Sub or Fn::If, isn't followed.
+// Only a resource that will certainly be replaced is followed, not one that may be, and only the downstream properties whose impact is a replacement are reported.
+// The new value of such a property shows the replaced reference as {"Ref": "id (replaced)"}, or with "id(replaced)" in place of id in the list.
+func DiffTemplate(current, new *Object) *TemplateDiff {
+	if current == nil {
+		current = &Object{}
+	}
+	if new == nil {
+		new = &Object{}
+	}
+	d := calculateTemplateDiff(current, new)
+
+	rewritten := cfntemplate.Clone(new).(*Object)
+	var replaced *TemplateDiff
+	for {
+		replaced = calculateTemplateDiff(current, rewritten)
+		propagated := false
+		for id, r := range replaced.Resources.Ordered() {
+			if r.ChangeImpact() == WillReplace && propagateReplacedReferences(rewritten, id) {
+				propagated = true
+			}
+		}
+		if !propagated {
+			break
+		}
+	}
+
+	replacing := replaced.Resources.Filter(func(r *ResourceDifference) bool { return isReplacement(r.ChangeImpact()) })
+	for id, downstream := range replacing.Ordered() {
+		if r, ok := d.Resources.Get(id); ok && r.ChangeImpact() != downstream.ChangeImpact() {
+			for name, p := range downstream.Properties.Changes() {
+				if isReplacement(p.Impact) {
+					r.Properties.Set(name, p)
+				}
+			}
+		}
+	}
+	return d
+}
+
+func isReplacement(i ResourceImpact) bool {
+	return i == MayReplace || i == WillReplace
+}
+
+// cloneTemplate returns a deep copy of t, and an empty template for nil.
+func cloneTemplate(t *Object) *Object {
+	if t == nil {
+		return &Object{}
+	}
+	return cfntemplate.Clone(t).(*Object)
+}
+
+// calculateTemplateDiff diffs two templates section by section, in the order JavaScript sorts their names, skipping a section whose two values are equal.
+func calculateTemplateDiff(current, new *Object) *TemplateDiff {
+	d := &TemplateDiff{
+		Conditions: &Collection[*Difference]{},
+		Mappings:   &Collection[*Difference]{},
+		Metadata:   &Collection[*Difference]{},
+		Outputs:    &Collection[*Difference]{},
+		Parameters: &Collection[*Difference]{},
+		Unknown:    &Collection[*Difference]{},
+		Resources:  &Collection[*ResourceDifference]{},
+	}
+	keys := union(current.Keys(), new.Keys())
+	slices.SortFunc(keys, cfntemplate.CompareStrings)
+	for _, k := range keys {
+		ov, oh := current.Get(k)
+		nv, nh := new.Get(k)
+		if equalPresent(ov, oh, nv, nh) {
+			continue
+		}
+		switch k {
+		case "AWSTemplateFormatVersion":
+			d.AWSTemplateFormatVersion = diffAttribute(ov, oh, nv, nh)
+		case "Description":
+			d.Description = diffAttribute(ov, oh, nv, nh)
+		case "Transform":
+			d.Transform = diffAttribute(ov, oh, nv, nh)
+		case "Conditions":
+			d.Conditions = diffKeyed(ov, nv, diffValue)
+		case "Mappings":
+			d.Mappings = diffKeyed(ov, nv, diffValue)
+		case "Metadata":
+			d.Metadata = diffKeyed(ov, nv, diffValue)
+		case "Outputs":
+			d.Outputs = diffKeyed(ov, nv, diffValue)
+		case "Parameters":
+			d.Parameters = diffKeyed(ov, nv, diffValue)
+		case "Resources":
+			d.Resources = diffKeyed(ov, nv, diffResource)
+		default:
+			d.Unknown.Set(k, newDifference(ov, oh, nv, nh))
+		}
+	}
+	return d
+}
+
+// union returns a's names, then those of b's that a lacks.
+func union(a, b []string) []string {
+	u := slices.Clone(a)
+	for _, k := range b {
+		if !slices.Contains(a, k) {
+			u = append(u, k)
+		}
+	}
+	return u
+}
+
+// diffAttribute diffs a section whose value is a string, writing any other value as JSON.stringify does and null as missing.
+// Two values that are each null or missing make no difference, where upstream would fail.
+func diffAttribute(old any, hasOld bool, new any, hasNew bool) *Difference {
+	old, hasOld = asString(old, hasOld)
+	new, hasNew = asString(new, hasNew)
+	if !hasOld && !hasNew {
+		return nil
+	}
+	return newDifference(old, hasOld, new, hasNew)
+}
+
+// asString returns v as upstream's _asString does: a string as it is, null as missing, and anything else as compact JSON.
+func asString(v any, has bool) (any, bool) {
+	switch v := v.(type) {
+	case nil:
+		return nil, false
+	case string:
+		return v, has
+	}
+	// A template value always formats.
+	b, _ := cfntemplate.FormatJSON(v, "")
+	return string(b), has
+}
+
+// diffKeyed diffs two collections of named entries, such as a section or a resource's properties: each name of old's, then each of new's that old lacks.
+// A value that isn't an object reads as an empty one.
+func diffKeyed[D change](old, new any, diff func(name string, old any, hasOld bool, new any, hasNew bool) D) *Collection[D] {
+	oo, no := asObject(old), asObject(new)
+	c := &Collection[D]{}
+	for _, k := range union(oo.Keys(), no.Keys()) {
+		ov, oh := oo.Get(k)
+		nv, nh := no.Get(k)
+		c.Set(k, diff(k, ov, oh, nv, nh))
+	}
+	return c
+}
+
+// asObject returns v if it is an object, and an empty object if not.
+func asObject(v any) *Object {
+	if o, ok := v.(*Object); ok && o != nil {
+		return o
+	}
+	return &Object{}
+}
+
+// diffValue is a plain difference, for an entry of a section other than Resources, and for a resource's keys other than Properties.
+func diffValue(_ string, old any, hasOld bool, new any, hasNew bool) *Difference {
+	return newDifference(old, hasOld, new, hasNew)
+}
+
+// forEachType is the type upstream gives a Fn::ForEach entry in Resources.
+const forEachType = "Fn::ForEach"
+
+// diffResource diffs a resource, as upstream's diffResource does.
+// A Fn::ForEach entry has the type "Fn::ForEach" and, when its two values differ, a single other difference, Value.
+// Otherwise the properties and other keys are compared only when the resource has the same type on both sides.
+func diffResource(id string, old any, hasOld bool, new any, hasNew bool) *ResourceDifference {
+	r := &ResourceDifference{Old: old, New: new, HasOld: hasOld, HasNew: hasNew, Properties: &Collection[*Difference]{}, Other: &Collection[*Difference]{}}
+	if strings.HasPrefix(id, "Fn::ForEach::") {
+		if truthy(old) {
+			r.OldType = forEachType
+		}
+		if truthy(new) {
+			r.NewType = forEachType
+		}
+		if !equalPresent(old, hasOld, new, hasNew) {
+			r.Other.Set("Value", newDifference(old, hasOld, new, hasNew))
+		}
+		return r
+	}
+	r.OldType, r.NewType = resourceType(old), resourceType(new)
+	if r.OldType == "" || r.OldType != r.NewType {
+		return r
+	}
+	model, _ := spec.Lookup(r.OldType)
+	r.Properties = diffKeyed(member(old, "Properties"), member(new, "Properties"), func(name string, old any, hasOld bool, new any, hasNew bool) *Difference {
+		d := newDifference(old, hasOld, new, hasNew)
+		d.Impact = propertyImpact(model, name, d)
+		return d
+	})
+	r.Other = diffKeyed(old, new, diffValue)
+	r.Other.Delete("Properties")
+	return r
+}
+
+// propertyImpact returns the impact of a property's difference, from what the resource specification says of the property: upstream's _diffProperty.
+// A property that is unchanged, or that the specification doesn't know, of a type it may not know either, has the impact [NoChange] (J.2-D5).
+func propertyImpact(model *spec.Resource, name string, d *Difference) ResourceImpact {
+	if model == nil {
+		return NoChange
+	}
+	p, ok := model.Properties[name]
+	if !ok || !d.Different {
+		return NoChange
+	}
+	return replacementImpact(p.Replacement)
+}
+
+// replacementImpact returns the impact of changing a property whose causesReplacement is r: yes replaces the resource, maybe may, and anything else, the empty string included, updates it.
+func replacementImpact(r spec.Replacement) ResourceImpact {
+	switch r {
+	case spec.ReplacementYes:
+		return WillReplace
+	case spec.ReplacementMaybe:
+		return MayReplace
+	}
+	return WillUpdate
+}
+
+// resourceType returns a resource's Type, or the empty string if it has none that is a string.
+func resourceType(v any) string {
+	t, _ := member(v, "Type").(string)
+	return t
+}
+
+// member returns v's named member, or nil if v isn't an object or has no such member.
+func member(v any, name string) any {
+	if o, ok := v.(*Object); ok && o != nil {
+		m, _ := o.Get(name)
+		return m
+	}
+	return nil
+}
+
+// truthy reports whether JavaScript judges v true: anything but false, null, 0 and the empty string.
+func truthy(v any) bool {
+	switch v := v.(type) {
+	case nil:
+		return false
+	case bool:
+		return v
+	case float64:
+		return v != 0 && !math.IsNaN(v)
+	case string:
+		return v != ""
+	}
+	return true
+}
+
+// propagateReplacedReferences rewrites, in place, every reference in v to the resource id, and reports whether it rewrote any.
+func propagateReplacedReferences(v any, id string) bool {
+	rewrote := false
+	var walk func(v any)
+	walk = func(v any) {
+		switch v := v.(type) {
+		case []any:
+			for _, e := range v {
+				walk(e)
+			}
+		case *Object:
+			isRef, r := replaceReference(v, id)
+			rewrote = rewrote || r
+			if isRef {
+				return
+			}
+			for _, k := range v.Keys() {
+				e, _ := v.Get(k)
+				walk(e)
+			}
+		}
+	}
+	walk(v)
+	return rewrote
+}
+
+// replaceReference reports whether o is a reference, which the walk doesn't descend into, and rewrites it if it refers to the resource id: upstream's replaceReference.
+// A reference is a one-member object whose key is Ref or starts with "Fn::"; {"Ref": id} becomes {"Ref": "id (replaced)"}, and a list starting with id gets "id(replaced)" in its place.
+func replaceReference(o *Object, id string) (isRef, rewrote bool) {
+	if o.Len() != 1 {
+		return false, false
+	}
+	k := o.Keys()[0]
+	v, _ := o.Get(k)
+	switch {
+	case k == "Ref":
+		if v == id {
+			o.Set(k, id+" (replaced)")
+			return true, true
+		}
+		return true, false
+	case strings.HasPrefix(k, "Fn::"):
+		if l, ok := v.([]any); ok && len(l) > 0 && l[0] == id {
+			l[0] = id + "(replaced)"
+			return true, true
+		}
+		return true, false
+	}
+	return false, false
+}
+
+// normalize rewrites, in place, what upstream's normalize rewrites before diffing: a DependsOn string becomes a one-element array, a DependsOn array is sorted as JavaScript sorts strings, and a Fn::GetAtt string becomes a list (splitGetAtt).
+// It doesn't descend into a DependsOn value, or into a Fn::GetAtt it rewrites.
+func normalize(v any) {
+	switch v := v.(type) {
+	case []any:
+		for _, e := range v {
+			normalize(e)
+		}
+	case *Object:
+		for _, k := range v.Keys() {
+			e, _ := v.Get(k)
+			if k == "Fn::GetAtt" {
+				if s, ok := e.(string); ok {
+					v.Set(k, splitGetAtt(s))
+					continue
+				}
+			}
+			if k == "DependsOn" {
+				switch d := e.(type) {
+				case string:
+					v.Set(k, []any{d})
+				case []any:
+					// JavaScript's default sort compares elements as strings, and is stable.
+					slices.SortStableFunc(d, func(a, b any) int { return cfntemplate.CompareStrings(jsString(a), jsString(b)) })
+				}
+				continue
+			}
+			normalize(e)
+		}
+	}
+}
+
+// splitGetAtt reads the short form of Fn::GetAtt, "Resource.Attribute", as the long form's list, as upstream's normalize does.
+//
+// J.2-D6: this mirrors upstream pending review, splitting at every dot, so "DB.Endpoint.Address" becomes ["DB", "Endpoint", "Address"], where the long form of the same reference is ["DB", "Endpoint.Address"].
+// A template with one form and a template with the other then differ, and the property may be reported as replacing its resource.
+// The proposed fix splits at the first dot only.
+func splitGetAtt(s string) []any {
+	parts := strings.Split(s, ".")
+	l := make([]any, len(parts))
+	for i, p := range parts {
+		l[i] = p
+	}
+	return l
+}

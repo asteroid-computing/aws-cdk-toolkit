@@ -76,7 +76,7 @@ cdkerr/           Error, Kind and sentinel errors, shared by every package
 cloudassembly/    manifest and artifact types, loading, stack selection; no IO messages
 iohost/           Host interface, Message, Request, Level, message codes and payloads, slog host
 iohost/console/   the default (non-interactive) host and the terminal host, with the activity printers
-cfndiff/          template diff model and rendering
+cfndiff/          template diff model, the diff, the change-set overlay, IAM and security-group changes, and rendering
 toolkittest/      recording Host and fixture helpers for tests
 internal/         iohelper (sending messages, spans), synth (producing assemblies), awsauth, deploy, assets, workgraph, bootstrap, contextprovider, cfntemplate (templates as values, JSON and YAML), cfnstack (deployed stacks and their templates, which deploy, diff, drift, destroy and rollback share), stackevents (a stack's events during an operation, which deploy, destroy, rollback and diagnosis share), diagnose (diagnosing failed deployments and change sets, and describing change sets, which deploy, bootstrap and diff share), lock, jsonjs (JSON as JavaScript writes it), spec
 ```
@@ -114,7 +114,8 @@ Decided so far:
 
 - **Mirrored:** upstream writes YAML with the `yaml-1.1` schema but reads it with the `core` schema, so a string such as `"0o17"` is written unquoted and read back as the number 15 (F.2-D5, #43).
   Fixing the writer would change the bytes sent to CloudFormation and the hash of an uploaded template; fixing the reader would make diff disagree with upstream's.
-  To be revisited with J.2.
+  The defect doesn't reach the diff's verdict: a deployed template read back with 15 and a new one holding `"0o17"` compare equal, because the diff's equality gives `"0o17"` the number 15, as upstream's does (EJ-2, [#70](https://github.com/asteroid-computing/aws-cdk-toolkit/issues/70)).
+  It still shows as the old value when something else in the same property changes, and in IAM statement comparisons, which have no such coercion (J.4).
 
 ## Consequences
 
