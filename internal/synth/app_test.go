@@ -74,11 +74,20 @@ func standIn(mode string) int {
 	case "fail-silently":
 		return 1
 	case "sleep":
-		child, err := os.StartProcess(os.Args[0], []string{os.Args[0]}, &os.ProcAttr{Env: append(os.Environ(), "STANDIN=sleep-child"), Files: []*os.File{nil, os.Stdout, os.Stderr}})
+		// Set STANDIN rather than append a second one: Go reads the first mention of a duplicated variable, so the child would run as "sleep" too, and start a child of its own, without end.
+		os.Setenv("STANDIN", "sleep-child")
+		child, err := os.StartProcess(os.Args[0], []string{os.Args[0]}, &os.ProcAttr{Files: []*os.File{nil, os.Stdout, os.Stderr}})
 		if err != nil {
 			return 2
 		}
-		os.WriteFile(filepath.Join(outdir, "child.pid"), []byte(fmt.Sprint(child.Pid)), 0o644)
+		// Write the PID to a temporary file and rename it into place, so that child.pid never exists without the PID in it.
+		tmp := filepath.Join(outdir, "child.pid.tmp")
+		if err := os.WriteFile(tmp, []byte(fmt.Sprint(child.Pid)), 0o644); err != nil {
+			return 2
+		}
+		if err := os.Rename(tmp, filepath.Join(outdir, "child.pid")); err != nil {
+			return 2
+		}
 		time.Sleep(time.Minute)
 		return 0
 	case "sleep-child":

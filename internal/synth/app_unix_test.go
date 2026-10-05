@@ -5,6 +5,7 @@ package synth
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -20,7 +21,7 @@ func TestFromAppCancel(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	go func() {
 		for {
-			if _, err := os.Stat(pidFile); err == nil {
+			if _, err := readPID(pidFile); err == nil {
 				cancel()
 				return
 			}
@@ -36,11 +37,10 @@ func TestFromAppCancel(t *testing.T) {
 	if d := time.Since(start); d > 20*time.Second {
 		t.Errorf("cancelling took %v", d)
 	}
-	b, err := os.ReadFile(pidFile)
+	pid, err := readPID(pidFile)
 	if err != nil {
 		t.Fatal(err)
 	}
-	pid, _ := strconv.Atoi(string(b))
 	deadline := time.Now().Add(5 * time.Second)
 	for syscall.Kill(pid, 0) == nil {
 		if time.Now().After(deadline) {
@@ -49,4 +49,21 @@ func TestFromAppCancel(t *testing.T) {
 		time.Sleep(20 * time.Millisecond)
 	}
 	wantUnlocked(t, filepath.Join(work, "cdk.out"))
+}
+
+// readPID reads the PID the stand-in app recorded in file.
+// It fails unless the file holds a positive PID: Kill(0, 0) would signal the test's own process group, and always succeed.
+func readPID(file string) (int, error) {
+	b, err := os.ReadFile(file)
+	if err != nil {
+		return 0, err
+	}
+	pid, err := strconv.Atoi(string(b))
+	if err != nil {
+		return 0, err
+	}
+	if pid <= 0 {
+		return 0, fmt.Errorf("%s holds %d, not a PID", file, pid)
+	}
+	return pid, nil
 }
