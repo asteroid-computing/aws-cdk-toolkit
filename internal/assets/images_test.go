@@ -15,7 +15,6 @@ import (
 	"github.com/asteroid-computing/aws-cdk-toolkit/cdkerr"
 	"github.com/asteroid-computing/aws-cdk-toolkit/cloudassembly"
 	"github.com/asteroid-computing/aws-cdk-toolkit/internal/awsfake"
-	"github.com/asteroid-computing/aws-cdk-toolkit/iohost"
 )
 
 // The container image tests run real ECR clients against the AWS fake, and a stand-in docker CLI, a shell script first on PATH, never a Docker daemon (H.3-D10).
@@ -201,7 +200,8 @@ func TestImageCachedLocally(t *testing.T) {
 	e.wantText(t, "cached: Cached cdkasset-theasset")
 }
 
-// From upstream's "Do nothing if docker image already exists" and "successful run does not need to query account ID".
+// From upstream's "Do nothing if docker image already exists" and "successful run does not need to query account ID": the publish does nothing.
+// The build logs in and leaves the local image, where upstream's does nothing (H.3-D4).
 func TestImageFoundDoesNothing(t *testing.T) {
 	e := newEnv(t)
 	e.ecrOK()
@@ -213,27 +213,29 @@ func TestImageFoundDoesNothing(t *testing.T) {
 	}
 	before := len(e.f.CallsTo("GetCallerIdentity"))
 	e.buildAndPublish(t, en)
-	fake.wantCommandLines(t)
+	fake.wantCommandLines(t,
+		"docker login --username user --password-stdin proxy.com",
+		"docker inspect cdkasset-theasset",
+	)
 	if after := len(e.f.CallsTo("GetCallerIdentity")); after != before {
 		t.Errorf("%d GetCallerIdentity calls while publishing, want none", after-before)
 	}
 	calls := e.f.CallsTo("DescribeImages")
 	if len(calls) != 1 || !strings.Contains(calls[0].Body, `"imageIds":[{"imageTag":"abcdef"}]`) || !strings.Contains(calls[0].Body, `"repositoryName":"repo"`) {
-		t.Errorf("DescribeImages calls = %+v, want one for repo:abcdef, shared by the build and the publish", calls)
+		t.Errorf("DescribeImages calls = %+v, want one for repo:abcdef, the publish's", calls)
 	}
 	want := []string{
 		"start: Building theAsset",
-		"check: Check " + imageURI,
-		"found: Found " + imageURI,
+		"debug: Fetching ECR authorization token",
+		"cached: Cached cdkasset-theasset",
 		"success: Built theAsset",
 		"start: Publishing theAsset:theDestination",
+		"check: Check " + imageURI,
+		"found: Found " + imageURI,
 		"success: Published theAsset:theDestination",
 	}
 	if got := e.texts(); !slices.Equal(got, want) {
 		t.Errorf("messages = %q, want %q", got, want)
-	}
-	if n := len(e.f.CallsTo("GetAuthorizationToken")); n != 0 {
-		t.Errorf("%d GetAuthorizationToken calls, want none", n)
 	}
 }
 
@@ -408,12 +410,11 @@ func (e *testEnv) twoDestinations(t *testing.T) (Entry, Entry) {
 }
 
 // From upstream's "publish re-tags image when local tag is missing for a destination", adapted to the work graph, which builds the asset once, for its first destination, where upstream's test builds it for each.
-// The second destination's publish finds the image the build tagged for the first through docker images, and tags it for itself.
+// Each destination's publish tags the local image the build made, and pushes it.
 func TestImageTwoDestinations(t *testing.T) {
 	e := newEnv(t)
 	e.ecrOK()
-	fake := newFakeDocker(t, "docker", `inspect*) exit 1;;
-images*) echo 12345.amazonaws.com/repo1:abcdef;;`)
+	fake := newFakeDocker(t, "docker", `inspect*) exit 1;;`)
 	first, second := e.twoDestinations(t)
 	if err := e.p.Build(t.Context(), first); err != nil {
 		t.Fatal(err)
@@ -426,19 +427,14 @@ images*) echo 12345.amazonaws.com/repo1:abcdef;;`)
 		"docker build --tag cdkasset-theasset .",
 		"docker tag cdkasset-theasset 12345.amazonaws.com/repo1:abcdef",
 		"docker push 12345.amazonaws.com/repo1:abcdef",
-		"docker inspect 12345.amazonaws.com/repo2:abcdef",
-		"docker images --format {{.Repository}}:{{.Tag}} --filter reference=*/*:abcdef",
-		"docker tag 12345.amazonaws.com/repo1:abcdef 12345.amazonaws.com/repo2:abcdef",
+		"docker tag cdkasset-theasset 12345.amazonaws.com/repo2:abcdef",
 		"docker push 12345.amazonaws.com/repo2:abcdef",
 	)
 }
 
-// TestImageBuildSkipped pins H.3-D4's mirrored defect: when the destination the build node carries has the image already, the build does nothing, so the other destination's publish finds no local image on a machine without one, tags nothing, and its push fails.
-// The fix's build would leave cdkasset-theasset, and the publish would tag it for repo2 and push it.
-func TestImageBuildSkipped(t *testing.T) {
-	if !buildSkipped(imageInit{exists: true}) || buildSkipped(imageInit{}) {
-		t.Error("buildSkipped doesn't follow whether the destination has the image")
-	}
+// TestImageBuildLeavesLocalImage pins H.3-D4's fix: when the destination the build node carries has the image already, the build still makes the local image, so that the other destination's publish tags it and pushes it.
+// Upstream's build does nothing then, so that on a machine without an image tagged for some registry with the same tag, such as a fresh CI runner, the other destination's publish tags nothing, and its push fails.
+func TestImageBuildLeavesLocalImage(t *testing.T) {
 	e := newEnv(t)
 	e.ecrOK()
 	e.f.Handle("DescribeImages", func(c awsfake.Call) awsfake.Response {
@@ -448,20 +444,23 @@ func TestImageBuildSkipped(t *testing.T) {
 		return awsfake.Response{Status: http.StatusBadRequest, Body: notFoundBody}
 	})
 	e.f.On("DescribeImages")
-	fake := newFakeDocker(t, "docker", `inspect*) exit 1;;
-push*) echo 'An image does not exist locally with the tag: 12345.amazonaws.com/repo2' >&2; exit 1;;`)
+	fake := newFakeDocker(t, "docker", `inspect*) exit 1;;`)
 	first, second := e.twoDestinations(t)
 	if err := e.p.Build(t.Context(), first); err != nil {
 		t.Fatal(err)
 	}
 	e.publish(t, first, PublishOptions{})
-	wantPublishError(t, e.p.Publish(t.Context(), second, PublishOptions{}), "docker push 12345.amazonaws.com/repo2:abcdef exited with error code 1: An image does not exist locally")
+	e.publish(t, second, PublishOptions{})
 	fake.wantCommandLines(t,
 		"docker login --username user --password-stdin proxy.com",
-		"docker inspect 12345.amazonaws.com/repo2:abcdef",
-		"docker images --format {{.Repository}}:{{.Tag}} --filter reference=*/*:abcdef",
+		"docker inspect cdkasset-theasset",
+		"docker build --tag cdkasset-theasset .",
+		"docker tag cdkasset-theasset 12345.amazonaws.com/repo2:abcdef",
 		"docker push 12345.amazonaws.com/repo2:abcdef",
 	)
+	if n := len(e.f.CallsTo("DescribeImages")); n != 2 {
+		t.Errorf("%d DescribeImages calls, want 2, the publishes', none the build's", n)
+	}
 }
 
 // The publish of an entry this publisher built pushes the tag the build left, without looking for it.
@@ -475,40 +474,25 @@ func TestImagePublishAfterBuildPushesItsTag(t *testing.T) {
 	}
 }
 
-// A publish whose local image has the destination's tag already pushes it.
-func TestImageTagFromExistingFindsTheTag(t *testing.T) {
+// A publish whose build made no local image fails, naming the asset, which the work graph's order makes a programming error (H.3-D4).
+func TestImagePublishWithoutBuildFails(t *testing.T) {
 	e := newEnv(t)
 	e.ecrOK()
 	fake := newFakeDocker(t, "docker", "")
-	e.publish(t, e.simpleImage(), PublishOptions{})
-	fake.wantCommandLines(t,
-		"docker login --username user --password-stdin proxy.com",
-		"docker inspect "+imageURI,
-		"docker push "+imageURI,
-	)
+	wantPublishError(t, e.p.Publish(t.Context(), e.simpleImage(), PublishOptions{}), "container image asset theAsset:theDestination has no local image to publish")
+	fake.wantCommandLines(t, "docker login --username user --password-stdin proxy.com")
 }
 
-// A failure to check for the destination's tag locally fails the publish.
-func TestImageTagFromExistingFails(t *testing.T) {
-	e := newEnv(t)
-	e.ecrOK()
-	newFakeDocker(t, "docker", "inspect*) echo 'daemon down' >&2; exit 2;;")
-	wantPublishError(t, e.p.Publish(t.Context(), e.simpleImage(), PublishOptions{}), "docker inspect "+imageURI+" exited with error code 2: daemon down")
-}
-
-// TestLoginScope pins H.3-D3's mirrored scope: logins are remembered per manifest and environment, as upstream's DockerFactory is, so that two manifests log in to one registry twice.
-// The fix remembers them for the action, so that this logs in once.
-func TestLoginScope(t *testing.T) {
-	a := Entry{Manifest: "m", Env: cloudassembly.MakeEnvironment("1", "r")}
-	if got, want := loginScope(a), (progressKey{"m", "1", "r"}); got != want {
-		t.Errorf("loginScope = %v, want %v", got, want)
-	}
+// TestLoginOncePerAction pins H.3-D3's fix: logins are remembered for the action, so that two manifests log in to one registry once.
+// Upstream's DockerFactory belongs to the publisher toolkit-lib keeps per manifest and environment, so that it logs in twice.
+func TestLoginOncePerAction(t *testing.T) {
 	e := newEnv(t)
 	e.ecrOK()
 	fake := newFakeDocker(t, "docker", "")
 	for _, manifest := range []string{"one", "two"} {
 		en := e.simpleImage()
 		en.Manifest = manifest
+		en.Env = cloudassembly.MakeEnvironment(account, region)
 		e.buildAndPublish(t, en)
 	}
 	logins := 0
@@ -517,12 +501,15 @@ func TestLoginScope(t *testing.T) {
 			logins++
 		}
 	}
-	if logins != 2 {
-		t.Errorf("%d logins for two manifests, want 2: %q", logins, fake.commandLines(t))
+	if logins != 1 {
+		t.Errorf("%d logins for two manifests, want 1: %q", logins, fake.commandLines(t))
+	}
+	if n := len(e.f.CallsTo("GetAuthorizationToken")); n != 1 {
+		t.Errorf("%d GetAuthorizationToken calls, want 1", n)
 	}
 }
 
-// Concurrent builds and publishes in one scope log in to a registry once.
+// Concurrent builds and publishes log in to a registry once.
 func TestLoginOnceConcurrently(t *testing.T) {
 	e := newEnv(t)
 	e.ecrOK()
@@ -567,40 +554,17 @@ func TestLoginRetriedAfterFailure(t *testing.T) {
 	if ce, ok := err.(*cdkerr.Error); !ok || ce.Code != "AssetBuildFailed" || !strings.Contains(err.Error(), "docker login --username user --password-stdin proxy.com exited with error code 1: denied") {
 		t.Errorf("Build = %v, want the login's failure", err)
 	}
-	e.publish(t, en, PublishOptions{})
+	e.buildAndPublish(t, en)
 	fake.wantCommandLines(t,
 		"docker login --username user --password-stdin proxy.com",
 		"docker login --username user --password-stdin proxy.com",
-		"docker inspect "+imageURI,
+		"docker inspect cdkasset-theasset",
+		"docker tag cdkasset-theasset "+imageURI,
 		"docker push "+imageURI,
 	)
 }
 
-// TestBuildEmitter pins H.3-D9's mirrored build messages: every message about the build's docker commands is a debug message whose text is the event type.
-// The fix passes the build's messages through as they are, as the publish's are.
-func TestBuildEmitter(t *testing.T) {
-	type msg struct {
-		t    iohost.AssetEventType
-		text string
-	}
-	var got []msg
-	emit := buildEmitter(func(t iohost.AssetEventType, text string) error {
-		got = append(got, msg{t, text})
-		return nil
-	})
-	if err := emit(iohost.AssetEventShellOpen, "docker build ."); err != nil {
-		t.Fatal(err)
-	}
-	if want := []msg{{iohost.AssetEventDebug, "shell_open"}}; !slices.Equal(got, want) {
-		t.Errorf("messages = %v, want %v", got, want)
-	}
-	stop := errors.New("stop")
-	if err := buildEmitter(func(iohost.AssetEventType, string) error { return stop })(iohost.AssetEventDebug, "x"); err != stop {
-		t.Errorf("error = %v, want the emitter's", err)
-	}
-}
-
-// The messages of a build and a publish: the build's docker messages carry only their event type (H.3-D9), the publish's their command lines and output; logging in and docker inspect send nothing, as upstream ignores them.
+// The messages of a build and a publish: the build's docker messages carry their type and text, as the publish's do, where upstream's carry only their event type, such as "debug: shell_open" (H.3-D9); logging in and docker inspect send nothing, as upstream ignores them.
 func TestImageMessages(t *testing.T) {
 	e := newEnv(t)
 	e.ecrOK()
@@ -613,14 +577,14 @@ push*) echo pushed;;`)
 	e.buildAndPublish(t, en)
 	want := []string{
 		"Stack: start: Building theAsset",
-		"Stack: check: Check " + imageURI,
-		"Stack: debug: debug",
+		"Stack: debug: Fetching ECR authorization token",
 		"Stack: build: Building Docker image at " + filepath.Join(e.dir, "dockerdir"),
-		"Stack: debug: shell_open",
-		"Stack: debug: shell_stdout",
-		"Stack: debug: shell_open",
+		"Stack: shell_open: docker build --tag cdkasset-theasset .",
+		"Stack: shell_stdout: step 1",
 		"Stack: success: Built theAsset",
 		"Stack: start: Publishing theAsset:theDestination",
+		"Stack: check: Check " + imageURI,
+		"Stack: shell_open: docker tag cdkasset-theasset " + imageURI,
 		"Stack: upload: Push " + imageURI,
 		"Stack: shell_open: docker push " + imageURI,
 		"Stack: shell_stdout: pushed",
@@ -631,18 +595,19 @@ push*) echo pushed;;`)
 	}
 }
 
-// The publish's own login sends its message with its text.
-func TestImagePublishLoginMessage(t *testing.T) {
+// The build's login sends its message with its text, where upstream's is "debug: debug" (H.3-D9).
+func TestImageBuildLoginMessage(t *testing.T) {
 	e := newEnv(t)
 	e.ecrOK()
 	newFakeDocker(t, "docker", "")
-	e.publish(t, e.simpleImage(), PublishOptions{})
+	if err := e.p.Build(t.Context(), e.simpleImage()); err != nil {
+		t.Fatal(err)
+	}
 	e.wantText(t, "debug: Fetching ECR authorization token")
-	e.wantText(t, "shell_open: docker push "+imageURI)
 }
 
-// TestMissingRepositoryAccount pins H.3-D9's mirrored error: a missing repository's error names the base credentials' account, though the destination is in the stack's account, 22222, reached through its role.
-// The fix names 22222.
+// TestMissingRepositoryAccount pins H.3-D9's fix: a missing repository's error names the stack environment's account, 22222, whose destination was reached through its role.
+// Upstream's names the base credentials' default account, 11111, or <unknown account> without one.
 func TestMissingRepositoryAccount(t *testing.T) {
 	e := newEnv(t)
 	crossRole := "arn:aws:iam::22222:role/image-publishing"
@@ -652,23 +617,7 @@ func TestMissingRepositoryAccount(t *testing.T) {
 	en := e.simpleImage()
 	en.Env = cloudassembly.MakeEnvironment("22222", region)
 	en.Asset.(*cloudassembly.DockerImageAssetEntry).Destination.AssumeRoleARN = crossRole
-	wantPublishError(t, e.p.Publish(t.Context(), en, PublishOptions{}), "No ECR repository named 'repo' in account 11111. Is this account bootstrapped?")
-	if got, err := e.p.missingRepositoryAccount(t.Context()); got != account || err != nil {
-		t.Errorf("missingRepositoryAccount = %q, %v, want %s", got, err, account)
-	}
-
-	// With no default account, it is upstream's placeholder.
-	e = newEnv(t)
-	e.f.OnError("GetCallerIdentity", http.StatusForbidden, `<ErrorResponse><Error><Code>AccessDenied</Code><Message>no</Message></Error></ErrorResponse>`)
-	if got, err := e.p.missingRepositoryAccount(t.Context()); got != "<unknown account>" || err != nil {
-		t.Errorf("missingRepositoryAccount = %q, %v, want <unknown account>", got, err)
-	}
-	e.rec.Err = errors.New("host is gone")
-	if _, err := e.p.missingRepositoryAccount(t.Context()); !errors.Is(err, e.rec.Err) {
-		t.Errorf("missingRepositoryAccount = %v, want the host's error", err)
-	} else if _, ok := errors.AsType[notifyError](err); !ok {
-		t.Errorf("missingRepositoryAccount = %#v, want the host's error marked as such, to fail the action", err)
-	}
+	wantPublishError(t, e.p.Publish(t.Context(), en, PublishOptions{}), "No ECR repository named 'repo' in account 22222. Is this account bootstrapped?")
 }
 
 // A repository ECR lists nothing for is missing too.
@@ -703,7 +652,7 @@ func TestImageIsPublished(t *testing.T) {
 	if ok, err := e.p.IsPublished(t.Context(), en, false); ok || err != nil {
 		t.Errorf("IsPublished = %v, %v, want false", ok, err)
 	}
-	e.publish(t, en, PublishOptions{})
+	e.buildAndPublish(t, en)
 	if n := len(e.f.CallsTo("DescribeImages")); n != 1 {
 		t.Errorf("%d DescribeImages calls, want 1", n)
 	}
@@ -749,7 +698,7 @@ func TestImageHostFailure(t *testing.T) {
 
 	e = newEnv(t)
 	e.ecrOK()
-	fail(e, "DescribeImages", notFoundBody, http.StatusBadRequest)
+	fail(e, "DescribeRepositories", `{"repositories": [{"repositoryUri": "`+repoURI+`"}]}`, http.StatusOK)
 	if err := e.p.Build(t.Context(), e.simpleImage()); err != hostErr {
 		t.Errorf("Build = %v, want the host's error alone", err)
 	}
@@ -822,24 +771,33 @@ func TestImageNoDirectory(t *testing.T) {
 	}
 }
 
-// TestImageExecutableIgnored pins H.3-D5's mirrored executable: nothing about the command is sent, and an empty standard output is the image's name, so the failure comes from docker tag.
-// The fix sends the command line and its standard error, and fails naming the command when it prints no image name.
-func TestImageExecutableIgnored(t *testing.T) {
+// TestImageExecutableSendsItself pins H.3-D5's fix: the command line and each line of the executable's standard error are sent, and one that prints no image name, or more than one line, fails naming the command.
+// Upstream sends nothing about the command, and takes an empty standard output as the image's name, so that the failure comes from docker tag.
+func TestImageExecutableSendsItself(t *testing.T) {
 	e := newEnv(t)
 	e.ecrOK()
-	fake := newFakeDocker(t, "docker", `tag*) echo 'invalid reference format' >&2; exit 1;;`)
+	fake := newFakeDocker(t, "docker", "")
 	fake.add(t, "sometool", "*) echo progress >&2;;")
 	en := e.image("theExternalAsset", cloudassembly.DockerImageSource{Executable: []string{"sometool", "an arg"}}, imageDest())
 	err := e.p.Build(t.Context(), en)
-	if err == nil || !strings.Contains(err.Error(), "docker tag '' "+imageURI+" exited with error code 1: invalid reference format") {
-		t.Errorf("Build = %v, want docker tag's failure", err)
+	if err == nil || !strings.Contains(err.Error(), "sometool 'an arg' printed no image name") {
+		t.Errorf("Build = %v, want the executable's failure, naming it", err)
 	}
-	for _, text := range e.texts() {
-		if strings.Contains(text, "progress") || strings.Contains(text, "sometool 'an arg'") {
-			t.Errorf("message %q is about the executable", text)
+	e.wantText(t, "build: Building Docker image using command 'sometool 'an arg''")
+	e.wantText(t, "shell_open: sometool 'an arg'")
+	e.wantText(t, "shell_stderr: progress")
+	for _, l := range fake.commandLines(t) {
+		if strings.HasPrefix(l, "docker tag") {
+			t.Errorf("tagged after the executable failed: %q", l)
 		}
 	}
-	e.wantText(t, "build: Building Docker image using command 'sometool,an arg'")
+
+	e = newEnv(t)
+	e.ecrOK()
+	fake.add(t, "sometool", "*) echo one; echo two;;")
+	if _, err := e.p.runImageExecutable(t.Context(), en, []string{"sometool"}); err == nil || err.Error() != "sometool printed more than one line" {
+		t.Errorf("runImageExecutable = %v, want the second line refused", err)
+	}
 
 	// Its environment is the docker CLI's.
 	e = newEnv(t)
@@ -855,10 +813,9 @@ func TestImageExecutableIgnored(t *testing.T) {
 	}
 }
 
-// TestExecutableMessage pins H.3-D9's mirrored executable message, which joins the argv with commas.
-// The fix renders it as a command line.
+// TestExecutableMessage pins H.3-D9's fix: the executable message renders the argv as a command line, where upstream's joins it with commas, "tool,an arg".
 func TestExecutableMessage(t *testing.T) {
-	if got, want := executableMessage([]string{"tool", "an arg"}), "Building Docker image using command 'tool,an arg'"; got != want {
+	if got, want := executableMessage([]string{"tool", "an arg"}), "Building Docker image using command 'tool 'an arg''"; got != want {
 		t.Errorf("executableMessage = %q, want %q", got, want)
 	}
 }

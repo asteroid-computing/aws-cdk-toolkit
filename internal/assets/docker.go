@@ -196,12 +196,3 @@ func (d docker) push(ctx context.Context, ref string) error {
 	_, err := d.execute(ctx, []string{"push", ref}, execOptions{})
 	return err
 }
-
-// findImageByTag returns the first local image whose tag is imageTag and whose repository has one slash in its name, such as a registry's, as upstream's findImageByTag does, or nothing when there is none or docker fails.
-// Nothing is sent about the command, as upstream ignores it.
-func (d docker) findImageByTag(ctx context.Context, imageTag string) string {
-	// A failure returns no output, so it finds nothing, as upstream's catch does.
-	out, _ := d.execute(ctx, []string{"images", "--format", "{{.Repository}}:{{.Tag}}", "--filter", "reference=*/*:" + imageTag}, execOptions{ignore: true})
-	first, _, _ := strings.Cut(strings.TrimSpace(out), "\n")
-	return strings.TrimSpace(first)
-}

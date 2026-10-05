@@ -178,23 +178,6 @@ login*) echo 'WARNING! Your password will be stored unencrypted';;`)
 	fake.wantCommandLines(t, "docker tag a b", "docker push b")
 }
 
-// From upstream's findImageByTag: the first line of docker images, trimmed, or nothing when docker fails or finds none.
-func TestFindImageByTag(t *testing.T) {
-	var msgs []sent
-	d := testDocker("docker", &msgs)
-	newFakeDocker(t, "docker", `*found*) printf '  1.amazonaws.com/a:found  \n2.amazonaws.com/b:found\n';;
-*broken*) echo 1.amazonaws.com/a:broken; exit 1;;
-*lead*) printf '\n  \n1.amazonaws.com/a:lead\n';;`)
-	for tag, want := range map[string]string{"found": "1.amazonaws.com/a:found", "broken": "", "none": "", "lead": "1.amazonaws.com/a:lead"} {
-		if got := d.findImageByTag(t.Context(), tag); got != want {
-			t.Errorf("findImageByTag(%q) = %q, want %q", tag, got, want)
-		}
-	}
-	if len(msgs) != 0 {
-		t.Errorf("docker images sent %v, want nothing", msgs)
-	}
-}
-
 // From upstream's execute: a docker CLI that can't be found fails with the advice to install it, whether it is named or a path; a working directory that doesn't exist fails with the system's error.
 func TestDockerMissing(t *testing.T) {
 	var msgs []sent

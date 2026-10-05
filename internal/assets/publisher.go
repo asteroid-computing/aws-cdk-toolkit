@@ -25,22 +25,18 @@ type Publisher struct {
 	accounts    cache[string]
 	ownerships  cache[ownership]
 	encryptions cache[bucketEncryption]
-	packages    cache[packaged] // by manifest directory and asset ID (H.2-D4)
-	images      cache[imageInit]
+	packages    cache[packaged]  // by manifest directory and asset ID (H.2-D4)
+	repos       cache[imageRepo] // by imageKey
+	images      cache[imageInit] // by imageKey
+	logins      registryLogins   // for the whole action (H.3-D3)
 
-	mu     sync.Mutex
-	built  map[string]bool                 // the container image entries this publisher has built, by imageKey
-	logins map[progressKey]*registryLogins // by loginScope
-}
-
-// progressKey identifies what upstream keeps a publisher for: a manifest, in an environment.
-type progressKey struct {
-	manifest, account, region string
+	mu    sync.Mutex
+	local map[string]string // the local image each container image asset's build made, by buildKey (H.3-D4)
 }
 
 // New returns a publisher that sends its messages with io, reaches each destination through access, and builds and pushes container images with docker.
 func New(io *iohelper.Helper, access *awsauth.Access, docker Docker) *Publisher {
-	return &Publisher{io: io, access: access, docker: docker, built: map[string]bool{}, logins: map[progressKey]*registryLogins{}}
+	return &Publisher{io: io, access: access, docker: docker, local: map[string]string{}}
 }
 
 // Entry is an asset entry with what building and publishing it needs.
@@ -73,7 +69,7 @@ type PublishOptions struct {
 
 // Build builds e's asset, sending a start message and then a success or failure message, as upstream's buildEntry does.
 // Building a file asset does nothing: packaging happens when it is published, as upstream's does.
-// Building a container image makes the local image and tags it for the destination, unless the destination has it already.
+// Building a container image logs in to the destination's registry and makes the local image, which every destination's publish tags and pushes, whether or not a destination has the image already (H.3-D4).
 //
 // A failure is a [cdkerr.KindToolkit] error with Code "AssetBuildFailed", which wraps this entry's error only, where upstream's carries every failure the manifest's publisher has had (Epic H's EH-5).
 func (p *Publisher) Build(ctx context.Context, e Entry) error {
