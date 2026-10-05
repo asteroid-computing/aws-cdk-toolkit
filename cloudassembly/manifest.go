@@ -217,8 +217,8 @@ type FeatureFlagReportProperties struct {
 	// Module is the library whose feature flags these are, such as "aws-cdk-lib".
 	Module string `json:"module"`
 
-	// Flags maps each feature flag's name to its details.
-	Flags map[string]FeatureFlag `json:"flags"`
+	// Flags maps each feature flag's name to its details, in manifest order, which upstream returns them in.
+	Flags OrderedMap[FeatureFlag] `json:"flags"`
 }
 
 // FeatureFlag describes one feature flag in a feature flag report.

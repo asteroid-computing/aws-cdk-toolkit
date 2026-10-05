@@ -57,6 +57,7 @@ The fixtures:
 - Translations of upstream's TypeScript-only builders: `exclude-refactor`, `multiple-environments`, `stack-with-nested-validation-report`, `stack-with-stage`, `stack-with-two-buckets` and `stage-only`.
 - Scenarios of our own:
   - `cross-stack-references`: a stack that reads another's output, and a stack name that differs from its construct ID;
+  - `feature-flags`: an app that configures two feature flags, one to its recommended value and one against it, so its feature flag report has user values;
   - `nested-stack`: a stack holding a nested stack;
   - `stack-with-file-and-image-assets`: a file asset and a container image asset;
   - `stages`: two Stages, which are nested assemblies, in two environments, with a dependency inside each.

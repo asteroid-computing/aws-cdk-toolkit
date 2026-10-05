@@ -75,7 +75,7 @@ node cloudassembly/testdata/asset-entries/expand.mjs
 It needs the CLI release `mise.toml` pins: the one built from the [upstream baseline](upstream-baseline.md) commit, which `mise install` provides, with Node.
 `./walle check` never runs it.
 
-`./walle compare actions` runs the CLI's `ls` and `synth` and the toolkit's `List` and `Synth` on every assembly in the fixture corpus, and fails if what they report differs:
+`./walle compare actions` runs the CLI's `flags`, `ls` and `synth` and the toolkit's `Flags`, `List` and `Synth` on every assembly in the fixture corpus, and fails if what they report differs:
 
 ```bash
 ./walle compare actions
@@ -87,6 +87,9 @@ It needs the CLI release `mise.toml` pins: the one built from the [upstream base
 - Besides the fixtures, it checks an assembly whose template, `internal/cfntemplate/testdata/yaml-corpus.template.json`, holds values that are awkward to write as YAML.
   If you change the corpus, regenerate `yaml-corpus.yaml` beside it, which a test compares with the toolkit's YAML: copy the template into a directory as `Corpus.template.json`, beside the `manifest.json` that `writeYAMLCorpus` in `cmd/walle/compare_actions.go` writes, run the pinned CLI's `cdk synth --app <dir> Corpus --no-notices`, and save its output without the final newline it adds after the template.
 - Both check the assembly's validation report and the stacks' annotations, so they must also pass or fail alike for each stack: by default, with the CLI's `--strict`, and with its `--ignore-errors`.
+- `cdk flags --unstable=flags --all` must print a table row for each feature flag `Flags` returns, with the same module, name, and recommended, user and effective values, as JavaScript's `String()` writes them.
+  The CLI sorts its rows, so they are compared regardless of order; the order `Flags` returns them in is checked by its tests.
+  The `feature-flags` fixture configures two flags, so the user and effective values are exercised.
 - It runs on copies of the fixtures in a temporary directory, because the CLI can leave a lock file behind; on a mismatch, walle keeps the directory and prints its path.
 
 `./walle compare lookups` needs credentials for a real AWS account.

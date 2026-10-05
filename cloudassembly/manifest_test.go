@@ -277,8 +277,8 @@ func TestOtherProperties(t *testing.T) {
 		t.Errorf("TreeProperties() = %+v, %v; want file tree.json", tree, err)
 	}
 	report, err := artifact(t, m, "aws-cdk-lib/feature-flag-report").FeatureFlagReportProperties()
-	if err != nil || report.Module != "aws-cdk-lib" || len(report.Flags) == 0 {
-		t.Errorf("FeatureFlagReportProperties() = module %q with %d flags, %v; want aws-cdk-lib's flags", report.Module, len(report.Flags), err)
+	if err != nil || report.Module != "aws-cdk-lib" || report.Flags.Len() == 0 {
+		t.Errorf("FeatureFlagReportProperties() = module %q with %d flags, %v; want aws-cdk-lib's flags", report.Module, report.Flags.Len(), err)
 	}
 
 	assets, err := artifact(t, readManifest(t, "cross-stack-references"), "Producer.assets").AssetManifestProperties()

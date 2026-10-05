@@ -1,4 +1,4 @@
-// Command actioncheck runs the toolkit's List and Synth actions on cloud assemblies, and prints what they report in the form the CDK CLI prints it, for `./walle compare actions` to compare with the CLI (Epic K's EK-3).
+// Command actioncheck runs the toolkit's List, Synth and Flags actions on cloud assemblies, and prints what they report in the form the CDK CLI prints it, for `./walle compare actions` to compare with the CLI (Epic K's EK-3).
 //
 // Run it from the repository root:
 //
@@ -9,16 +9,20 @@
 //
 //   - list: what List returns, as `cdk ls --long --show-dependencies --json` prints it, or listError when List fails;
 //   - stacks: for each stack List returns, its hierarchical ID and the template Synth reports when it selects that stack alone, as `cdk synth --exclusively --json <stack>` prints it and as `cdk synth --exclusively <stack>` prints it in YAML, or the error when Synth fails;
-//     and whether Synth fails with AssemblyFailureAt set to warn and to none, as the CLI's --strict and --ignore-errors set it.
+//     and whether Synth fails with AssemblyFailureAt set to warn and to none, as the CLI's --strict and --ignore-errors set it;
+//   - flags: each flag Flags returns, as a row of the table `cdk flags --unstable=flags --all` prints, or flagsError when Flags fails (M.6-D5).
 //
 // Nothing is written to the assembly directories but the toolkit's lock files, which it removes again.
 package main
 
 import (
 	"context"
+	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"fmt"
 	"os"
+	"strconv"
+	"strings"
 
 	"github.com/asteroid-computing/aws-cdk-toolkit/cloudassembly"
 	"github.com/asteroid-computing/aws-cdk-toolkit/iohost"
@@ -49,9 +53,20 @@ func main() {
 }
 
 type result struct {
-	List      []listed `json:"list,omitzero"`
-	ListError string   `json:"listError,omitzero"`
-	Stacks    []stack  `json:"stacks,omitzero"`
+	List       []listed  `json:"list,omitzero"`
+	ListError  string    `json:"listError,omitzero"`
+	Stacks     []stack   `json:"stacks,omitzero"`
+	Flags      []flagRow `json:"flags,omitzero"`
+	FlagsError string    `json:"flagsError,omitzero"`
+}
+
+// flagRow is a feature flag as a row of the table `cdk flags --all` prints: its module, from the row above it, its name, and its recommended, user and effective values, each as JavaScript's String() writes it.
+type flagRow struct {
+	Module      string `json:"module"`
+	Name        string `json:"name"`
+	Recommended string `json:"recommended"`
+	User        string `json:"user"`
+	Effective   string `json:"effective"`
 }
 
 // listed is a stack as `cdk ls --long --show-dependencies` prints it: StackDetails without its metadata.
@@ -91,11 +106,17 @@ func check(ctx context.Context, dir string) (result, error) {
 	}
 	// The CLI reads an assembly directory given as its app without checking for missing context, unlike toolkit-lib's fromAssemblyDirectory.
 	src := toolkit.FromAssemblyDirectory(dir, toolkit.AssemblyDirectoryOptions{AllowMissingContext: true})
+	var r result
+	if flags, err := tk.Flags(ctx, src); err != nil {
+		r.FlagsError = err.Error()
+	} else {
+		r.Flags = flagRows(flags)
+	}
 	details, err := tk.List(ctx, src, toolkit.ListOptions{})
 	if err != nil {
-		return result{ListError: err.Error()}, nil
+		r.ListError = err.Error()
+		return r, nil
 	}
-	var r result
 	for _, d := range details {
 		r.List = append(r.List, listed{
 			ID:           d.ID,
@@ -138,6 +159,65 @@ func synthOne(ctx context.Context, src toolkit.Source, id string, failAt toolkit
 		}
 	}
 	return stack{ID: id, Error: "Synth sent no CDK_TOOLKIT_I1901"}
+}
+
+// flagRows returns each flag as the CLI's flags table shows it.
+// The user value is "<unset>" when there is none, and the effective value is the CLI's: the user value, or else the unconfigured value, or else false.
+func flagRows(flags []toolkit.FeatureFlag) []flagRow {
+	rows := []flagRow{}
+	for _, f := range flags {
+		user := "<unset>"
+		effective := f.UserValue
+		if f.UserValue != nil {
+			user = jsString(f.UserValue)
+		} else {
+			effective = f.UnconfiguredBehavesLike
+		}
+		if effective == nil {
+			effective = jsontext.Value("false")
+		}
+		rows = append(rows, flagRow{Module: f.Module, Name: f.Name, Recommended: jsString(f.RecommendedValue), User: user, Effective: jsString(effective)})
+	}
+	return rows
+}
+
+// jsString returns the JSON value v as JavaScript's String() writes the value JSON.parse reads from it, and nil as String(undefined) writes it.
+func jsString(v jsontext.Value) string {
+	if v == nil {
+		return "undefined"
+	}
+	var x any
+	_ = json.Unmarshal(v, &x) // v came from a manifest that decoded, so it is valid JSON
+	return jsStringOf(x)
+}
+
+// jsStringOf returns x, a value decoded from JSON, as JavaScript's String() writes it: an array's elements joined by commas, null elements as empty strings, and every object as "[object Object]".
+func jsStringOf(x any) string {
+	switch x := x.(type) {
+	case nil:
+		return "null"
+	case string:
+		return x
+	case bool:
+		return strconv.FormatBool(x)
+	case float64:
+		if x == 0 {
+			return "0" // String(-0) is "0"
+		}
+		// encoding/json writes a number as JavaScript's Number.prototype.toString does, and a number decoded from JSON is finite, so this cannot fail.
+		b, _ := json.Marshal(x)
+		return string(b)
+	case []any:
+		parts := make([]string, len(x))
+		for i, e := range x {
+			if e != nil {
+				parts[i] = jsStringOf(e)
+			}
+		}
+		return strings.Join(parts, ",")
+	default:
+		return "[object Object]"
+	}
 }
 
 func dependencies(ds []iohost.StackDependency) []dependency {

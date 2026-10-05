@@ -37,7 +37,7 @@ type Assembly struct {
 	Runtime RuntimeInfo
 
 	// Artifacts are the artifacts of the four types this package models, in upstream's order: the manifest's order, except that IDs that are array indexes, such as "3", come first in ascending order, as JavaScript orders an object's keys.
-	// Artifacts of other types, such as the feature flag report, are only in the Manifest, as upstream drops them too.
+	// Artifacts of other types, such as the feature flag report, are only in the Manifest, as upstream drops them too; [Assembly.FeatureFlagReports] reads the feature flag reports from there.
 	Artifacts []Artifact
 
 	tree *TreeArtifact
