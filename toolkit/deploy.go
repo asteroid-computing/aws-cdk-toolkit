@@ -8,7 +8,6 @@ import (
 	"math"
 	"slices"
 	"strconv"
-	"strings"
 	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
@@ -17,6 +16,7 @@ import (
 
 	"github.com/asteroid-computing/aws-cdk-toolkit/cdkerr"
 	"github.com/asteroid-computing/aws-cdk-toolkit/cloudassembly"
+	"github.com/asteroid-computing/aws-cdk-toolkit/internal/assets"
 	"github.com/asteroid-computing/aws-cdk-toolkit/internal/awsauth"
 	"github.com/asteroid-computing/aws-cdk-toolkit/internal/bootstrap"
 	"github.com/asteroid-computing/aws-cdk-toolkit/internal/cfnstack"
@@ -30,8 +30,7 @@ import (
 	"github.com/asteroid-computing/aws-cdk-toolkit/iohost"
 )
 
-// DeployOptions are the options for [Toolkit.Deploy]: upstream's DeployOptions, as far as the deployment without asset publishing reads them (K.3-D1, K.3-D3).
-// The asset options arrive with asset publishing.
+// DeployOptions are the options for [Toolkit.Deploy]: upstream's DeployOptions, without those of the hotswap method, traceLogs and reuseAssets (K.3-D3).
 type DeployOptions struct {
 	// Stacks selects the stacks to deploy; the zero Selector selects every stack, those in nested assemblies included, with no expansion.
 	// cdk deploy adds the stacks the ones named depend on, ExpandUpstream, which the default doesn't.
@@ -77,7 +76,32 @@ type DeployOptions struct {
 	// OutputsFile, when set, is where the outputs of the stacks deployed are written, as JSON, in the format of the CDK CLI's --outputs-file (G.11).
 	// The file is written once, when Deploy returns, however it returns, once the stacks are selected, with the outputs of the stacks that deployed.
 	OutputsFile string
+
+	// ForceAssetPublishing publishes every file asset, even those whose destinations have them already, without checking first: upstream's forceAssetPublishing.
+	// A container image whose repository has its tag is still left as it is, as upstream's is, since the bootstrap repository's tags are immutable.
+	ForceAssetPublishing bool
+
+	// NoAssetParallelism builds and publishes one asset at a time: upstream's assetParallelism false.
+	// Otherwise AssetBuildConcurrency assets are built at once, and 8 published at once, as upstream's are.
+	NoAssetParallelism bool
+
+	// AssetBuildConcurrency is how many assets are built at once, unless NoAssetParallelism is set; zero means 1, and a negative value is refused (I.1-D4).
+	AssetBuildConcurrency int
+
+	// AssetBuildTime is when the assets are built; the zero value builds every asset before any stack is deployed.
+	AssetBuildTime AssetBuildTime
 }
+
+// AssetBuildTime is when [Toolkit.Deploy] builds the assets: upstream's AssetBuildTime.
+type AssetBuildTime int
+
+const (
+	// AssetBuildAllBeforeDeploy builds every asset before any stack is deployed, so that a failed build fails the deployment before it changes anything: upstream's ALL_BEFORE_DEPLOY, its default.
+	AssetBuildAllBeforeDeploy AssetBuildTime = iota
+
+	// AssetBuildJustInTime builds each asset once the stacks its stack depends on are deployed, just before its stack needs it: upstream's JUST_IN_TIME.
+	AssetBuildJustInTime
+)
 
 // DeploymentMethod is how a stack is deployed: [*ChangeSetDeployment], [*DirectDeployment] or [*ExecuteChangeSetDeployment]: upstream's DeploymentMethod, without its hotswap method, which isn't ported yet.
 type DeploymentMethod interface {
@@ -178,7 +202,13 @@ type DeployedStack struct {
 // Deploy produces the cloud assembly from src and deploys the selected stacks, each after the stacks it depends on, Concurrency at once: upstream's deploy.
 //
 // The selected stacks' validation findings are checked first, as [Toolkit.Synth] checks them; a selection of no stacks gets CDK_TOOLKIT_E5001 and an empty result.
-// Publishing assets isn't built yet, so a stack with assets to publish, the template asset included that aws-cdk-lib's default synthesizer gives every stack, fails the action with a [cdkerr.KindToolkit] error before anything is deployed, as does a template too large to pass to CloudFormation directly, before its stack is deployed; the CDK CLI deploys them, or prepares their change sets for [ExecuteChangeSetDeployment], which publishes nothing (K.3-D2).
+//
+// The stacks' assets, those of their asset manifests, the template asset aws-cdk-lib's default synthesizer gives every stack included, are built and published as [Toolkit.PublishAssets] builds and publishes them, each one before the stack that needs it: every build before any stack, unless AssetBuildTime says just in time, AssetBuildConcurrency builds and 8 publishes at once, or one of each with NoAssetParallelism.
+// Unless ForceAssetPublishing is set, the destinations that have their assets already are left out first, as I.2's pruning leaves them out, and the toolkit stack isn't read for that, as upstream's isn't (H.2-D5: mirrors upstream pending review).
+// Each build and publish is a span, CDK_TOOLKIT_I5210 and CDK_TOOLKIT_I5220, around the publisher's messages, and container images are built and pushed with the docker CLI that CDK_DOCKER names, or docker, run with the process's environment (H.3-D2).
+// [ExecuteChangeSetDeployment] builds and publishes nothing, as upstream's doesn't, since the command that prepared the change set published them; the destinations are still checked unless forced, as upstream's are.
+// A template too large to pass to CloudFormation directly, from a stack that doesn't publish its template as an asset, is uploaded to the environment's staging bucket before its stack's change set is created, outside any span, unforced, with the cross-account rule of the stack's environment, as the CDK CLI uploads it.
+// It is built and then published, as H.2 has it, so its messages are a build's and a publish's, where upstream's legacy publishAssets sends one start and one success for both; and the toolkit stack is read for the cross-account rule only when there is such a template, once per environment, where upstream reads it for every stack it deploys.
 //
 // Each stack is deployed as upstream's deploy action deploys it.
 // A stack with no resources is skipped, with CDK_TOOLKIT_W5021, or, when it exists, deleted, with CDK_TOOLKIT_W5022, as [Toolkit.Destroy] deletes it, asking CDK_TOOLKIT_I7010, whose decline fails the stack with Code "DestroyAborted"; it is deleted with opts.RoleARN and StackEventPollingInterval, where upstream's polls at the defaults (K.3-D9).
@@ -200,7 +230,7 @@ type DeployedStack struct {
 //
 // It departs from upstream in ten places:
 //
-//   - a negative Concurrency is refused before synthesis, where upstream's work graph never settles (G.8-D5);
+//   - a negative Concurrency or AssetBuildConcurrency is refused before synthesis, and an AssetBuildConcurrency of zero means 1, where upstream's work graph never settles for either (G.8-D5, I.1-D4);
 //   - when a stack fails, the stacks deployed until then are returned beside the errors of every stack that failed, joined, where upstream rejects with the last error only (EI-1, EI-4);
 //   - each result's environment is resolved (G.8-D6);
 //   - the CDK_TOOLKIT_I5060 request carries the change set, which upstream's lacks (K.3-D12);
@@ -211,10 +241,13 @@ type DeployedStack struct {
 //   - a change set that replaces a resource, in a deployment with rollback disabled, is executed again with rollback enabled once CDK_TOOLKIT_I5050 confirms it, so that the change set executed is the one approved, where upstream removes it and executes a new one nobody approved (K.3-D5);
 //   - a stack with no resources is deleted polling at StackEventPollingInterval, where upstream polls at the defaults whatever the option says (K.3-D9).
 //
-// Cancelling ctx stops new deployments; a CloudFormation operation already started goes on, as the toolkit's Cancellation section says.
+// Cancelling ctx stops new deployments, builds and publishes; a CloudFormation operation already started goes on, and an upload already started is stopped, as the toolkit's Cancellation section says.
 func (t *Toolkit) Deploy(ctx context.Context, src Source, opts DeployOptions) (*DeployResult, error) {
 	if opts.Concurrency < 0 {
 		return nil, &cdkerr.Error{Kind: cdkerr.KindToolkit, Msg: fmt.Sprintf("the deploy concurrency must not be negative, got %d", opts.Concurrency)}
+	}
+	if opts.AssetBuildConcurrency < 0 {
+		return nil, &cdkerr.Error{Kind: cdkerr.KindToolkit, Msg: fmt.Sprintf("the asset build concurrency must not be negative, got %d", opts.AssetBuildConcurrency)}
 	}
 	start := time.Now()
 	sv := t.services(iohost.ActionDeploy)
@@ -236,6 +269,7 @@ type deployment struct {
 	stacks        []*cloudassembly.Stack // the selection, which gives each stack's place
 	access        *awsauth.Access
 	registry      *bootstrap.Registry
+	steps         *assetSteps
 	outputs       *deploy.OutputsFile // nil without an outputs file
 	synthDuration time.Duration
 }
@@ -273,14 +307,9 @@ func (t *Toolkit) deploy(ctx context.Context, sv services, a *cloudassembly.Asse
 		return &DeployResult{Stacks: []DeployedStack{}}, nil
 	}
 
-	g, err := workgraph.Build(selection.Stacks, workgraph.BuildOptions{})
+	g, err := workgraph.Build(selection.Stacks, workgraph.BuildOptions{JustInTime: opts.AssetBuildTime == AssetBuildJustInTime})
 	if err != nil {
 		return nil, err
-	}
-	if _, ok := d.method.(*ExecuteChangeSetDeployment); !ok {
-		if err := refuseAssets(g); err != nil {
-			return nil, err
-		}
 	}
 	p, err := sv.aws(ctx)
 	if err != nil {
@@ -288,8 +317,14 @@ func (t *Toolkit) deploy(ctx context.Context, sv services, a *cloudassembly.Asse
 	}
 	d.registry = bootstrap.NewRegistry(t.toolkitStackName, io)
 	d.access = awsauth.NewAccess(p, io, d.registry)
-	// The asset nodes, which only an execute-change-set deployment has, and the markers have no action: the assets are published already.
-	results, runErr := workgraph.Run(ctx, io, g, workgraph.Limits{Stack: cmp.Or(opts.Concurrency, 1), AssetBuild: 1, AssetPublish: 8}, workgraph.Actions[*DeployedStack]{
+	d.steps = newAssetSteps(io, d.access, d.registry)
+	// The published assets are left out for every method, the execute-change-set method's included, as upstream's are.
+	if !opts.ForceAssetPublishing {
+		if err := g.RemovePublished(ctx, io, d.steps.isPublished); err != nil {
+			return nil, err
+		}
+	}
+	actions := workgraph.Actions[*DeployedStack]{
 		Stack: func(ctx context.Context, n *workgraph.StackNode) (*DeployedStack, error) {
 			r, err := d.deployStack(ctx, n.Stack)
 			if err != nil {
@@ -298,7 +333,16 @@ func (t *Toolkit) deploy(ctx context.Context, sv services, a *cloudassembly.Asse
 			}
 			return r, nil
 		},
-	})
+	}
+	// The execute-change-set method's asset nodes have no action, as upstream's are NOOP: the command that prepared the change set published the assets.
+	// The markers have none either way.
+	if _, ok := d.method.(*ExecuteChangeSetDeployment); !ok {
+		actions.AssetBuild = d.steps.build
+		actions.AssetPublish = func(ctx context.Context, n *workgraph.AssetPublishNode) error {
+			return d.steps.publish(ctx, n, opts.ForceAssetPublishing)
+		}
+	}
+	results, runErr := workgraph.Run(ctx, io, g, deployLimits(opts), actions)
 	res = &DeployResult{Stacks: []DeployedStack{}}
 	for _, r := range results {
 		// A stack with no resources has no entry.
@@ -321,31 +365,15 @@ func outputsFileClash(stacks []*cloudassembly.Stack) error {
 	return nil
 }
 
-// refuseAssets fails when the graph has assets to publish, because publishing isn't built yet, naming the stacks and their assets (K.3-D2).
-func refuseAssets(g *workgraph.Graph) error {
-	var order []string
-	assets := map[string][]string{}
-	for n := range g.Nodes() {
-		p, ok := n.(*workgraph.AssetPublishNode)
-		if !ok {
-			continue
-		}
-		name := p.ParentStack.DisplayName
-		if _, ok := assets[name]; !ok {
-			order = append(order, name)
-		}
-		if label := p.Entry.Label(false); !slices.Contains(assets[name], label) {
-			assets[name] = append(assets[name], label)
-		}
+// deployLimits returns the work graph's limits for opts, which Deploy has checked aren't negative: upstream's graphConcurrency, with zero meaning each default (G.8-D5, I.1-D4).
+// Stacks are deployed Concurrency at once, or one; assets are built AssetBuildConcurrency at once, or one, and published 8 at once, or one of each without asset parallelism.
+func deployLimits(opts DeployOptions) workgraph.Limits {
+	limits := workgraph.Limits{Stack: cmp.Or(opts.Concurrency, 1), AssetBuild: 1, AssetPublish: 1}
+	if !opts.NoAssetParallelism {
+		limits.AssetBuild = cmp.Or(opts.AssetBuildConcurrency, 1)
+		limits.AssetPublish = 8
 	}
-	if len(order) == 0 {
-		return nil
-	}
-	var stacks []string
-	for _, name := range order {
-		stacks = append(stacks, name+" ("+strings.Join(assets[name], ", ")+")")
-	}
-	return &cdkerr.Error{Kind: cdkerr.KindToolkit, Msg: "These stacks have assets to publish, which this toolkit can't publish yet: " + strings.Join(stacks, "; ") + ". Deploy them with the CDK CLI, or prepare their change sets with its --method=prepare-change-set, which publishes the assets, and deploy those with ExecuteChangeSetDeployment"}
+	return limits
 }
 
 // deployStack deploys one stack: upstream's deployStack callback.
@@ -412,6 +440,7 @@ func (d *deployment) deployEmptyStack(ctx context.Context, s *cloudassembly.Stac
 // stackTarget is a stack's environment, accessed for deploying it: what upstream's Deployments.deployStack prepares on every call, here once per stack (G.1-D2).
 type stackTarget struct {
 	env       cloudassembly.Environment
+	bootstrap *bootstrap.Environment // the environment's bootstrap stack, read through the deploy role
 	cfn       *cloudformation.Client
 	role      string // the execution role, its placeholders replaced
 	diagnoser *diagnose.Diagnoser
@@ -445,7 +474,7 @@ func (d *deployment) target(ctx context.Context, s *cloudassembly.Stack) (stackT
 		return info.Version()
 	}
 	diagnoser := diagnose.New(diagnose.Options{CFN: cfn, IO: io, Tracer: diagnose.NewStackTracer(s), TopLevelStackHierarchicalID: s.HierarchicalID(), ToolkitVersion: toolkitVersion})
-	return stackTarget{env: t.Environment, cfn: cfn, role: role, diagnoser: diagnoser}, nil
+	return stackTarget{env: t.Environment, bootstrap: env, cfn: cfn, role: role, diagnoser: diagnoser}, nil
 }
 
 // stackDeployment is the deployment of one stack.
@@ -682,7 +711,14 @@ func (st *stackDeployment) prepare(ctx context.Context, rollback deploy.Rollback
 	if skip != nil {
 		return pass{final: skip}, nil
 	}
-	if opts.Template, err = cfnstack.BodyParameter(ctx, io, s, st.target.env, nil, refuseLargeTemplate(s), nil); err != nil {
+	added := &assets.Manifest{}
+	lookup := func(ctx context.Context) (cfnstack.ToolkitInfo, error) {
+		return st.target.bootstrap.Toolkit(ctx)
+	}
+	if opts.Template, err = cfnstack.BodyParameter(ctx, io, s, st.target.env, added, lookup, nil); err != nil {
+		return pass{}, err
+	}
+	if err := st.publishAdded(ctx, added); err != nil {
 		return pass{}, err
 	}
 	if _, ok := d.method.(*DirectDeployment); ok {
@@ -696,11 +732,29 @@ func (st *stackDeployment) prepare(ctx context.Context, rollback deploy.Rollback
 	return pass{cs: cs}, nil
 }
 
-// refuseLargeTemplate is BodyParameter's bootstrap stack lookup, which it calls only for a template too large to pass directly, which must be published, as this toolkit can't yet (K.3-D2).
-func refuseLargeTemplate(s *cloudassembly.Stack) func(context.Context) (cfnstack.ToolkitInfo, error) {
-	return func(context.Context) (cfnstack.ToolkitInfo, error) {
-		return nil, &cdkerr.Error{Kind: cdkerr.KindToolkit, Msg: fmt.Sprintf("The template of stack %s is too large to pass to CloudFormation directly, so it must be published as an asset, which this toolkit can't do yet; deploy it with the CDK CLI", s.DisplayName)}
+// publishAdded builds and then publishes each asset the deployment added to m, the template too large to pass directly that F.3 uploads, before the change set is created: upstream's publishAssets of its legacy asset manifest, here through the action's publisher, a build then a publish (H.2).
+// The assets' sources are relative to the assembly's directory; their messages carry no stack name and no span, and they are published with the cross-account rule of the stack's environment, unforced, as upstream's are.
+func (st *stackDeployment) publishAdded(ctx context.Context, m *assets.Manifest) error {
+	entries := m.Entries()
+	if len(entries) == 0 {
+		return nil
 	}
+	steps := st.d.steps
+	allow, err := steps.allowCrossAccount(ctx, st.s, st.target.env)
+	if err != nil {
+		return err
+	}
+	for _, a := range entries {
+		// The manifest is the deployment's own, kept apart from the assembly's manifests, as upstream's publisher for it is a new one.
+		e := assets.Entry{Dir: st.s.Assembly.Dir, Asset: a, Env: st.target.env, Manifest: fmt.Sprintf("%p", m)}
+		if err := steps.publisher.Build(ctx, e); err != nil {
+			return err
+		}
+		if err := steps.publisher.Publish(ctx, e, assets.PublishOptions{AllowCrossAccount: allow}); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // execute executes a pass's change set, or deploys it directly.

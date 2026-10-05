@@ -126,10 +126,10 @@
 // # Deploy
 //
 // [Toolkit.Deploy] deploys the selected stacks, each after the stacks it depends on, as cdk deploy does, with the stacks' deploy roles and execution roles, through a change set it prepares and, once approved, executes, or directly, or by executing a change set an earlier command prepared, so that it can deploy what either tool deployed, and either can execute a change set the other prepared.
-// Publishing assets isn't built yet: a stack with assets to publish, which every stack aws-cdk-lib's default synthesizer writes has, since its template is one, is refused before anything is deployed, unless its change set was prepared by the CDK CLI, which publishes them, and is executed with [ExecuteChangeSetDeployment].
+// It builds and publishes the stacks' assets first, the template every stack aws-cdk-lib's default synthesizer writes publishes included, through the same glue and publisher as [Toolkit.PublishAssets], leaving out those published already unless forced, and uploads a template too large to pass to CloudFormation directly to the staging bucket, as cdk deploy does, so that either tool finds published what the other published (K.7); with [ExecuteChangeSetDeployment] it publishes nothing, as upstream's doesn't.
 // It departs from upstream where upstream is wrong or where Go idiom differs:
 //
-//   - a negative concurrency is refused, where upstream's run never settles;
+//   - a negative stack or asset build concurrency is refused, and an asset build concurrency of zero means 1, where upstream's run never settles;
 //   - a failure returns the stacks deployed until then beside every stack's error, where upstream rejects with the last error only;
 //   - each deployed stack's environment is resolved, where upstream's is the manifest's, unknown for an environment-agnostic stack;
 //   - the request to approve a stack's deployment carries the change set it will execute, a field upstream's lacks, which carries a template diff instead, not yet ported;
@@ -178,7 +178,7 @@
 //
 // [Toolkit.PublishAssets] builds and publishes the file assets and container images of the selected stacks' asset manifests, without deploying the stacks, as cdk publish-assets does, with each destination's role and the cross-account rule of each stack's environment, so that either tool finds published what the other published.
 // It leaves out the destinations that have their assets already, unless forced, and ignores a stack's CDK v1 metadata assets, as upstream does.
-// The glue between the work graph's asset nodes and the publisher is the action's own, and deploy's asset publishing will share it (H.5-D3).
+// The glue between the work graph's asset nodes and the publisher is shared with deploy's asset publishing (H.5-D3).
 // It departs from upstream where upstream is wrong, or where an approved rule applies:
 //
 //   - it runs for every caller, where upstream refuses it unless the toolkit enables the unstable feature publish-assets, since this toolkit has no list of unstable features (H.5-D2);

@@ -30,6 +30,7 @@ import (
 //
 // Then the toolkit's deploy and rollback actions run on stacks of their own (K.3-D13): Toolkit.Deploy deploys an app like the destroy check's, two stacks at once, writing an outputs file that must parse to what the CLI's --outputs-file writes for the same stacks, and a redeploy reports both unchanged, with no approval asked; a stack, walle-compare-loop-<random>, gets a change that replaces a resource, deployed with rollback disabled, which asks to roll back and deploys with rollback enabled (K.3-D5); and, when the region is bootstrapped at version 23 or later, which rolling back needs, the stack is left UPDATE_FAILED by a deployment with rollback disabled, then deployed with rollback, which asks, rolls back and deploys, left UPDATE_FAILED again and rolled back by Toolkit.Rollback, which a second time finds nothing to roll back; then the stack's template loses its resources, and the deployment deletes it (CDK_TOOLKIT_W5022).
 // Then, when the region is bootstrapped, the CLI prepares the change set of a stack from the fixture corpus's two-empty-stacks, whose template is an asset, with --method=prepare-change-set, which publishes it, and Toolkit.Deploy executes it with ExecuteChangeSetDeployment.
+// Then Toolkit.Deploy publishes as it deploys (K.3-D13, K.7): Lambda code assets, a re-deploy that publishes nothing, the fixture corpus's default-synthesizer stacks, nested stacks, a template too large to pass directly and, with docker on the PATH, an image asset, as deployAssets says.
 //
 // Last, the drift action runs on a stack of its own (K.5-D11): the CLI deploys walle-compare-drift-<random>, 150 SSM parameters, more than a page of DescribeStackResourceDrifts holds by default; one is changed outside CloudFormation and one deleted; Toolkit.Drift checks the stack, and reports the counts and how many drift records it read, which shows the page size; and the CLI's cdk drift checks it too, its output printed beside the toolkit's for the record.
 // The toolkit reads every page of records (K.5-D1), so the step fails unless the counts are two drifted and none unchecked.
@@ -232,7 +233,22 @@ func (c *compareDeployCmd) Run(r *repo) (err error) {
 		}
 		return res, nil
 	}
-	if err := c.actions(r, work, hex.EncodeToString(suffix), deploycheck, appCmd, cli, want); err != nil {
+	assetcheck := func(args ...string) (string, error) {
+		flags := []string{"run", "./internal/tools/assetcheck", "-region", region}
+		if c.Profile != "" {
+			flags = append(flags, "-profile", c.Profile)
+		}
+		cmd := exec.Command("go", append(flags, args...)...)
+		cmd.Dir = r.root
+		cmd.Env = append(os.Environ(), env...)
+		cmd.Stderr = os.Stderr
+		out, err := cmd.Output()
+		if err != nil {
+			return "", fmt.Errorf("assetcheck %v: %w", args, err)
+		}
+		return string(out), nil
+	}
+	if err := c.actions(r, work, hex.EncodeToString(suffix), deploycheck, assetcheck, appCmd, cli, want); err != nil {
 		return err
 	}
 	fmt.Fprintln(os.Stderr, "walle: the deploy and rollback actions behave as K.3 says")
@@ -322,7 +338,7 @@ func (a appResult) asked(code string) bool {
 }
 
 // actions runs the steps of the toolkit's deploy and rollback actions (K.3-D13), on stacks of their own, named with suffix, which it deletes at the end, whatever happened.
-func (c *compareDeployCmd) actions(r *repo, work, suffix string, deploycheck func(...string) (string, error), app func(...string) (appResult, error), cli func(string, string, ...string) error, want func(string, string, string, ...string) error) (err error) {
+func (c *compareDeployCmd) actions(r *repo, work, suffix string, deploycheck, assetcheck func(...string) (string, error), app func(...string) (appResult, error), cli func(string, string, ...string) error, want func(string, string, string, ...string) error) (err error) {
 	producer, consumer := "walle-compare-app-producer-"+suffix, "walle-compare-app-consumer-"+suffix
 	loop, asset := "walle-compare-loop-"+suffix, "walle-compare-asset-"+suffix
 	appDir, err := writeDestroyAssembly(work, "actions-app", producer, consumer)
@@ -462,7 +478,14 @@ func (c *compareDeployCmd) actions(r *repo, work, suffix string, deploycheck fun
 	if _, err := ok("-method", "execute-change-set", "-change-set", "walle-cli-prepared", "deploy-app", assetDir); err != nil {
 		return err
 	}
-	return want(assetDir, asset, "CREATE_COMPLETE")
+	if err := want(assetDir, asset, "CREATE_COMPLETE"); err != nil {
+		return err
+	}
+	if err := c.deployAssets(r, work, suffix, deploycheck, assetcheck, ok, want); err != nil {
+		return err
+	}
+	fmt.Fprintln(os.Stderr, "walle: the deploy action publishes assets as K.7 says")
+	return nil
 }
 
 // rollbackActions runs the steps that roll the stack named loop back, which the region's bootstrap stack must allow: a deployment that rolls back first, and Toolkit.Rollback.
