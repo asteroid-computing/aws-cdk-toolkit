@@ -29,11 +29,14 @@ import (
 // Then the toolkit destroys an app of two stacks, deployed by the CLI, in which walle-compare-consumer-<random> imports an output that walle-compare-producer-<random> exports, and so depends on it: Toolkit.Destroy, two stacks at once, must delete the consumer first, since CloudFormation refuses to delete an export in use (G.8-D7).
 //
 // Then the toolkit's deploy and rollback actions run on stacks of their own (K.3-D13): Toolkit.Deploy deploys an app like the destroy check's, two stacks at once, writing an outputs file that must parse to what the CLI's --outputs-file writes for the same stacks, and a redeploy reports both unchanged, with no approval asked; a stack, walle-compare-loop-<random>, gets a change that replaces a resource, deployed with rollback disabled, which asks to roll back and deploys with rollback enabled (K.3-D5); and, when the region is bootstrapped at version 23 or later, which rolling back needs, the stack is left UPDATE_FAILED by a deployment with rollback disabled, then deployed with rollback, which asks, rolls back and deploys, left UPDATE_FAILED again and rolled back by Toolkit.Rollback, which a second time finds nothing to roll back; then the stack's template loses its resources, and the deployment deletes it (CDK_TOOLKIT_W5022).
-// Last, when the region is bootstrapped, the CLI prepares the change set of a stack from the fixture corpus's two-empty-stacks, whose template is an asset, with --method=prepare-change-set, which publishes it, and Toolkit.Deploy executes it with ExecuteChangeSetDeployment.
+// Then, when the region is bootstrapped, the CLI prepares the change set of a stack from the fixture corpus's two-empty-stacks, whose template is an asset, with --method=prepare-change-set, which publishes it, and Toolkit.Deploy executes it with ExecuteChangeSetDeployment.
+//
+// Last, the drift action runs on a stack of its own (K.5-D11): the CLI deploys walle-compare-drift-<random>, 150 SSM parameters, more than a page of DescribeStackResourceDrifts holds by default; one is changed outside CloudFormation and one deleted; Toolkit.Drift checks the stack, and reports the counts and how many drift records it read, which shows the page size; and the CLI's cdk drift checks it too, its output printed beside the toolkit's for the record.
+// The toolkit reads one page of records, as upstream does, pending review of K.5-D1, so the step fails only when the action does, or when every resource was checked and the counts aren't two drifted and none unchecked.
 //
 // After each step, the stack must be in the status the deployment leaves it in, with the resources its template declares.
 // The stacks are named walle-compare-deploy-<random>, walle-compare-direct-<random>, walle-compare-rollback-<random>, walle-compare-producer-<random> and walle-compare-consumer-<random>; the first two hold only wait conditions and their handles, the last two only wait condition handles, and the third a Lambda function, its role, which has no permissions, and the custom resource, all of which cost nothing at rest; and they are deleted at the end, whatever happened.
-// The actions' stacks, walle-compare-app-producer-<random>, walle-compare-app-consumer-<random>, walle-compare-loop-<random> and walle-compare-asset-<random>, hold wait conditions, their handles, a standard SSM parameter and the CDK's metadata resource, which cost nothing at rest either, and are deleted at the end too.
+// The actions' stacks, walle-compare-app-producer-<random>, walle-compare-app-consumer-<random>, walle-compare-loop-<random> and walle-compare-asset-<random>, hold wait conditions, their handles, a standard SSM parameter and the CDK's metadata resource, and walle-compare-drift-<random> standard SSM parameters, which cost nothing at rest either, and are deleted at the end too.
 type compareDeployCmd struct {
 	Profile string `help:"AWS profile to use; empty means the default credentials, which may come from instance metadata."`
 	Region  string `help:"AWS region to use; empty means AWS_REGION or AWS_DEFAULT_REGION, one of which must then be set."`
@@ -233,7 +236,72 @@ func (c *compareDeployCmd) Run(r *repo) (err error) {
 		return err
 	}
 	fmt.Fprintln(os.Stderr, "walle: the deploy and rollback actions behave as K.3 says")
+
+	if err := c.drift(work, hex.EncodeToString(suffix), cdk, env, deploycheck, cli); err != nil {
+		return err
+	}
+	fmt.Fprintln(os.Stderr, "walle: the drift action checks a stack of more resources than a page holds")
 	return nil
+}
+
+// driftParameters is how many SSM parameters the drift step's stack holds: more than a page of DescribeStackResourceDrifts holds by default (K.5-D11).
+const driftParameters = 150
+
+// drift runs the drift action's step (K.5-D11) on a stack of its own, named with suffix, which it deletes at the end, whatever happened.
+func (c *compareDeployCmd) drift(work, suffix, cdk string, env []string, deploycheck func(...string) (string, error), cli func(string, string, ...string) error) (err error) {
+	stack := "walle-compare-drift-" + suffix
+	parameter := func(i int) string {
+		return fmt.Sprintf("/walle-compare/%s/drift/%03d", suffix, i)
+	}
+	resources := map[string]any{}
+	for i := range driftParameters {
+		resources[fmt.Sprintf("Param%03d", i)] = map[string]any{"Type": "AWS::SSM::Parameter", "Properties": map[string]any{"Type": "String", "Value": "walle", "Name": parameter(i)}}
+	}
+	dir, err := writeDeployTemplate(work, "drift", stack, resources)
+	if err != nil {
+		return err
+	}
+	defer func() {
+		fmt.Fprintf(os.Stderr, "==> deleting stack %s\n", stack)
+		if _, derr := deploycheck("destroy", dir, stack); derr != nil {
+			err = fmt.Errorf("%w; and deleting stack %s failed, so delete it yourself: %v", err, stack, derr)
+		}
+	}()
+
+	if err := cli(dir, stack); err != nil {
+		return err
+	}
+	fmt.Fprintln(os.Stderr, "==> a parameter changed outside CloudFormation, and another deleted")
+	if _, err := deploycheck("drift-tamper", parameter(0), parameter(driftParameters-1)); err != nil {
+		return err
+	}
+	fmt.Fprintln(os.Stderr, "==> toolkit checks the stack for drift")
+	out, err := deploycheck("drift-app", dir)
+	if err != nil {
+		return err
+	}
+	var res struct {
+		Stacks []struct {
+			Name      string `json:"name"`
+			Drifted   int    `json:"drifted"`
+			Unchecked int    `json:"unchecked"`
+			Records   int    `json:"records"`
+		} `json:"stacks"`
+	}
+	if err := json.Unmarshal([]byte(out), &res); err != nil {
+		return fmt.Errorf("deploycheck drift-app: %w", err)
+	}
+	if len(res.Stacks) != 1 || res.Stacks[0].Name != stack {
+		return fmt.Errorf("checking %s for drift gave %+v, want its drift", stack, res)
+	}
+	s := res.Stacks[0]
+	// Reported, not judged, while K.5-D1 waits for review: with one page read, the resources beyond it are unchecked.
+	fmt.Fprintf(os.Stderr, "walle: report for K.5-D1: Toolkit.Drift read %d drift records for %d resources, and found %d drifted and %d unchecked\n", s.Records, driftParameters, s.Drifted, s.Unchecked)
+	if s.Unchecked == 0 && s.Drifted != 2 {
+		return fmt.Errorf("checking %s for drift found %d drifted with every resource checked, want 2: one modified and one deleted", stack, s.Drifted)
+	}
+	fmt.Fprintf(os.Stderr, "==> cdk %s drift %s, for the record\n", upstream.CLIVersion, stack)
+	return runEnv(work, env, cdk, "drift", stack, "--app", dir, "--no-notices")
 }
 
 // appResult is what deploycheck's deploy-app and rollback-app commands print.

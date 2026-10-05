@@ -1,0 +1,282 @@
+package drift
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"strings"
+	"testing"
+	"testing/synctest"
+	"time"
+
+	"github.com/aws/aws-sdk-go-v2/aws"
+	"github.com/aws/aws-sdk-go-v2/service/cloudformation"
+	"github.com/aws/aws-sdk-go-v2/service/cloudformation/types"
+
+	"github.com/asteroid-computing/aws-cdk-toolkit/cdkerr"
+	"github.com/asteroid-computing/aws-cdk-toolkit/internal/awsfake"
+	"github.com/asteroid-computing/aws-cdk-toolkit/internal/iohelper"
+	"github.com/asteroid-computing/aws-cdk-toolkit/iohost"
+	"github.com/asteroid-computing/aws-cdk-toolkit/toolkittest"
+)
+
+// The detectStackDrift tests of upstream's api/drift/drift.test.ts, against the CloudFormation model or responses set on the fake rather than a mock client, then tests of K.5's decisions.
+// Upstream's four "CloudFormation drift commands" tests only check that its mock SDK passes calls through, and aren't ported.
+
+type detectEnv struct {
+	f   *awsfake.Server
+	m   *awsfake.CloudFormation
+	cfn *cloudformation.Client
+	rec *toolkittest.Recorder
+}
+
+// newDetectEnv returns a fake with the CloudFormation model, holding the stack test-stack, and a client of it; the fake starts outside any bubble.
+func newDetectEnv(t *testing.T, opts awsfake.CloudFormationOptions) *detectEnv {
+	t.Helper()
+	f := awsfake.New(t)
+	m := awsfake.NewCloudFormation(f, opts)
+	m.CreateStackSync(awsfake.StackSetup{Name: "test-stack", TemplateBody: `{"Resources":{"MyResource1":{"Type":"AWS::S3::Bucket"}}}`})
+	return &detectEnv{f: f, m: m, cfn: cloudformation.NewFromConfig(f.ConfigFor("us-east-1")), rec: &toolkittest.Recorder{}}
+}
+
+// detect runs Detect on test-stack in a synctest bubble.
+func (e *detectEnv) detect(t *testing.T) (*Detection, error) {
+	t.Helper()
+	var d *Detection
+	var err error
+	synctest.Test(t, func(t *testing.T) {
+		d, err = Detect(t.Context(), e.cfn, iohelper.New(e.rec, iohost.ActionDrift), "test-stack")
+	})
+	return d, err
+}
+
+// status makes every DescribeStackDriftDetectionStatus call return out.
+func (e *detectEnv) status(out *cloudformation.DescribeStackDriftDetectionStatusOutput) {
+	e.f.On("DescribeStackDriftDetectionStatus", awsfake.QueryResponse("DescribeStackDriftDetectionStatus", out))
+}
+
+// records makes every DescribeStackResourceDrifts call return out.
+func (e *detectEnv) records(out *cloudformation.DescribeStackResourceDriftsOutput) {
+	e.f.On("DescribeStackResourceDrifts", awsfake.QueryResponse("DescribeStackResourceDrifts", out))
+}
+
+// traces returns the texts of the trace messages, in order.
+func (e *detectEnv) traces() []string {
+	var out []string
+	for _, m := range e.rec.Messages() {
+		if m.Level == iohost.LevelTrace && m.Code == "" {
+			out = append(out, m.Text)
+		}
+	}
+	return out
+}
+
+// traced reports whether a trace contains every one of texts.
+func (e *detectEnv) traced(texts ...string) bool {
+	for _, tr := range e.traces() {
+		all := true
+		for _, s := range texts {
+			all = all && strings.Contains(tr, s)
+		}
+		if all {
+			return true
+		}
+	}
+	return false
+}
+
+func complete(driftStatus types.StackDriftStatus) *cloudformation.DescribeStackDriftDetectionStatusOutput {
+	return &cloudformation.DescribeStackDriftDetectionStatusOutput{DetectionStatus: types.StackDriftDetectionStatusDetectionComplete, StackDriftStatus: driftStatus}
+}
+
+func TestDetectUpstream(t *testing.T) {
+	t.Run("successfully detects drift and returns results", func(t *testing.T) {
+		e := newDetectEnv(t, awsfake.CloudFormationOptions{})
+		d, err := e.detect(t)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !d.Available || d.ResourceDrifts == nil || len(d.ResourceDrifts) != 0 {
+			t.Errorf("Detect() = %+v, want available results, none of them", d)
+		}
+		awsfake.WantParams(t, e.f.CallsTo("DetectStackDrift")[0], map[string]string{"StackName": "test-stack"})
+		id := e.f.CallsTo("DescribeStackDriftDetectionStatus")[0].Params.Get("StackDriftDetectionId")
+		if id == "" || len(e.f.CallsTo("DescribeStackResourceDrifts")) != 1 {
+			t.Errorf("calls %+v, want the status of the detection and one read of the records", e.f.Calls())
+		}
+		awsfake.WantParams(t, e.f.CallsTo("DescribeStackResourceDrifts")[0], map[string]string{"StackName": "test-stack"})
+		if got := e.traces(); len(got) == 0 || got[0] != "Detecting drift with ID "+id+" for stack test-stack..." {
+			t.Errorf("traces %q, want the detection's ID first", got)
+		}
+	})
+	t.Run("throws error when drift detection takes too long", func(t *testing.T) {
+		e := newDetectEnv(t, awsfake.CloudFormationOptions{})
+		e.status(&cloudformation.DescribeStackDriftDetectionStatusOutput{DetectionStatus: types.StackDriftDetectionStatusDetectionInProgress})
+		var elapsed time.Duration
+		var err error
+		synctest.Test(t, func(t *testing.T) {
+			start := time.Now()
+			_, err = Detect(t.Context(), e.cfn, iohelper.New(e.rec, iohost.ActionDrift), "test-stack")
+			elapsed = time.Since(start)
+		})
+		ce, ok := errors.AsType[*cdkerr.Error](err)
+		if !ok || ce.Kind != cdkerr.KindToolkit || ce.Code != "DriftDetectionTimeout" || err.Error() != "Drift detection failed: Timed out after 300 seconds." {
+			t.Errorf("Detect() = %v, want DriftDetectionTimeout", err)
+		}
+		// Polled every 2 s, and given up at the first poll past 5 minutes.
+		if elapsed != 302*time.Second || len(e.f.CallsTo("DescribeStackDriftDetectionStatus")) != 152 {
+			t.Errorf("gave up after %v and %d polls, want 302s and 152", elapsed, len(e.f.CallsTo("DescribeStackDriftDetectionStatus")))
+		}
+		if !e.traced("Detecting drift") || len(e.f.CallsTo("DescribeStackResourceDrifts")) != 0 {
+			t.Errorf("traces %q and calls %+v, want the detection traced and no records read", e.traces(), e.f.Calls())
+		}
+	})
+	t.Run("sends periodic check-in notifications during long-running drift detection", func(t *testing.T) {
+		// Upstream's two check-in tests, 206 and 380, as one: the detection takes 25 s, so the polls at 12 s and 24 s are past a check-in.
+		e := newDetectEnv(t, awsfake.CloudFormationOptions{Delay: 25 * time.Second})
+		if _, err := e.detect(t); err != nil {
+			t.Fatal(err)
+		}
+		var start time.Time
+		var waiting []time.Duration
+		for _, m := range e.rec.Messages() {
+			switch {
+			case strings.HasPrefix(m.Text, "Detecting drift"):
+				start = m.Time
+			case m.Text == "Waiting for drift detection to complete...":
+				waiting = append(waiting, m.Time.Sub(start))
+			}
+		}
+		if len(waiting) != 2 || waiting[0] != 12*time.Second || waiting[1] != 24*time.Second || len(e.f.CallsTo("DescribeStackDriftDetectionStatus")) != 14 {
+			t.Errorf("check-ins at %v after %d polls, want at 12s and 24s in 14 polls", waiting, len(e.f.CallsTo("DescribeStackDriftDetectionStatus")))
+		}
+	})
+	t.Run("throws error when detection status is DETECTION_FAILED", func(t *testing.T) {
+		for _, tt := range []struct{ reason, want string }{
+			{"Something went wrong", "Drift detection failed: Something went wrong"},
+			// Upstream's "throws error when detection fails", with the reason trimmed, and no reason.
+			{"  Some failure reason\n", "Drift detection failed: Some failure reason"},
+			{"", "Drift detection failed: No reason provided"},
+		} {
+			e := newDetectEnv(t, awsfake.CloudFormationOptions{})
+			out := &cloudformation.DescribeStackDriftDetectionStatusOutput{DetectionStatus: types.StackDriftDetectionStatusDetectionFailed}
+			if tt.reason != "" {
+				out.DetectionStatusReason = aws.String(tt.reason)
+			}
+			e.status(out)
+			_, err := e.detect(t)
+			if ce, ok := errors.AsType[*cdkerr.Error](err); !ok || ce.Kind != cdkerr.KindToolkit || ce.Code != "DriftDetectionFailed" || err.Error() != tt.want {
+				t.Errorf("Detect() with reason %q = %v, want DriftDetectionFailed %q", tt.reason, err, tt.want)
+			}
+			if !e.traced("Detecting drift") || len(e.f.CallsTo("DescribeStackDriftDetectionStatus")) != 1 || len(e.f.CallsTo("DescribeStackResourceDrifts")) != 0 {
+				t.Errorf("calls %+v, want one status read and no records read", e.f.Calls())
+			}
+		}
+	})
+	t.Run("handles UNKNOWN stack drift status", func(t *testing.T) {
+		e := newDetectEnv(t, awsfake.CloudFormationOptions{})
+		out := complete(types.StackDriftStatusUnknown)
+		out.DetectionStatusReason = aws.String("Unable to check drift for some resources")
+		e.status(out)
+		if _, err := e.detect(t); err != nil {
+			t.Fatal(err)
+		}
+		if !e.traced("Stack drift status is UNKNOWN. This may occur when CloudFormation is unable to detect drift for at least one resource and all other resources are IN_SYNC.\nReason: Unable to check drift for some resources") {
+			t.Errorf("traces %q, want the UNKNOWN status with its reason", e.traces())
+		}
+	})
+	t.Run("handles resources with UNKNOWN drift status", func(t *testing.T) {
+		e := newDetectEnv(t, awsfake.CloudFormationOptions{})
+		e.status(complete(types.StackDriftStatusUnknown))
+		e.records(&cloudformation.DescribeStackResourceDriftsOutput{StackResourceDrifts: []types.StackResourceDrift{
+			{StackId: aws.String("stack-id"), LogicalResourceId: aws.String("MyResource1"), ResourceType: aws.String("AWS::S3::Bucket"), StackResourceDriftStatus: types.StackResourceDriftStatusUnknown, DriftStatusReason: aws.String("Insufficient permissions to check drift")},
+		}})
+		if _, err := e.detect(t); err != nil {
+			t.Fatal(err)
+		}
+		if !e.traced("Some resources have UNKNOWN drift status", "MyResource1", "Insufficient permissions to check drift") {
+			t.Errorf("traces %q, want the UNKNOWN resource with its reason", e.traces())
+		}
+	})
+	t.Run("several resources with UNKNOWN drift status, one line each", func(t *testing.T) {
+		e := newDetectEnv(t, awsfake.CloudFormationOptions{})
+		e.status(complete(types.StackDriftStatusUnknown))
+		e.records(&cloudformation.DescribeStackResourceDriftsOutput{StackResourceDrifts: []types.StackResourceDrift{
+			{LogicalResourceId: aws.String("MyResource1"), ResourceType: aws.String("AWS::S3::Bucket"), StackResourceDriftStatus: types.StackResourceDriftStatusUnknown, DriftStatusReason: aws.String("Insufficient permissions to check drift")},
+			{LogicalResourceId: aws.String("Fine"), StackResourceDriftStatus: types.StackResourceDriftStatusInSync},
+			{LogicalResourceId: aws.String("MyResource2"), StackResourceDriftStatus: types.StackResourceDriftStatusUnknown},
+		}})
+		if _, err := e.detect(t); err != nil {
+			t.Fatal(err)
+		}
+		want := "Some resources have UNKNOWN drift status. This may be due to insufficient permissions or throttling:\n  - MyResource1: Insufficient permissions to check drift\n  - MyResource2: No reason provided"
+		if got := e.traces(); got[len(got)-1] != want || !e.traced("Stack drift status is UNKNOWN", "No reason provided") {
+			t.Errorf("traces %q, want the stack's UNKNOWN status, then the UNKNOWN resources", got)
+		}
+	})
+}
+
+// Tests of K.5's decisions and of what upstream's tests leave out.
+func TestDetectDecisions(t *testing.T) {
+	t.Run("one page of records is read (K.5-D1: mirrors upstream pending review)", func(t *testing.T) {
+		e := newDetectEnv(t, awsfake.CloudFormationOptions{})
+		e.m.EditStack("test-stack", func(st *awsfake.FakeStack) {
+			for _, id := range []string{"A", "B", "C", "D", "E", "F", "G"} {
+				st.ResourceDrifts = append(st.ResourceDrifts, types.StackResourceDrift{LogicalResourceId: aws.String(id), ResourceType: aws.String("AWS::S3::Bucket"), StackResourceDriftStatus: types.StackResourceDriftStatusModified})
+			}
+		})
+		d, err := e.detect(t)
+		if err != nil {
+			t.Fatal(err)
+		}
+		calls := e.f.CallsTo("DescribeStackResourceDrifts")
+		if len(d.ResourceDrifts) != 5 || len(calls) != 1 || calls[0].Params.Has("NextToken") || calls[0].Params.Has("MaxResults") {
+			t.Errorf("%d records in %d calls %+v, want the first page's 5 in one call", len(d.ResourceDrifts), len(calls), calls)
+		}
+	})
+	t.Run("results are unavailable only when the member is absent", func(t *testing.T) {
+		e := newDetectEnv(t, awsfake.CloudFormationOptions{})
+		e.records(&cloudformation.DescribeStackResourceDriftsOutput{})
+		if d, err := e.detect(t); err != nil || d.Available || d.ResourceDrifts != nil {
+			t.Errorf("Detect() with no member = %+v, %v; want results unavailable", d, err)
+		}
+		e = newDetectEnv(t, awsfake.CloudFormationOptions{})
+		e.records(&cloudformation.DescribeStackResourceDriftsOutput{StackResourceDrifts: []types.StackResourceDrift{}})
+		if d, err := e.detect(t); err != nil || !d.Available {
+			t.Errorf("Detect() with an empty member = %+v, %v; want results available", d, err)
+		}
+	})
+	t.Run("AWS errors are returned as they are", func(t *testing.T) {
+		for _, op := range []string{"DetectStackDrift", "DescribeStackDriftDetectionStatus", "DescribeStackResourceDrifts"} {
+			e := newDetectEnv(t, awsfake.CloudFormationOptions{})
+			e.f.OnError(op, http.StatusBadRequest, `<ErrorResponse><Error><Type>Sender</Type><Code>ValidationError</Code><Message>Refused</Message></Error></ErrorResponse>`)
+			_, err := e.detect(t)
+			if _, ok := errors.AsType[*cdkerr.Error](err); err == nil || ok || !strings.Contains(err.Error(), "Refused") {
+				t.Errorf("Detect() with %s failing = %v, want the AWS error as it is", op, err)
+			}
+		}
+	})
+	t.Run("cancelling stops the wait, and nothing is called after", func(t *testing.T) {
+		e := newDetectEnv(t, awsfake.CloudFormationOptions{})
+		e.status(&cloudformation.DescribeStackDriftDetectionStatusOutput{DetectionStatus: types.StackDriftDetectionStatusDetectionInProgress})
+		var err error
+		synctest.Test(t, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+			defer cancel()
+			start := time.Now()
+			_, err = Detect(ctx, e.cfn, iohelper.New(e.rec, iohost.ActionDrift), "test-stack")
+			// At once, not at the end of the wait in progress.
+			if elapsed := time.Since(start); elapsed != 5*time.Second {
+				t.Errorf("Detect() returned after %v, want 5s, when the context was done", elapsed)
+			}
+			n := len(e.f.Calls())
+			time.Sleep(time.Minute)
+			if len(e.f.Calls()) != n {
+				t.Errorf("calls after Detect returned: %+v", e.f.Calls()[n:])
+			}
+		})
+		if !errors.Is(err, context.DeadlineExceeded) || len(e.f.CallsTo("DescribeStackDriftDetectionStatus")) != 3 {
+			t.Errorf("Detect() = %v after %d polls, want the context's error after 3", err, len(e.f.CallsTo("DescribeStackDriftDetectionStatus")))
+		}
+	})
+}

@@ -1,6 +1,6 @@
 // Package toolkit synthesizes, diffs, deploys and destroys AWS CDK apps: a Go port of @aws-cdk/toolkit-lib.
 //
-// The package is being built: [Toolkit.Synth], [Toolkit.List], [Toolkit.Bootstrap], [Toolkit.Deploy], [Toolkit.Rollback] and [Toolkit.Destroy] are its first actions.
+// The package is being built: [Toolkit.Synth], [Toolkit.List], [Toolkit.Bootstrap], [Toolkit.Deploy], [Toolkit.Rollback], [Toolkit.Destroy] and [Toolkit.Drift] are its first actions.
 // Its design, and how it maps upstream's TypeScript API into Go, are recorded in docs/getting-started/adr-0001-port-toolkit-lib-to-go.md.
 //
 // # Toolkit
@@ -161,4 +161,15 @@
 //   - each destroyed stack's environment is resolved, where upstream's is the manifest's, unknown for an environment-agnostic stack;
 //   - only a deletion that fails is [cdkerr.KindDeployment]; an AWS error, such as a refused DeleteStack for a stack with termination protection, is returned as it is, where upstream wraps every error as a failed destroy;
 //   - a stack's span ends when it fails, where upstream's is left open.
+//
+// # Drift
+//
+// [Toolkit.Drift] checks the selected stacks, one at a time, for drift, as cdk drift does, with CloudFormation's drift detection and the base credentials for each stack's environment, assuming no role, as upstream does.
+// It reads one page of each stack's drift records, as upstream does, while K.5-D1 waits for review, so that on a stack with more resources than a page holds, those beyond it are reported unchecked.
+// A stack's error is returned as upstream's is, without the stack's name, while K.5-D6 waits for review.
+// Its formatted sections carry no colour: ADR 0001's translation of coloured strings inside results into structured results, rendered separately, applied (K.5-D4).
+// It departs from upstream where Go idiom differs, or where an approved rule applies:
+//
+//   - the result is a slice of the stacks in the order they were selected, where upstream's is an object keyed by display name, and each entry carries the stack's name, its environment, resolved, and its drift records, besides upstream's counts and sections (K.5-D2, K.5-D3);
+//   - a failure returns the stacks checked until then beside the error, as rollback's does, where upstream returns none (K.5-D5).
 package toolkit

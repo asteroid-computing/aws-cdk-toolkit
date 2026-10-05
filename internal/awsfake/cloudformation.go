@@ -59,6 +59,11 @@ import (
 //   - DescribeStackEvents: newest first, a page at a time; a page's token names the event it starts at, so pages don't shift as events arrive.
 //   - ListChangeSets: the stack's change sets, a page at a time.
 //   - DescribeEvents: only with a change set and Filters.FailedEvents, else ValidationError; the change set's failure events, then its early-validation errors as VALIDATION_ERROR events.
+//   - DetectStackDrift: the stack must exist; it returns a new detection's ID, DETECTION_IN_PROGRESS, and after the delay the detection is DETECTION_COMPLETE, finding the stack's ResourceDrifts, each given the stack's ID and a timestamp when it has none.
+//     The stack's drift status is DRIFTED when a record is MODIFIED or DELETED, else UNKNOWN when one is UNKNOWN, else IN_SYNC, and its drifted count the MODIFIED and DELETED records.
+//   - DescribeStackDriftDetectionStatus: the detection by its ID, ValidationError for an unknown one; its stack drift status and drifted count once it is complete.
+//   - DescribeStackResourceDrifts: the stack must exist; the records the stack's last completed detection found, none before one, filtered by StackResourceDriftStatusFilters, a page of MaxResults, or of the page size, at a time.
+//     The member is always sent, empty when there are no records, as CloudFormation's is; a response without it needs [Server.On].
 //
 // A parameter sent with UsePreviousValue, to UpdateStack or CreateChangeSet, takes the stack's value before it is compared or applied, as CloudFormation resolves it (G.2-D6).
 // A template's parameter that an operation sending parameters leaves out takes its default, and the stack records it, as DescribeStacks shows CloudFormation's; and parameters compare by key, whatever their order (G.6).
@@ -83,6 +88,8 @@ type CloudFormation struct {
 	overrideEarlyValidation []EarlyValidationError
 	hasOverrideEarly        bool
 	overrideFailureEvents   []types.OperationEvent
+
+	driftDetections []*driftDetection
 }
 
 // CloudFormationOptions are the model's behaviour: upstream's FakeCloudFormationBehaviorOptions.
@@ -127,6 +134,12 @@ type FakeStack struct {
 
 	// Events are the stack's events, newest first.
 	Events []types.StackEvent
+
+	// ResourceDrifts are the drift records the next drift detection of the stack finds.
+	ResourceDrifts []types.StackResourceDrift
+
+	// detectedDrifts are the records the last completed drift detection found.
+	detectedDrifts []types.StackResourceDrift
 
 	// rollbackTo is what a stack paused in a failed update, or whose update rollback failed, rolls back to; created are the resources a stack paused in CREATE_FAILED created, or that a DELETE_FAILED stack failed to delete; and rollbackFailures are the resources its last rollback failed on.
 	rollbackTo       *stackState
@@ -198,6 +211,7 @@ var cloudFormationOps = []string{
 	"CreateChangeSet", "DescribeChangeSet", "ExecuteChangeSet", "DeleteChangeSet",
 	"GetTemplate", "GetTemplateSummary", "ListChangeSets", "DescribeEvents",
 	"ContinueUpdateRollback", "RollbackStack", "UpdateTerminationProtection",
+	"DetectStackDrift", "DescribeStackDriftDetectionStatus", "DescribeStackResourceDrifts",
 }
 
 // NewCloudFormation returns a model with opts, answering f's calls to the operations it covers.
@@ -223,6 +237,7 @@ func (m *CloudFormation) Reset(opts CloudFormationOptions) {
 	m.opts, m.stacks, m.nextID = opts, nil, 0
 	m.overrideChanges, m.hasOverrideChanges, m.overrideStatus = nil, false, nil
 	m.overrideEarlyValidation, m.hasOverrideEarly, m.overrideFailureEvents = nil, false, nil
+	m.driftDetections = nil
 }
 
 // Serve answers a call to one of the operations the model covers.
@@ -267,6 +282,12 @@ func (m *CloudFormation) Serve(c Call) Response {
 		result, err = m.listChangeSets(req)
 	case "DescribeEvents":
 		result, err = m.describeEvents(req)
+	case "DetectStackDrift":
+		result, err = m.detectStackDrift(req)
+	case "DescribeStackDriftDetectionStatus":
+		result, err = m.describeStackDriftDetectionStatus(req)
+	case "DescribeStackResourceDrifts":
+		result, err = m.describeStackResourceDrifts(req)
 	default:
 		err = validationError("the CloudFormation model doesn't answer %s", c.Op)
 	}
@@ -507,6 +528,8 @@ func (st *FakeStack) copy() FakeStack {
 	c := *st
 	c.ChangeSets = slices.Clone(st.ChangeSets)
 	c.Events = slices.Clone(st.Events)
+	c.ResourceDrifts = slices.Clone(st.ResourceDrifts)
+	c.detectedDrifts = slices.Clone(st.detectedDrifts)
 	return c
 }
 
