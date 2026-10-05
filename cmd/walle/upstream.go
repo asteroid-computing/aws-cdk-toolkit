@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json/v2"
 	"fmt"
@@ -13,6 +14,7 @@ import (
 	"strings"
 
 	"github.com/asteroid-computing/aws-cdk-toolkit/cmd/walle/internal/codes"
+	"github.com/asteroid-computing/aws-cdk-toolkit/cmd/walle/internal/report"
 	"github.com/asteroid-computing/aws-cdk-toolkit/cmd/walle/internal/spec"
 	"github.com/asteroid-computing/aws-cdk-toolkit/cmd/walle/internal/upstream"
 )
@@ -27,6 +29,28 @@ type upstreamCmd struct {
 	Codes    upstreamCodesCmd    `cmd:"" help:"Refresh the copy of toolkit-lib's message registry at the pinned commit and regenerate the message codes and span definitions from it."`
 	Schema   upstreamSchemaCmd   `cmd:"" help:"Refresh the copy of the cloud assembly JSON Schemas at the pinned commit, which package cloudassembly's tests check its types against."`
 	Spec     upstreamSpecCmd     `cmd:"" help:"Regenerate internal/spec's resource table from the @aws-cdk/aws-service-spec version yarn.lock resolves at the pinned commit."`
+	Report   upstreamReportCmd   `cmd:"" help:"Compare each toolkit-lib release since the pin with the one before it, and print the issue it would open for each; --open-issues opens them. Never moves the pin."`
+}
+
+// upstreamReportCmd reports upstream's toolkit-lib releases, one issue per release; package report records its design (L.7, #105).
+// The token comes from GITHUB_TOKEN, or GH_TOKEN; locally, GITHUB_TOKEN=$(gh auth token) ./walle upstream report.
+type upstreamReportCmd struct {
+	Release    string `help:"Report only this toolkit-lib release, by its tag, such as @aws-cdk/toolkit-lib@v1.42.1, whether or not it is already reported."`
+	OpenIssues bool   `help:"Open the issues, in --repo, rather than only print them; a release already reported is skipped, and one that changes nothing watched is opened closed."`
+	Repo       string `default:"asteroid-computing/aws-cdk-toolkit" help:"The repository whose issues record the releases reported, as owner/name."`
+}
+
+func (c *upstreamReportCmd) Run(ctx context.Context) error {
+	return report.Run(ctx, report.Options{
+		API:        "https://api.github.com",
+		Token:      cmp.Or(os.Getenv("GITHUB_TOKEN"), os.Getenv("GH_TOKEN")),
+		Repo:       c.Repo,
+		PinTarball: upstream.TarballURL(),
+		Release:    c.Release,
+		Open:       c.OpenIssues,
+		Out:        os.Stdout,
+		Log:        os.Stderr,
+	})
 }
 
 // upstreamFixturesCmd refreshes the fixture corpus from the pinned upstream commit.

@@ -1,0 +1,103 @@
+[`@aws-cdk/toolkit-lib@v1.43.0`](https://github.com/aws/aws-cdk-cli/releases/tag/@aws-cdk/toolkit-lib@v1.43.0), compared with `@aws-cdk/toolkit-lib@v1.42.2` ([changes](https://github.com/aws/aws-cdk-cli/compare/@aws-cdk/toolkit-lib@v1.42.2...@aws-cdk/toolkit-lib@v1.43.0)).
+The pin, [`00fb6f633ebd`](https://github.com/aws/aws-cdk-cli/tree/00fb6f633ebd6f4693afd4bc2e1519d6b53e0091) (toolkit-lib 1.42.0), is 3 releases behind; [every change since the pin](https://github.com/aws/aws-cdk-cli/compare/00fb6f633ebd...@aws-cdk/toolkit-lib@v1.43.0).
+The CLI in this release is 2.1146.0; `mise.toml` and `upstream.CLIVersion` pin 2.1143.0.
+
+**Watched areas that changed:** registry, schema, bootstrap, toolkit-lib actions, toolkit-lib engine, cloudformation-diff, fixtures, licensing, dependencies; 1 file changed elsewhere.
+
+## Message registry
+
+- Added `CDK_TOOLKIT_I1003` (warn): A new warning.
+- Removed `CDK_ASSEMBLY_E1002` (error): The app failed.
+- Changed `CDK_TOOLKIT_I1001`: level: debug → trace; payload: none → AssemblyData; description: Cloud assembly ready. → Cloud assembly is ready.
+
+## Cloud assembly schema
+
+Revision 54 → 55.
+
+- `cloud-assembly.schema.json` (modified)
+- `integ.schema.json` (added)
+- `version.json` (modified)
+
+## Bootstrap template
+
+Version 32 → 33.
+
+<details><summary>Diff of <code>packages/aws-cdk/lib/api/bootstrap/bootstrap-template.yaml</code></summary>
+
+```diff
+--- a/packages/aws-cdk/lib/api/bootstrap/bootstrap-template.yaml
++++ b/packages/aws-cdk/lib/api/bootstrap/bootstrap-template.yaml
+@@ -3,7 +3,7 @@
+     Type: AWS::SSM::Parameter
+     Properties:
+       Type: String
+-      Value: '32'
++      Value: '33'
+ Outputs:
+   BucketName:
+     Value: x
+@@ -11,4 +11,4 @@
+     Description: The version of the bootstrap resources that are currently mastered
+       in this stack
+     # This value is purposely duplicated here.
+-    Value: '32'
++    Value: '33'
+```
+
+</details>
+
+## Public API and engine
+
+### toolkit-lib actions
+
+- `packages/@aws-cdk/toolkit-lib/lib/actions/deploy/index.ts` (modified)
+
+<details><summary>Diff of <code>packages/@aws-cdk/toolkit-lib/lib/actions/deploy/index.ts</code></summary>
+
+```diff
+--- a/packages/@aws-cdk/toolkit-lib/lib/actions/deploy/index.ts
++++ b/packages/@aws-cdk/toolkit-lib/lib/actions/deploy/index.ts
+@@ -1,4 +1,5 @@
+ export interface DeployOptions {
+   readonly stacks: StackSelector;
+   readonly roleArn?: string;
++  readonly changeSetName?: string;
+ }
+```
+
+</details>
+
+### toolkit-lib engine
+
+- `packages/@aws-cdk/toolkit-lib/lib/api/deployments/deploy-stack.ts` (modified)
+- `packages/@aws-cdk/toolkit-lib/lib/api/deployments/hotswap.ts` (added)
+
+### cloudformation-diff
+
+- `packages/@aws-cdk/cloudformation-diff/lib/diff/types.ts` (removed)
+
+## Fixtures
+
+`./walle upstream fixtures` would change 1 file of the corpus:
+
+- `packages/@aws-cdk/toolkit-lib/test/_fixtures/two-stacks/cdk.out/manifest.json` (modified)
+
+## Dependencies
+
+| Package | Before | After |
+| --- | --- | --- |
+| `@aws-cdk/aws-service-spec` | 0.1.212 | 0.1.213 |
+| `mime` | 1.6.0, 2.6.0 | 1.6.0, 2.6.1 |
+
+## Licensing
+
+- `packages/@aws-cdk/toolkit-lib/NOTICE` (modified)
+
+## Changelog
+
+> ## [@aws-cdk/toolkit-lib@v1.43.0](https://example.com) (2026-10-01)
+
+---
+
+This report never moves the pin; moving it is a deliberate pull request, as [Moving the baseline](https://github.com/o/r/blob/main/docs/getting-started/upstream-baseline.md#moving-the-baseline) describes.
+Opened by `./walle upstream report`; close this issue once its changes are carried over or decided against.

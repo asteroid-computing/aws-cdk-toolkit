@@ -126,7 +126,7 @@ Decided so far:
 - **Ongoing cost.**
   Tracking upstream is estimated at 0.5–1 FTE: reviewing each release for fixes in ported areas, new message codes and schema bumps.
   AJ Beck owns it.
-  The weekly upstream-diff job that supports this is a later effort; until then the baseline is pinned ([upstream baseline](upstream-baseline.md)) and reviewed by hand.
+  The baseline is pinned ([upstream baseline](upstream-baseline.md)), and `./walle upstream report` supports the review: it opens an issue for each toolkit-lib release with what changed in the areas the port mirrors.
 - **Node** remains a requirement for synthesizing Go CDK apps, but not for deploying an existing `cdk.out`.
 - **Licensing.**
   The port is a derivative of Apache-2.0 code.
