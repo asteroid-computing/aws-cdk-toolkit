@@ -5,7 +5,7 @@ import (
 )
 
 // AssetDestinationID identifies an asset and one of its destinations: upstream's DestinationIdentifier.
-// The work graph and the publishers key on it, as upstream keys on the identity of an entry object.
+// It doesn't identify an entry across manifests: two manifests can give the same asset and destination IDs different buckets, so the work graph keys its nodes on a hash of the source and destination instead (I.1-D2).
 type AssetDestinationID struct {
 	// AssetID identifies the asset; destinations of the same asset share it, and the asset is built once for all of them.
 	AssetID string
