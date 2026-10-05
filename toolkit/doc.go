@@ -1,6 +1,6 @@
 // Package toolkit synthesizes, diffs, deploys and destroys AWS CDK apps: a Go port of @aws-cdk/toolkit-lib.
 //
-// The package is being built: [Toolkit.Synth] and [Toolkit.List] are its first actions.
+// The package is being built: [Toolkit.Synth], [Toolkit.List] and [Toolkit.Bootstrap] are its first actions.
 // Its design, and how it maps upstream's TypeScript API into Go, are recorded in docs/getting-started/adr-0001-port-toolkit-lib-to-go.md.
 //
 // # Toolkit
@@ -96,4 +96,14 @@
 //
 // A cancelled refresh changes neither file (M.7-D11).
 // Notices never fail an action: a refresh's error is the caller's to show or ignore, as the CLI ignores it.
+//
+// # Bootstrap
+//
+// [Toolkit.Bootstrap] deploys the bootstrap stack the CDK CLI at the pinned commit deploys, or a template of one's own, to each environment, as cdk bootstrap does, so that either tool can bootstrap again what the other bootstrapped.
+// It departs from upstream where upstream is wrong or where Go idiom differs:
+//
+//   - the example permissions boundary denies creating roles and users without it, as the bootstrap template's copy of it does, where upstream's code creates one that denies nothing;
+//   - [BootstrapEnvironmentsFromSource] bootstraps an environment that several stacks share once, where upstream bootstraps it once for each, concurrently;
+//   - the results are in the order the environments were given, where upstream's are in the order they finished;
+//   - a legacy bootstrap template, one without a bootstrap version, is refused, because bootstrapping with it is left to the CDK CLI.
 package toolkit

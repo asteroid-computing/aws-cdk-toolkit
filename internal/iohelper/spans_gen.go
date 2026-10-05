@@ -36,7 +36,7 @@ var SpanDestroyAction = SpanDef[any, iohost.SpanEnd]{Name: "Destroy", Start: ioh
 
 // SpanBootstrapSingle is upstream's BOOTSTRAP_SINGLE span, "Bootstrap".
 // It starts with CDK_TOOLKIT_I9100 and ends with CDK_TOOLKIT_I9000.
-var SpanBootstrapSingle = SpanDef[any, iohost.SpanEnd]{Name: "Bootstrap", Start: iohost.ToolkitI9100, End: iohost.ToolkitI9000}
+var SpanBootstrapSingle = SpanDef[iohost.BootstrapEnvironmentProgress, iohost.SpanEnd]{Name: "Bootstrap", Start: iohost.ToolkitI9100, End: iohost.ToolkitI9000}
 
 // SpanBuildAsset is upstream's BUILD_ASSET span, "Build Asset".
 // It starts with CDK_TOOLKIT_I5210 and ends with CDK_TOOLKIT_I5211.

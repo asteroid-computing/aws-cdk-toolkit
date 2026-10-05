@@ -119,7 +119,7 @@ Decided so far:
   The defect doesn't reach the diff's verdict: a deployed template read back with 15 and a new one holding `"0o17"` compare equal, because the diff's equality gives `"0o17"` the number 15, as upstream's does (EJ-2, [#70](https://github.com/asteroid-computing/aws-cdk-toolkit/issues/70)).
   It still shows as the old value when something else in the same property changes, and in IAM statement comparisons, which have no such coercion (J.4).
 - **Fixed, and worth knowing:**
-  - The example permissions boundary that bootstrap will create, when E.2 is built, is the bootstrap template's, which denies creating roles and users without the boundary; upstream's code creates one that denies nothing (E.2-D3, #39).
+  - The example permissions boundary that bootstrap creates is the bootstrap template's, which denies creating roles and users without the boundary; upstream's code creates one that denies nothing (E.2-D3, #39).
     Both tools reuse the policy when it exists and never rewrite it.
   - A deployment executes the change set it prepared, by its ARN; upstream finds it again by name after approval, so it executes whatever another deployment of the stack has put there meanwhile (G.1-D6, #47).
   - Termination protection is set when the change set is executed; upstream sets it when the change set is created, which protects the empty stack of a new one, so that declining the deployment can't clean it up (G.1-D7, #47).

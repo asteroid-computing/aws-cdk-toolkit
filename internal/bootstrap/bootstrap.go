@@ -10,6 +10,17 @@
 //   - when reading the SSM version parameter is denied, the toolkit stack's BootstrapVersion output is used instead, but only below version 5, the version that granted ssm:GetParameter (E.1-D1);
 //   - version numbers are read as JavaScript's parseInt reads them, so " 21" and "21abc" are 21 (E.1-D2);
 //   - the cross-account check fails open (E.1-D4).
+//
+// [Deploy] deploys the bootstrap stack, as upstream's Bootstrapper and BootstrapStack do (Epic E's E.2).
+// The template is upstream's, copied at the pinned commit by `./walle upstream bootstrap` and embedded (E.2-D1).
+// The parameters are merged with the deployed stack's, validated and refused as upstream does, with its messages, so that a stack bootstrapped by either the toolkit or the CDK CLI bootstraps again with the other without losing trust, policies, the KMS key or the boundary (E.2-D2); a refusal is a warning and a no-op, not an error.
+// The stack is deployed through a change set, from an assembly of the template written to a temporary directory, as upstream's is.
+// It departs from upstream in two places:
+//
+//   - the example permissions boundary is created as the bootstrap template defines it, denying the creation of roles and users without it, where upstream's code creates a policy that denies nothing (E.2-D3);
+//   - a deployment that ends paused, needing a rollback, is an error with Code "UnexpectedDeployResult", as upstream's is, but its change set is deleted first.
+//
+// Upstream's leniencies are kept: the example boundary is named with the qualifier given, or the default one, not the deployed stack's; and a warning says the deployed boundary is removed when no boundary is given, though the parameter keeps its previous value.
 package bootstrap
 
 import (

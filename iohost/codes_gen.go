@@ -492,8 +492,8 @@ var ToolkitI9000 = Code[SpanEnd]{ID: "CDK_TOOLKIT_I9000", Level: LevelInfo, Desc
 // ToolkitI9100 is CDK_TOOLKIT_I9100: Bootstrap progress
 //
 // It is sent at info level.
-// Its payload is upstream's BootstrapEnvironmentProgress, which is not ported yet, so Data is untyped.
-var ToolkitI9100 = Code[any]{ID: "CDK_TOOLKIT_I9100", Level: LevelInfo, Description: "Bootstrap progress"}
+// Its payload is [BootstrapEnvironmentProgress].
+var ToolkitI9100 = Code[BootstrapEnvironmentProgress]{ID: "CDK_TOOLKIT_I9100", Level: LevelInfo, Description: "Bootstrap progress"}
 
 // ToolkitI9210 is CDK_TOOLKIT_I9210: Confirm the deletion of a batch of assets
 //
@@ -504,8 +504,8 @@ var ToolkitI9210 = QuestionCode[any]{ID: "CDK_TOOLKIT_I9210", Level: LevelInfo, 
 // ToolkitI9900 is CDK_TOOLKIT_I9900: Bootstrap results on success
 //
 // It is sent at result level.
-// Its payload is upstream's { environment: cxapi.Environment }, which is not ported yet, so Data is untyped.
-var ToolkitI9900 = Code[any]{ID: "CDK_TOOLKIT_I9900", Level: LevelResult, Description: "Bootstrap results on success"}
+// Its payload is [EnvironmentPayload].
+var ToolkitI9900 = Code[EnvironmentPayload]{ID: "CDK_TOOLKIT_I9900", Level: LevelResult, Description: "Bootstrap results on success"}
 
 // ToolkitW9902 is CDK_TOOLKIT_W9902: Bootstrap completed with Express Mode, resources still stabilizing
 //

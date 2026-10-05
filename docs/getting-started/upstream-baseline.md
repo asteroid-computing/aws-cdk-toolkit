@@ -70,12 +70,23 @@ Refresh it with:
 ./walle upstream spec
 ```
 
+## Bootstrap template
+
+`internal/bootstrap/bootstrap-template.yaml` is the CDK CLI's bootstrap template, `packages/aws-cdk/lib/api/bootstrap/bootstrap-template.yaml`, at the baseline, embedded in the library as the template `Toolkit.Bootstrap` deploys.
+A test in `internal/bootstrap` pins its bootstrap version and variant, so a baseline move that changes them is noticed.
+Refresh it with:
+
+```bash
+./walle upstream bootstrap
+```
+
 ## Moving the baseline
 
 Moving the baseline is a deliberate change, made in one pull request:
 
 1. Update `Commit` and `ToolkitLibVersion` in `cmd/walle/internal/upstream/upstream.go`, and the table above.
-2. Run `./walle upstream fixtures`, `./walle upstream codes`, `./walle upstream schema` and `./walle upstream spec`, and review the fixture, message-code, schema and resource-spec diffs.
+2. Run `./walle upstream fixtures`, `./walle upstream codes`, `./walle upstream schema`, `./walle upstream spec` and `./walle upstream bootstrap`, and review the fixture, message-code, schema, resource-spec and bootstrap template diffs.
+   If the bootstrap template's version changed, update the version the test in `internal/bootstrap` expects.
    If the schema changed, update `cloudassembly`'s types and `SchemaVersion` until its tests pass, and regenerate our own fixtures with `./walle fixtures synth` against an `aws-cdk-go` release that writes the new version.
 3. Review the upstream changes between the old and new commits in areas already ported, and record what was carried over or deliberately not.
 

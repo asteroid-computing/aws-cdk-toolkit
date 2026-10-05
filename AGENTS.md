@@ -20,6 +20,8 @@ When asking how something should behave, read the upstream source at that commit
   Never edit them by hand.
 - `internal/spec/resources.tsv`: the CloudFormation resource facts the diff reads, generated from `@aws-cdk/aws-service-spec` by `./walle upstream spec`.
   Never edit it by hand.
+- `internal/bootstrap/bootstrap-template.yaml`: the CDK CLI's bootstrap template, copied from upstream by `./walle upstream bootstrap`.
+  Never edit it by hand.
 - `cmd/walle/`: the developer task runner, its own Go module.
   `internal/upstream` holds the upstream pin.
 - `docs/getting-started/`: ADRs (`adr-NNNN-slug.md`) and developer documentation.
