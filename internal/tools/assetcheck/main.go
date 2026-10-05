@@ -170,11 +170,7 @@ func itemsOf(ctx context.Context, dir string, access *awsauth.Access) ([]item, e
 		if err != nil {
 			return nil, err
 		}
-		m, err := pn.Manifest.ReadManifest()
-		if err != nil {
-			return nil, err
-		}
-		e := assets.Entry{Dir: filepath.Dir(pn.Manifest.File), Asset: pn.Entry, Env: env, StackName: pn.ParentStack.DisplayName, Manifest: pn.Manifest.File, ManifestEntries: len(m.Entries())}
+		e := assets.Entry{Dir: filepath.Dir(pn.Manifest.File), Asset: pn.Entry, Env: env, StackName: pn.ParentStack.DisplayName, Manifest: pn.Manifest.File}
 		out = append(out, item{e, pn.ParentStack})
 	}
 	return out, nil

@@ -7,7 +7,7 @@
 // # Design
 //
 // One Publisher serves every stack and manifest of an action, where toolkit-lib keeps one per manifest and environment (H.2-D1).
-// Its caches key on what they are about: bucket ownership on the bucket and the expected account, bucket encryption on the bucket, and each destination's account on its environment and role, while AWS access is [awsauth.Access]'s, cached per environment, region and role.
+// Its caches key on what they are about: packaged files on the manifest's directory and the asset ID, bucket ownership on the bucket and the expected account, bucket encryption on the bucket, and each destination's account on its environment and role, while AWS access is [awsauth.Access]'s, cached per environment, region and role.
 // A destination is reached with its own role, assumed for writing, in its own region or else its stack's, its placeholders resolved with its stack's environment (H.1-D3), through [awsauth.Access.ForDestination], which falls back to the base credentials for the right account as every other access does.
 // S3 clients take [awsauth.S3Options], for path-style addressing with S3 emulators (H.2-D7).
 //
@@ -29,14 +29,16 @@
 //
 // Upstream's defects that are fixed:
 //
-//   - each build and publish returns its own error, where upstream's publisher keeps every failure it has had, so that one failure fails every later build and publish of the manifest (Epic H's EH-5).
+//   - each build and publish returns its own error, where upstream's publisher keeps every failure it has had, so that one failure fails every later build and publish of the manifest (Epic H's EH-5);
+//   - an asset is packaged once for the action, whatever its destinations, where upstream packages it once per destination, concurrently, racing to rename into one .cache file and running its command each time (H.2-D4, packageOnce);
+//   - where cross-account publishing is forbidden, IsPublished checks the bucket's owner first, as Publish does, and an object in another account's bucket isn't published, so that Publish refuses the bucket, where upstream's check reports it published and the stack is deployed from it (H.2-D5, ownedForSkipping);
+//   - a bucket whose default encryption is aws:kms:dsse gets aws:kms:dsse and its key ID, where upstream sends no encryption header, which an SCP requiring one denies (H.2-D6, encryptionFor);
+//   - each event's payload carries its entry as the asset, which upstream never sets; the entry's own progress, 0 until it finishes and 100 once it has, where upstream counts builds and publishes over the manifest's entries, passing 100; and the stack name of the call's own entry, where upstream's is the first caller's for the whole manifest (H.2-D8, publishEvent).
+//
+// The existence check's 22-byte rule is upstream's, approved as a mirror: an object of 22 bytes or less counts as missing, whatever the asset's packaging (H.2-D5).
 //
 // Upstream behaviours that are mirrored while their fixes wait for review, each in one function that names its decision:
 //
-//   - an asset with several destinations is packaged once per destination, concurrently, its command run each time (H.2-D4, packageOnce);
-//   - IsPublished doesn't check the bucket's owner, so where cross-account publishing is forbidden an object in another account's bucket counts as published (H.2-D5, ownedForSkipping);
-//   - a bucket whose default encryption is aws:kms:dsse gets no encryption header (H.2-D6, encryptionFor);
-//   - the progress percentage is counted over the entries of the asset's manifest, builds and publishes both, so it passes 100; messages start with the stack name of the manifest's first entry seen; and the event's asset is never set (H.2-D8, publishEvent, which is why [Entry] has Manifest and ManifestEntries);
 //   - the zip's entries are in fast-glob's order, breadth first, and a symbolic link that can't be followed, a cycle's included, is left out (H.2-D3, zipEntries);
 //   - a zip that fails for any reason but cancellation leaves its temporary file (H.2-D3, keepTempZip);
 //   - a cancelled context counts as not published, as any failure to check does (H.2-D9, notPublishedAfter);

@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"math"
 	"sync"
 
 	"github.com/asteroid-computing/aws-cdk-toolkit/cdkerr"
@@ -26,14 +25,12 @@ type Publisher struct {
 	accounts    cache[string]
 	ownerships  cache[ownership]
 	encryptions cache[bucketEncryption]
-
-	mu       sync.Mutex
-	progress map[progressKey]*manifestProgress
+	packages    cache[packaged] // by manifest directory and asset ID (H.2-D4)
 }
 
 // New returns a publisher that sends its messages with io and reaches each destination through access.
 func New(io *iohelper.Helper, access *awsauth.Access) *Publisher {
-	return &Publisher{io: io, access: access, progress: map[progressKey]*manifestProgress{}}
+	return &Publisher{io: io, access: access}
 }
 
 // Entry is an asset entry with what building and publishing it needs.
@@ -50,10 +47,8 @@ type Entry struct {
 	// StackName starts each message, as "<stack name>: "; empty for none.
 	StackName string
 
-	// Manifest identifies the asset manifest the entry is in, such as the manifest's file, and ManifestEntries is how many entries it has.
-	// Upstream keeps a publisher per manifest and environment, which counts the progress percentage over that manifest's entries and starts every message with the stack name of its first caller; these two fields let one Publisher do the same (H.2-D8).
-	Manifest        string
-	ManifestEntries int
+	// Manifest identifies the asset manifest the entry is in, such as the manifest's file.
+	Manifest string
 }
 
 // PublishOptions are the options for [Publisher.Publish].
@@ -81,7 +76,6 @@ func (p *Publisher) Build(ctx context.Context, e Entry) error {
 	default:
 		err = unsupported(e.Asset)
 	}
-	p.complete(e)
 	if err != nil {
 		if nerr := p.event(ctx, e, iohost.AssetEventFail, errorText(err)); nerr != nil {
 			return nerr
@@ -109,7 +103,6 @@ func (p *Publisher) Publish(ctx context.Context, e Entry, opts PublishOptions) e
 	if notify, ok := errors.AsType[notifyError](err); ok {
 		return notify.err
 	}
-	p.complete(e)
 	if err != nil {
 		if nerr := p.event(ctx, e, iohost.AssetEventFail, errorText(err)); nerr != nil {
 			return nerr
@@ -156,38 +149,6 @@ func errorText(err error) string {
 	return err.Error()
 }
 
-// progressKey identifies what upstream keeps a publisher for: a manifest, in an environment.
-type progressKey struct {
-	manifest, account, region string
-}
-
-// manifestProgress is what upstream's publisher for one manifest and environment counts.
-type manifestProgress struct {
-	prefix    string // the stack name of the first entry seen, and ": ", or nothing
-	completed int    // the builds and publishes finished, successfully or not
-}
-
-// progressFor returns the progress kept for e's manifest and environment, starting it with e's stack name if it is the first.
-func (p *Publisher) progressFor(e Entry) *manifestProgress {
-	key := progressKey{e.Manifest, e.Env.Account, e.Env.Region}
-	pr, ok := p.progress[key]
-	if !ok {
-		pr = &manifestProgress{}
-		if e.StackName != "" {
-			pr.prefix = e.StackName + ": "
-		}
-		p.progress[key] = pr
-	}
-	return pr
-}
-
-// complete counts a build or publish of e as finished.
-func (p *Publisher) complete(e Entry) {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	p.progressFor(e).completed++
-}
-
 // event sends a message about e: upstream's progressEvent, as toolkit-lib's listener turns it into a message.
 // Upstream's shell_stdout, shell_stderr and shell_close events are dropped by that listener; here a command's output lines are sent (Epic H's EH-2), and its close is never sent.
 func (p *Publisher) event(ctx context.Context, e Entry, t iohost.AssetEventType, text string) error {
@@ -200,23 +161,23 @@ func (p *Publisher) event(ctx context.Context, e Entry, t iohost.AssetEventType,
 	case iohost.AssetEventFail:
 		code = iohost.AssetsE5279
 	}
-	p.mu.Lock()
-	payload := publishEvent(p.progressFor(e), e, t, text)
-	p.mu.Unlock()
+	payload := publishEvent(e, t, text)
 	return p.io.Notify(ctx, code.Msg(payload.Message, payload))
 }
 
-// publishEvent returns the payload of an event about e, as upstream's ParallelSafeAssetProgress makes it.
+// publishEvent returns the payload of an event about e: upstream's ParallelSafeAssetProgress's, with the entry as its asset, the entry's own progress, 0 until it finishes and 100 when it succeeds or fails, and the stack name of this call's entry.
 //
-// H.2-D8: mirrors upstream pending review: the percentage is upstream's, builds and publishes finished over the manifest's entries, which passes 100 when both are counted; the stack name is that of the manifest's first entry seen; and the asset is never set.
-// The recommendation reports each entry's own progress instead, 0 until it finishes and 100 after, names each call's own stack, and sets the asset.
-func publishEvent(pr *manifestProgress, e Entry, t iohost.AssetEventType, text string) iohost.PublishAssetEvent {
-	percent := 100
-	if e.ManifestEntries > 0 {
-		percent = int(math.Floor(float64(pr.completed) / float64(e.ManifestEntries) * 100))
+// This fixes three upstream defects (H.2-D8, #63): upstream never sets the asset, though the payload documents it as the asset being published; its percentage counts builds and publishes over the manifest's entries, so it passes 100; and every message starts with the stack name of the first caller of the publisher it keeps per manifest and environment.
+func publishEvent(e Entry, t iohost.AssetEventType, text string) iohost.PublishAssetEvent {
+	percent := 0
+	if t == iohost.AssetEventSuccess || t == iohost.AssetEventFail {
+		percent = 100
 	}
-	msg := pr.prefix + string(t) + ": " + text
-	return iohost.PublishAssetEvent{Type: t, Message: msg, ProgressPercentage: percent}
+	msg := string(t) + ": " + text
+	if e.StackName != "" {
+		msg = e.StackName + ": " + msg
+	}
+	return iohost.PublishAssetEvent{Type: t, Message: msg, ProgressPercentage: percent, Asset: e.Asset}
 }
 
 // cache is a concurrency-safe cache of values by key, whose concurrent lookups of one key share the work; a failed lookup is not cached.

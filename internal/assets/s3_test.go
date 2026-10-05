@@ -225,8 +225,8 @@ func TestEncryptionFor(t *testing.T) {
 	}{
 		{"AES256", bucketEncryption{kind: encryptionAES256}},
 		{"aws:kms", bucketEncryption{kind: encryptionKMS, kmsKeyID: "k"}},
-		// H.2-D6, mirrored: upstream recognizes no other algorithm.
-		{"aws:kms:dsse", bucketEncryption{kind: encryptionNone}},
+		// H.2-D6: upstream recognizes neither this algorithm nor any other.
+		{"aws:kms:dsse", bucketEncryption{kind: encryptionKMSDSSE, kmsKeyID: "k"}},
 		{"", bucketEncryption{kind: encryptionNone}},
 	} {
 		if got := encryptionFor(types.ServerSideEncryption(tc.algorithm), "k"); got != tc.want {

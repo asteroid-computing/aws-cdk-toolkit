@@ -70,11 +70,10 @@ func dest() cloudassembly.FileDestination {
 // fileEntry returns the entry of asset id, with destination theDestination, publishing src to d.
 func (e *testEnv) entry(id string, src cloudassembly.FileSource, d cloudassembly.FileDestination) Entry {
 	return Entry{
-		Dir:             e.dir,
-		Asset:           &cloudassembly.FileAssetEntry{ID: cloudassembly.AssetDestinationID{AssetID: id, DestinationID: "theDestination"}, Source: src, Destination: d},
-		Env:             cloudassembly.MakeEnvironment(account, region),
-		Manifest:        "manifest",
-		ManifestEntries: 1,
+		Dir:      e.dir,
+		Asset:    &cloudassembly.FileAssetEntry{ID: cloudassembly.AssetDestinationID{AssetID: id, DestinationID: "theDestination"}, Source: src, Destination: d},
+		Env:      cloudassembly.MakeEnvironment(account, region),
+		Manifest: "manifest",
 	}
 }
 

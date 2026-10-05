@@ -98,13 +98,14 @@ const (
 	encryptionNone encryptionKind = iota
 	encryptionAES256
 	encryptionKMS
+	encryptionKMSDSSE
 	encryptionAccessDenied
 	encryptionDoesNotExist
 )
 
 type bucketEncryption struct {
 	kind     encryptionKind
-	kmsKeyID string // for encryptionKMS, which may be empty for the account's default key
+	kmsKeyID string // for encryptionKMS and encryptionKMSDSSE, which may be empty for the account's default key
 }
 
 // bucketEncryption returns bucket's default encryption, read once per bucket, as upstream's BucketInformation.bucketEncryption reads it: the first rule only, and no encryption when the read fails for any reason but those upstream tells apart.
@@ -135,29 +136,32 @@ func (p *Publisher) bucketEncryption(ctx context.Context, client *s3.Client, buc
 
 // encryptionFor returns the encryption uploads must declare for a bucket whose default rule applies algorithm, with keyID.
 //
-// H.2-D6: mirrors upstream pending review: only AES256 and aws:kms are recognized, so a bucket whose default is aws:kms:dsse gets no header, and an SCP that denies uploads without one denies the upload.
-// The fix sends aws:kms:dsse with the key ID.
+// A bucket whose default is aws:kms:dsse gets aws:kms:dsse with its key ID, which fixes an upstream defect (H.2-D6, #63): upstream recognizes only AES256 and aws:kms, so such a bucket gets no header, and an SCP that denies uploads without one denies the upload.
 func encryptionFor(algorithm types.ServerSideEncryption, keyID string) bucketEncryption {
 	switch algorithm {
 	case types.ServerSideEncryptionAes256:
 		return bucketEncryption{kind: encryptionAES256}
 	case types.ServerSideEncryptionAwsKms:
 		return bucketEncryption{kind: encryptionKMS, kmsKeyID: keyID}
+	case types.ServerSideEncryptionAwsKmsDsse:
+		return bucketEncryption{kind: encryptionKMSDSSE, kmsKeyID: keyID}
 	}
 	return bucketEncryption{kind: encryptionNone}
 }
 
-// headers returns the server-side encryption parameters an upload declares for e; the key ID is sent only for aws:kms, without which S3 would use the account's default key.
+// headers returns the server-side encryption parameters an upload declares for e; the key ID is sent only for aws:kms and aws:kms:dsse, without which S3 would use the account's default key.
 func (e bucketEncryption) headers() (types.ServerSideEncryption, *string) {
+	var key *string
+	if e.kmsKeyID != "" {
+		key = aws.String(e.kmsKeyID)
+	}
 	switch e.kind {
 	case encryptionAES256:
 		return types.ServerSideEncryptionAes256, nil
 	case encryptionKMS:
-		var key *string
-		if e.kmsKeyID != "" {
-			key = aws.String(e.kmsKeyID)
-		}
 		return types.ServerSideEncryptionAwsKms, key
+	case encryptionKMSDSSE:
+		return types.ServerSideEncryptionAwsKmsDsse, key
 	}
 	return "", nil
 }

@@ -80,12 +80,19 @@ func notPublishedAfter(error) (bool, error) {
 	return false, nil
 }
 
-// ownedForSkipping reports whether IsPublished may go on to report the object found.
+// ownedForSkipping reports whether IsPublished may go on to report the object found: always when allowCrossAccount is true, as upstream's check, and otherwise only when Publish's cached ownership check finds the bucket the publishing credentials' own.
 //
-// H.2-D5: mirrors upstream pending review: IsPublished doesn't check the bucket's owner, whatever allowCrossAccount says, so where cross-account publishing is forbidden an object already in another account's bucket counts as published, and is deployed from.
-// The fix, when allowCrossAccount is false, runs Publish's cached ownership check first and reports anything but the caller's own bucket as not published, so that Publish runs and refuses the bucket.
-func (p *Publisher) ownedForSkipping(_ context.Context, _ *s3.Client, _ awsauth.Target, _ cloudassembly.FileDestination, _ bool) (bool, error) {
-	return true, nil
+// When cross-account publishing is forbidden, anything but the caller's own bucket is not published, so that Publish runs and refuses the bucket with upstream's error, which fixes an upstream defect (H.2-D5, #63): upstream's isPublished doesn't check the bucket's owner, so an object already in another account's bucket counts as published, its publish is pruned, and the stack is deployed from it.
+func (p *Publisher) ownedForSkipping(ctx context.Context, client *s3.Client, t awsauth.Target, dest cloudassembly.FileDestination, allowCrossAccount bool) (bool, error) {
+	if allowCrossAccount {
+		return true, nil
+	}
+	account, err := p.account(ctx, t, dest)
+	if err != nil {
+		return false, err
+	}
+	owner, err := p.bucketOwnership(ctx, client, dest.BucketName, account)
+	return owner == ownershipMine, err
 }
 
 // notify sends an event about e, wrapping a failure to send it so that it fails the action rather than the asset.
@@ -225,16 +232,17 @@ type packaged struct {
 	contentType string
 }
 
-// packageOnce packages a's source for publishing e.
+// packageOnce packages a's source for publishing e, once for the action whatever its destinations: the packaging is cached on the manifest's directory and the asset ID, concurrent publishes of the asset wait for one packaging, and a failed one isn't remembered, so the next publish tries again.
 //
-// H.2-D4: mirrors upstream pending review: each destination's publish packages the asset itself, so an asset with two destinations is zipped twice, concurrently, racing to rename into one .cache file, and its command runs twice.
-// The fix shares the packaging between destinations through a singleflight keyed on the manifest's directory and the asset ID.
+// This fixes an upstream defect (H.2-D4, #63): upstream's handler is per destination, and each destination's publish packages the asset itself, so an asset with two destinations is zipped twice, concurrently, racing to rename into one .cache file, and its command runs twice.
 func (p *Publisher) packageOnce(ctx context.Context, e Entry, a *cloudassembly.FileAssetEntry) (packaged, error) {
-	// An empty executable counts, as an empty array is true in JavaScript, and fails to run.
-	if a.Source.Executable != nil {
-		return p.packageExternal(ctx, e, a.Source.Executable)
-	}
-	return p.packageFile(ctx, e, a)
+	return p.packages.get(e.Dir+"\x00"+a.ID.AssetID, func() (packaged, error) {
+		// An empty executable counts, as an empty array is true in JavaScript, and fails to run.
+		if a.Source.Executable != nil {
+			return p.packageExternal(ctx, e, a.Source.Executable)
+		}
+		return p.packageFile(ctx, e, a)
+	})
 }
 
 // packageFile packages a path source: a directory to zip into the manifest directory's .cache, reused when it is there, or a file to upload as it is, with the content type its name gives.

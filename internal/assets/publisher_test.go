@@ -65,7 +65,6 @@ func TestPublishSeveralDestinations(t *testing.T) {
 	for i, d := range []cloudassembly.FileDestination{d1, d2} {
 		en := e.entry("multiAsset", cloudassembly.FileSource{Path: "multi_file.txt"}, d)
 		en.Asset.(*cloudassembly.FileAssetEntry).ID.DestinationID = []string{"destination1", "destination2"}[i]
-		en.ManifestEntries = 2
 		wg.Go(func() { e.publish(t, en, PublishOptions{AllowCrossAccount: true}) })
 	}
 	wg.Wait()
@@ -91,8 +90,9 @@ func TestBuildMessages(t *testing.T) {
 	}
 }
 
-// TestProgress pins H.2-D8's mirrored payload: upstream's percentage over the manifest's entries, builds and publishes both, so that it passes 100; the stack name of the manifest's first entry seen; and no asset.
-func TestProgress(t *testing.T) {
+// TestPublishEventPayload pins H.2-D8's fix: each event's payload carries its entry as the asset, the entry's own progress, 0 until it finishes and 100 once it has, and the stack name of the call's own entry.
+// Upstream's, for the same calls, has no asset; its percentages, counted over the manifest's entries, builds and publishes both, are 0, 100, 100, 100, 100, 200, 0 and 100; and every message of the manifest starts with "First", the first caller's stack name.
+func TestPublishEventPayload(t *testing.T) {
 	e := newEnv(t)
 	e.s3OK()
 	en := e.simple(t)
@@ -115,18 +115,18 @@ func TestProgress(t *testing.T) {
 	var got []event
 	for _, m := range e.messages() {
 		p := m.Data.(iohost.PublishAssetEvent)
-		if p.Asset != nil {
-			t.Errorf("message %q has an asset, which upstream never sets (H.2-D8)", m.Text)
+		if p.Asset != en.Asset {
+			t.Errorf("message %q has asset %v, want the entry's", m.Text, p.Asset)
 		}
 		got = append(got, event{m.Text, p.ProgressPercentage})
 	}
 	want := []event{
 		{"First: start: Building theAsset", 0},
 		{"First: success: Built theAsset", 100},
-		{"First: start: Publishing theAsset:theDestination", 100},
-		{"First: check: Check s3://some_bucket/some_key", 100},
-		{"First: upload: Upload s3://some_bucket/some_key", 100},
-		{"First: success: Published theAsset:theDestination", 200},
+		{"Second: start: Publishing theAsset:theDestination", 0},
+		{"Second: check: Check s3://some_bucket/some_key", 0},
+		{"Second: upload: Upload s3://some_bucket/some_key", 0},
+		{"Second: success: Published theAsset:theDestination", 100},
 		{"Second: start: Building theAsset", 0},
 		{"Second: success: Built theAsset", 100},
 	}
@@ -135,15 +135,17 @@ func TestProgress(t *testing.T) {
 	}
 }
 
-func TestProgressWithNoEntries(t *testing.T) {
+func TestPublishEventPayloadOfFailure(t *testing.T) {
 	e := newEnv(t)
-	en := e.simple(t)
-	en.ManifestEntries = 0
-	if err := e.p.Build(t.Context(), en); err != nil {
-		t.Fatal(err)
+	e.s3OK()
+	en := e.entry("theAsset", cloudassembly.FileSource{Path: "missing_file"}, dest())
+	if err := e.p.Publish(t.Context(), en, PublishOptions{AllowCrossAccount: true}); err == nil {
+		t.Fatal("Publish succeeded, want the missing file's failure")
 	}
-	if p := e.messages()[0].Data.(iohost.PublishAssetEvent); p.ProgressPercentage != 100 {
-		t.Errorf("percentage = %d, want 100, as upstream's for no entries", p.ProgressPercentage)
+	msgs := e.messages()
+	last := msgs[len(msgs)-1]
+	if p := last.Data.(iohost.PublishAssetEvent); p.Type != iohost.AssetEventFail || p.ProgressPercentage != 100 || p.Asset != en.Asset {
+		t.Errorf("last payload = %#v, want the failure, at 100, with the entry", p)
 	}
 }
 
@@ -232,17 +234,50 @@ func TestIsPublishedCancelled(t *testing.T) {
 	}
 }
 
-// TestIsPublishedSkipsOwnership pins H.2-D5's mirrored behaviour: IsPublished doesn't check the bucket's owner, even when cross-account publishing is forbidden.
-func TestIsPublishedSkipsOwnership(t *testing.T) {
+// TestIsPublishedChecksOwnership pins H.2-D5's fix: where cross-account publishing is forbidden, IsPublished checks the bucket's owner first, and an object in another account's bucket isn't published, so that Publish runs and refuses the bucket, where upstream's check lists the key alone and reports it published.
+func TestIsPublishedChecksOwnership(t *testing.T) {
 	e := newEnv(t)
 	someoneElsesBucket(e.f)
 	e.f.On("ListObjectsV2", awsfake.ListObjectsV2Response(awsfake.S3Object{Key: "some_key"}))
+	en := e.simple(t)
+	ok, err := e.p.IsPublished(t.Context(), en, false)
+	if err != nil || ok {
+		t.Fatalf("IsPublished = %v, %v, want false, though the key is listed", ok, err)
+	}
+	if n := len(e.f.CallsTo("GetBucketLocation")); n == 0 {
+		t.Error("no GetBucketLocation calls, want the ownership checked")
+	}
+	if n := len(e.f.CallsTo("ListObjectsV2")); n != 0 {
+		t.Errorf("%d ListObjectsV2 calls, want none, the bucket being someone else's", n)
+	}
+	err = e.p.Publish(t.Context(), en, PublishOptions{})
+	wantPublishError(t, err, unexpectedOwner("some_bucket", account))
+}
+
+func TestIsPublishedOwnBucketWhenCrossAccountForbidden(t *testing.T) {
+	e := newEnv(t)
+	e.s3OK()
+	e.f.On("ListObjectsV2", awsfake.ListObjectsV2Response(awsfake.S3Object{Key: "some_key"}))
 	ok, err := e.p.IsPublished(t.Context(), e.simple(t), false)
 	if err != nil || !ok {
-		t.Fatalf("IsPublished = %v, %v, want true, as upstream reports (H.2-D5)", ok, err)
+		t.Fatalf("IsPublished = %v, %v, want true", ok, err)
+	}
+	calls := e.f.CallsTo("GetBucketLocation")
+	if len(calls) != 2 || calls[1].Header.Get("X-Amz-Expected-Bucket-Owner") != account {
+		t.Errorf("GetBucketLocation calls = %+v, want two, the second expecting %s", calls, account)
+	}
+}
+
+func TestIsPublishedSkipsOwnershipWhenCrossAccountAllowed(t *testing.T) {
+	e := newEnv(t)
+	someoneElsesBucket(e.f)
+	e.f.On("ListObjectsV2", awsfake.ListObjectsV2Response(awsfake.S3Object{Key: "some_key"}))
+	ok, err := e.p.IsPublished(t.Context(), e.simple(t), true)
+	if err != nil || !ok {
+		t.Fatalf("IsPublished = %v, %v, want true, as upstream reports", ok, err)
 	}
 	if n := len(e.f.CallsTo("GetBucketLocation")); n != 0 {
-		t.Errorf("%d GetBucketLocation calls, want none (H.2-D5)", n)
+		t.Errorf("%d GetBucketLocation calls, want none", n)
 	}
 }
 
@@ -305,8 +340,8 @@ func TestEmptyExecutableFails(t *testing.T) {
 	wantPublishError(t, err, "run() requires a non-empty argv")
 }
 
-// TestSeveralDestinationsPackageEach pins H.2-D4's mirrored behaviour: each destination's publish packages the asset, so its command runs once per destination.
-func TestSeveralDestinationsPackageEach(t *testing.T) {
+// TestSeveralDestinationsPackageOnce pins H.2-D4's fix: an asset with two destinations is packaged once, so its command runs once, where upstream's runs it once per destination, concurrently.
+func TestSeveralDestinationsPackageOnce(t *testing.T) {
 	e := newEnv(t)
 	e.s3OK()
 	e.file(t, "out.zip", "ZIP_FILE_THAT_IS_DEFINITELY_NOT_EMPTY")
@@ -325,8 +360,28 @@ func TestSeveralDestinationsPackageEach(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if n := strings.Count(string(b), "run\n"); n != 2 {
-		t.Errorf("the command ran %d times, want twice, once per destination, as upstream runs it (H.2-D4)", n)
+	if n := strings.Count(string(b), "run\n"); n != 1 {
+		t.Errorf("the command ran %d times, want once for both destinations", n)
+	}
+	if n := len(e.f.CallsTo("PutObject")); n != 2 {
+		t.Errorf("%d PutObject calls, want one per destination", n)
+	}
+}
+
+func TestFailedPackagingIsTriedAgain(t *testing.T) {
+	e := newEnv(t)
+	e.s3OK()
+	e.file(t, "out.zip", "ZIP_FILE_THAT_IS_DEFINITELY_NOT_EMPTY")
+	runs := filepath.Join(e.dir, "runs")
+	// The command fails the first time it runs, and prints the zip's path after.
+	tool := script(t, e.dir, "sometool", "if [ -e '"+runs+"' ]; then echo '"+filepath.Join(e.dir, "out.zip")+"'; else echo run > '"+runs+"'; exit 1; fi\n")
+	en := e.entry("externalAsset", cloudassembly.FileSource{Executable: []string{tool}}, dest())
+	if err := e.p.Publish(t.Context(), en, PublishOptions{AllowCrossAccount: true}); err == nil {
+		t.Fatal("the first Publish succeeded, want the command's failure")
+	}
+	e.publish(t, en, PublishOptions{AllowCrossAccount: true})
+	if n := len(e.f.CallsTo("PutObject")); n != 1 {
+		t.Errorf("%d PutObject calls, want one, after the second packaging", n)
 	}
 }
 
@@ -344,7 +399,8 @@ func TestZipUpload(t *testing.T) {
 	zipped := filepath.Join(e.dir, ".cache", "theAsset.zip")
 	e.wantText(t, "build: Zip "+filepath.Join(e.dir, "some_dir")+" -> "+zipped)
 
-	// A second publish reuses the zip.
+	// Another action's publish reuses the zip; this action's packaged it once already (H.2-D4).
+	e.p = New(e.p.io, e.p.access)
 	e.publish(t, en, PublishOptions{AllowCrossAccount: true})
 	e.wantText(t, "cached: From cache "+zipped)
 	if got := e.f.CallsTo("PutObject")[1].Body; got != put.Body {

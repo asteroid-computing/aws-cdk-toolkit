@@ -377,9 +377,10 @@ type PublishAssetEvent struct {
 	// Message is the message's text: the stack name, when there is one, the type and the event's own text, as "Stack: upload: Upload s3://bucket/key".
 	Message string
 
-	// ProgressPercentage is how far publishing has got, in percent, counted as upstream counts it, over the entries of the asset's manifest; it can pass 100 (H.2-D8).
+	// ProgressPercentage is how far the asset's build or publish has got: 0 until it finishes, and 100 once it has succeeded or failed.
+	// Upstream counts builds and publishes over the entries of the asset's manifest, so that its figure passes 100 (H.2-D8).
 	ProgressPercentage int
 
-	// Asset is the asset the event is about, which upstream documents but never sets, so it is always nil, as upstream's is (H.2-D8).
+	// Asset is the asset the event is about, with the destination it is being published to, which upstream documents but never sets (H.2-D8).
 	Asset cloudassembly.AssetEntry
 }

@@ -157,15 +157,15 @@ func TestNoEncryptionHeaderWhenEncryptionSaysNoBucket(t *testing.T) {
 	}
 }
 
-// TestDSSEBucketGetsNoHeader pins H.2-D6's mirrored behaviour: a bucket whose default is aws:kms:dsse gets no encryption header.
-func TestDSSEBucketGetsNoHeader(t *testing.T) {
+// TestDSSEBucketGetsItsHeader pins H.2-D6's fix: a bucket whose default is aws:kms:dsse gets aws:kms:dsse and its key ID, where upstream sends no encryption header.
+func TestDSSEBucketGetsItsHeader(t *testing.T) {
 	e := newEnv(t)
 	e.s3OK()
 	e.f.On("GetBucketEncryption", encryption("aws:kms:dsse", "the-key-id"))
 	e.publish(t, e.simple(t), PublishOptions{AllowCrossAccount: true})
 	h := e.f.CallsTo("PutObject")[0].Header
-	if got := h.Get("X-Amz-Server-Side-Encryption") + h.Get("X-Amz-Server-Side-Encryption-Aws-Kms-Key-Id"); got != "" {
-		t.Errorf("encryption headers = %q, want none, as upstream sends (H.2-D6)", got)
+	if got, key := h.Get("X-Amz-Server-Side-Encryption"), h.Get("X-Amz-Server-Side-Encryption-Aws-Kms-Key-Id"); got != "aws:kms:dsse" || key != "the-key-id" {
+		t.Errorf("encryption headers = %q and %q, want aws:kms:dsse and the-key-id", got, key)
 	}
 }
 
