@@ -68,6 +68,16 @@ func describeStack(t *testing.T, cfn *cloudformation.Client, name string) types.
 	return out.Stacks[0]
 }
 
+// stackID returns the ID of the named stack, by which it can still be described once deleted.
+func stackID(t *testing.T, cfn *cloudformation.Client, name string) string {
+	t.Helper()
+	out, err := cfn.DescribeStacks(t.Context(), &cloudformation.DescribeStacksInput{StackName: aws.String(name)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return aws.ToString(out.Stacks[0].StackId)
+}
+
 func wantStatus(t *testing.T, cfn *cloudformation.Client, name string, want types.StackStatus) {
 	t.Helper()
 	if got := describeStack(t, cfn, name).StackStatus; got != want {
@@ -320,6 +330,73 @@ func TestDeleteStack(t *testing.T) {
 				t.Fatal(err)
 			}
 			deleteStack(t, cfn, aws.ToString(list.StackSummaries[0].StackId))
+		})
+	})
+	// resourceStatuses returns the stack's resource deletion events, oldest first, from the model, since DescribeStackEvents pages them.
+	resourceStatuses := func(t *testing.T, m *awsfake.CloudFormation, stack string) []string {
+		st, ok := m.Stack(stack)
+		if !ok {
+			t.Fatalf("no stack %s", stack)
+		}
+		var out []string
+		for _, e := range slices.Backward(st.Events) {
+			if aws.ToString(e.LogicalResourceId) != "S" && strings.HasPrefix(string(e.ResourceStatus), "DELETE") {
+				out = append(out, aws.ToString(e.LogicalResourceId)+" "+string(e.ResourceStatus))
+			}
+		}
+		return out
+	}
+	t.Run("deletes each resource in reverse order, with events", func(t *testing.T) {
+		// G.8-D7: so that a destroy's monitor has resources to report.
+		run(t, func(t *testing.T, m *awsfake.CloudFormation, cfn *cloudformation.Client) {
+			createStack(t, cfn, "S", `{"Resources":{"A":{"Type":"Test::Fake::Resource"},"B":{"Type":"Test::Fake::Resource"}}}`)
+			id := stackID(t, cfn, "S")
+			deleteStack(t, cfn, "S")
+			flush()
+			want := []string{"B DELETE_IN_PROGRESS", "B DELETE_COMPLETE", "A DELETE_IN_PROGRESS", "A DELETE_COMPLETE"}
+			if got := resourceStatuses(t, m, id); !slices.Equal(got, want) {
+				t.Errorf("resource events = %v, want %v", got, want)
+			}
+		})
+	})
+	t.Run("a resource with FailDelete leaves the stack DELETE_FAILED, holding it", func(t *testing.T) {
+		run(t, func(t *testing.T, m *awsfake.CloudFormation, cfn *cloudformation.Client) {
+			createStack(t, cfn, "S", `{"Resources":{"A":{"Type":"Test::Fake::Resource","Properties":{"FailDelete":true}},"B":{"Type":"Test::Fake::Resource"}}}`)
+			deleteStack(t, cfn, "S")
+			flush()
+			wantStatus(t, cfn, "S", types.StackStatusDeleteFailed)
+			want := []string{"B DELETE_IN_PROGRESS", "B DELETE_COMPLETE", "A DELETE_IN_PROGRESS", "A DELETE_FAILED"}
+			if got := resourceStatuses(t, m, "S"); !slices.Equal(got, want) {
+				t.Errorf("resource events = %v, want %v", got, want)
+			}
+			out, err := cfn.DescribeStacks(t.Context(), &cloudformation.DescribeStacksInput{StackName: aws.String("S")})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := aws.ToString(out.Stacks[0].StackStatusReason); got != "The following resource(s) failed to delete: [A]." {
+				t.Errorf("reason = %q, want A named", got)
+			}
+			// A second deletion tries only what is left.
+			deleteStack(t, cfn, "S")
+			flush()
+			if got := resourceStatuses(t, m, "S"); len(got) != 6 || got[4] != "A DELETE_IN_PROGRESS" || got[5] != "A DELETE_FAILED" {
+				t.Errorf("resource events = %v, want A tried again, alone", got)
+			}
+		})
+	})
+	t.Run("a stack whose creation rolled back has nothing to delete", func(t *testing.T) {
+		run(t, func(t *testing.T, m *awsfake.CloudFormation, cfn *cloudformation.Client) {
+			if _, err := cfn.CreateStack(t.Context(), &cloudformation.CreateStackInput{StackName: aws.String("S"), TemplateBody: aws.String(templateWithFailingResource)}); err != nil {
+				t.Fatal(err)
+			}
+			flush()
+			id := stackID(t, cfn, "S")
+			before := len(resourceStatuses(t, m, id))
+			deleteStack(t, cfn, "S")
+			flush()
+			if got := resourceStatuses(t, m, id); len(got) != before {
+				t.Errorf("resource events = %v, want no deletion events", got[before:])
+			}
 		})
 	})
 	t.Run("throws ValidationError if termination protection is enabled", func(t *testing.T) {

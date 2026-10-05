@@ -37,7 +37,8 @@ import (
 //   - UpdateStack: the stack must exist and not be *_IN_PROGRESS, nor CREATE_FAILED or UPDATE_FAILED without DisableRollback, which CloudFormation updates only with rollback disabled; when the template, parameters and tags are unchanged, it fails with ValidationError "No updates are to be performed.", and a template URL, which the model can't read, counts as a change.
 //     UPDATE_IN_PROGRESS; after the delay, UPDATE_COMPLETE with the new template, parameters, tags, capabilities and role, or on failure UPDATE_FAILED with DisableRollback, keeping the new template, parameters and tags, or else UPDATE_ROLLBACK_IN_PROGRESS and, after a further delay, UPDATE_ROLLBACK_COMPLETE.
 //     It emits stack events only.
-//   - DeleteStack: nothing for a stack that doesn't exist or is deleted; ValidationError when termination protection is on; DELETE_IN_PROGRESS, then DELETE_COMPLETE after the delay.
+//   - DeleteStack: nothing for a stack that doesn't exist or is deleted; ValidationError when termination protection is on; DELETE_IN_PROGRESS, then, after the delay, DELETE_IN_PROGRESS and DELETE_COMPLETE events for each resource the stack holds, in reverse order, and DELETE_COMPLETE (G.8-D7).
+//     A resource whose Properties have FailDelete: true fails to delete, with a DELETE_FAILED event whose reason has the handler error code GeneralServiceException; the others are still deleted, and the stack ends DELETE_FAILED, holding the resources that failed, which a later DeleteStack tries again.
 //   - RollbackStack: only from CREATE_FAILED or UPDATE_FAILED, else ValidationError; ROLLBACK_IN_PROGRESS, a DELETE_COMPLETE event for each resource the creation made, in reverse order, and ROLLBACK_COMPLETE, or UPDATE_ROLLBACK_IN_PROGRESS and UPDATE_ROLLBACK_COMPLETE, restoring the template, parameters, tags and capabilities from before the update; it returns the stack's ID and the operation's.
 //   - ContinueUpdateRollback: only from UPDATE_ROLLBACK_FAILED, else ValidationError; UPDATE_ROLLBACK_IN_PROGRESS, then UPDATE_ROLLBACK_COMPLETE, restoring the stack as RollbackStack does.
 //     ResourcesToSkip names resources that failed the last rollback, which then count as rolled back; any other is a ValidationError, except a nested stack's resource, named <stack name>.<logical ID>, which the model has no nested stacks to check.
@@ -127,7 +128,7 @@ type FakeStack struct {
 	// Events are the stack's events, newest first.
 	Events []types.StackEvent
 
-	// rollbackTo is what a stack paused in a failed update, or whose update rollback failed, rolls back to; created are the resources a stack paused in CREATE_FAILED created; and rollbackFailures are the resources its last rollback failed on.
+	// rollbackTo is what a stack paused in a failed update, or whose update rollback failed, rolls back to; created are the resources a stack paused in CREATE_FAILED created, or that a DELETE_FAILED stack failed to delete; and rollbackFailures are the resources its last rollback failed on.
 	rollbackTo       *stackState
 	created          []string
 	rollbackFailures []string
@@ -664,13 +665,43 @@ func (m *CloudFormation) deleteStack(r cfnRequest) (any, *cfnError) {
 		return nil, validationError("Stack [%s] cannot be deleted while TerminationProtection is enabled", st.Name)
 	}
 	op := m.operationID()
+	held, tpl := heldResources(st), st.Template
 	st.Status = "DELETE_IN_PROGRESS"
 	m.addEvent(st, "DELETE_IN_PROGRESS", "User Initiated", op)
 	m.after(func() {
+		resources := templateResources(tpl)
+		var failures []string
+		for _, id := range slices.Backward(held) {
+			t := resourceType(resources, id)
+			m.addResourceEvent(st, id, t, "DELETE_IN_PROGRESS", op)
+			if deleteFails(field(resources, id)) {
+				m.addResourceEvent(st, id, t, "DELETE_FAILED", op)
+				st.Events[0].ResourceStatusReason = aws.String("Resource handler returned message: \"" + id + " can't be deleted\" (HandlerErrorCode: GeneralServiceException)")
+				failures = slices.Insert(failures, 0, id)
+				continue
+			}
+			m.addResourceEvent(st, id, t, "DELETE_COMPLETE", op)
+		}
+		if len(failures) > 0 {
+			st.created = failures
+			m.transition(st, "DELETE_FAILED", "The following resource(s) failed to delete: ["+strings.Join(failures, ", ")+"].", op)
+			return
+		}
 		st.DeletionTime = new(time.Now())
 		m.transition(st, "DELETE_COMPLETE", "", op)
 	})
 	return nil, nil
+}
+
+// heldResources returns the logical IDs of the resources the stack holds, in the order they were created.
+func heldResources(st *FakeStack) []string {
+	switch st.Status {
+	case "REVIEW_IN_PROGRESS", "ROLLBACK_COMPLETE":
+		return nil
+	case "CREATE_FAILED", "ROLLBACK_FAILED", "DELETE_FAILED":
+		return st.created
+	}
+	return templateResources(st.Template).Keys()
 }
 
 func (m *CloudFormation) continueUpdateRollback(r cfnRequest) (any, *cfnError) {
@@ -1277,6 +1308,16 @@ func rollbackFails(resource any) bool {
 	}
 	props, _ := field(r, "Properties").(*cfntemplate.Object)
 	return props != nil && field(props, "FailRollback") == true
+}
+
+// deleteFails reports whether a resource's Properties have FailDelete: true, which fails every deletion of it.
+func deleteFails(resource any) bool {
+	r, _ := resource.(*cfntemplate.Object)
+	if r == nil {
+		return false
+	}
+	props, _ := field(r, "Properties").(*cfntemplate.Object)
+	return props != nil && field(props, "FailDelete") == true
 }
 
 func failing(resource any) bool {

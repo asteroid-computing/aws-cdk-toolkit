@@ -13,7 +13,7 @@
 //   - skip: print whether a deployment of the stack would be skipped, as JSON: {"skip": true} or false;
 //   - delete-change-set: delete the named change set, leaving the stack, as a REVIEW_IN_PROGRESS stack whose last change set goes is left;
 //   - status: print the stack's status and the logical IDs of its template's resources, as JSON;
-//   - destroy: delete the stack, if it exists, and wait for it to go.
+//   - destroy: delete the stack, if it exists, and wait for it to go, with deploy.Destroy (G.8).
 //
 // The stack's template must be small enough to send inline, since nothing is published.
 package main
@@ -102,6 +102,12 @@ func run(ctx context.Context, args []string, profile, region string, noRollback,
 	}
 	cfn := cloudformation.NewFromConfig(cfg)
 
+	// Destroy looks the stack up itself, and must find it as it is, not after Lookup has deleted a failed creation.
+	if command == "destroy" {
+		_, err := deploy.Destroy(ctx, deploy.DestroyOptions{CFN: cfn, IO: io, Artifact: stack, Name: name})
+		return err
+	}
+
 	deployed, err := deploy.Lookup(ctx, cfn, io, name, 0)
 	if err != nil {
 		return err
@@ -165,16 +171,6 @@ func run(ctx context.Context, args []string, profile, region string, noRollback,
 		return diagnose.NewDescriber(cfn, io, id, args[3]).WaitForGone(ctx)
 	case "status":
 		return status(ctx, deployed)
-	case "destroy":
-		id, err := deployed.StackID()
-		if err != nil {
-			return nil // nothing to delete
-		}
-		if _, err := cfn.DeleteStack(ctx, &cloudformation.DeleteStackInput{StackName: aws.String(id)}); err != nil {
-			return err
-		}
-		_, err = cfnstack.WaitForDelete(ctx, io, cfn, id, 0)
-		return err
 	}
 	return errors.New(usage)
 }

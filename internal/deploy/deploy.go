@@ -72,6 +72,12 @@
 //   - resources named to orphan on a stack that must be rolled back first are skipped when that rollback fails, where upstream ignores them (G.7-D5);
 //   - a stack that doesn't exist is reported as not rollbackable, where upstream fails (G.7-D6).
 //
+// # Destroy
+//
+// [Destroy] deletes one stack and waits for it, as upstream's destroyStack does (G.8): it looks the stack up itself, since nothing happens between the lookup and the deletion, and has no diagnoser, as upstream's has none.
+// The destroy action, which orders the stacks with I.1's work graph, resolves the roles and asks for confirmation, is toolkit's (G.8-D1).
+// Upstream's defect there that is fixed: only a deletion that fails is a deployment error, with upstream's message and code, where upstream wraps every error as one, so that a refused request, such as for a stack with termination protection, loses its cause, and a cancelled wait would be reported as a failed deletion (G.8-D3).
+//
 // # Outputs
 //
 // [OutputsFile] writes the outputs of the stacks a deployment deploys in the format of upstream's outputs file, which the CDK CLI, the integ-runner and scripts read, and [OutputsText] is the text of the message that lists them (G.11).
