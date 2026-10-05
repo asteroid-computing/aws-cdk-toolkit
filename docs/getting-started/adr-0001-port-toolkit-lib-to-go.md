@@ -121,6 +121,7 @@ Decided so far:
 - **Fixed, and worth knowing:**
   - The example permissions boundary that bootstrap creates is the bootstrap template's, which denies creating roles and users without the boundary; upstream's code creates one that denies nothing (E.2-D3, #39).
     Both tools reuse the policy when it exists and never rewrite it.
+  - Bootstrapping warns that a deployed permissions boundary is removed only when it is, because no boundary was given and the other parameters take the template's defaults; upstream warns of it whenever no boundary is given, though the parameter keeps its previous value (E.2-D2, as amended, #39).
   - A deployment executes the change set it prepared, by its ARN; upstream finds it again by name after approval, so it executes whatever another deployment of the stack has put there meanwhile (G.1-D6, #47).
   - Termination protection is set when the change set is executed; upstream sets it when the change set is created, which protects the empty stack of a new one, so that declining the deployment can't clean it up (G.1-D7, #47).
   - The 50 KiB limit on a template passed inline is measured in bytes, as CloudFormation measures it, not in UTF-16 code units, so a template with enough text outside ASCII is uploaded rather than rejected (F.3-D2, #44).

@@ -224,7 +224,8 @@ func Deploy(ctx context.Context, o DeployOptions) (Result, error) {
 		}
 		params["InputPermissionsBoundary"] = boundary
 	}
-	if currentBoundary != boundary {
+	// Without a boundary given, the deployed one is removed only when the other parameters take the template's defaults; otherwise it keeps its previous value, where upstream warns that it is removed either way.
+	if currentBoundary != boundary && (boundary != "" || o.ReplaceExisting) {
 		var err error
 		switch {
 		case currentBoundary == "":
@@ -315,7 +316,7 @@ func update(ctx context.Context, o DeployOptions, name string, info *ToolkitInfo
 		// A name of its own, so that bootstrapping several environments at once doesn't collide; a change set left for review keeps the default name, so that bootstrapping again replaces it.
 		changeSet.Name = "cdk-bootstrap-change-set-" + uuid.NewV4().String()
 	}
-	cs, err := deploy.Prepare(ctx, deploy.PrepareOptions{Target: target, Template: body, Parameters: values.API, Tags: o.Tags, ChangeSet: changeSet, NoExecute: o.NoExecute, Force: o.Force})
+	cs, err := deploy.Prepare(ctx, deploy.PrepareOptions{Target: target, StackInputs: deploy.StackInputs{Template: body, Parameters: values.API, Tags: o.Tags}, ChangeSet: changeSet, NoExecute: o.NoExecute, Force: o.Force})
 	if err != nil {
 		return Result{}, err
 	}

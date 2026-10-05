@@ -329,11 +329,21 @@ func TestDeployPermissionsBoundary(t *testing.T) {
 	})
 	runDeploy(t, "removing existing permissions boundary", func(t *testing.T, e *deployEnv) {
 		e.givenToolkitStack(existing("permissions-boundary-name"))
-		e.mustDeploy(t, nil)
+		e.mustDeploy(t, func(o *DeployOptions) { o.ReplaceExisting = true })
 		if !e.hasMessage(iohost.LevelWarn, "Removing existing permissions boundary permissions-boundary-name") {
 			t.Errorf("messages = %+v, want the removal warned of", e.rec.Messages())
 		}
-		// As upstream, the parameter isn't set, so the deployed boundary is in fact kept, whatever the warning says.
+		if got, ok := e.sent(t)["InputPermissionsBoundary"]; ok {
+			t.Errorf("InputPermissionsBoundary sent as %q, want the template's default", got)
+		}
+	})
+	runDeploy(t, "a boundary not given is kept, and no removal is warned of", func(t *testing.T, e *deployEnv) {
+		// Upstream warns that the boundary is removed, though the parameter keeps its previous value (E.2-D2, as amended).
+		e.givenToolkitStack(existing("permissions-boundary-name"))
+		e.mustDeploy(t, nil)
+		if e.hasMessage(iohost.LevelWarn, "permissions boundary") {
+			t.Errorf("messages = %+v, want no boundary warning", e.rec.Messages())
+		}
 		e.wantSent(t, map[string]string{"InputPermissionsBoundary": "<previous>"})
 	})
 	runDeploy(t, "adding permission boundary with path in policy name", func(t *testing.T, e *deployEnv) {
