@@ -354,6 +354,139 @@ func TestContinueUpdateRollback(t *testing.T) {
 	})
 }
 
+// The extensions G.7-D8 made, for rollback.
+func TestRollbackExtensions(t *testing.T) {
+	const failsRollback = `{"Resources":{"Res":{"Type":"Test::Fake::Resource","Properties":{"FailRollback":true}},"Bad":{"Type":"Test::Fake::Resource","Properties":{"Fail":true}}}}`
+	failedUpdate := func(t *testing.T, cfn *cloudformation.Client, template string) {
+		t.Helper()
+		if _, err := cfn.UpdateStack(t.Context(), &cloudformation.UpdateStackInput{StackName: aws.String("S"), TemplateBody: aws.String(template), DisableRollback: aws.Bool(true)}); err != nil {
+			t.Fatal(err)
+		}
+		flush()
+		wantStatus(t, cfn, "S", types.StackStatusUpdateFailed)
+	}
+	resourceStatuses := func(t *testing.T, cfn *cloudformation.Client) []string {
+		var out []string
+		for _, e := range stackEvents(t, cfn, &cloudformation.DescribeStackEventsInput{StackName: aws.String("S")}).StackEvents {
+			if aws.ToString(e.LogicalResourceId) != "S" {
+				out = append(out, aws.ToString(e.LogicalResourceId)+" "+string(e.ResourceStatus))
+			}
+		}
+		return out
+	}
+	t.Run("RollbackStack from CREATE_FAILED deletes what the creation made", func(t *testing.T) {
+		run(t, func(t *testing.T, m *awsfake.CloudFormation, cfn *cloudformation.Client) {
+			if _, err := cfn.CreateStack(t.Context(), &cloudformation.CreateStackInput{StackName: aws.String("S"), TemplateBody: aws.String(templateWithFailingResource), DisableRollback: aws.Bool(true)}); err != nil {
+				t.Fatal(err)
+			}
+			flush()
+			out, err := cfn.RollbackStack(t.Context(), &cloudformation.RollbackStackInput{StackName: aws.String("S")})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if aws.ToString(out.StackId) == "" || aws.ToString(out.OperationId) == "" {
+				t.Errorf("RollbackStack() = %+v, want the stack's and the operation's IDs", out)
+			}
+			wantStatus(t, cfn, "S", types.StackStatusRollbackInProgress)
+			flush()
+			wantStatus(t, cfn, "S", types.StackStatusRollbackComplete)
+			if got := resourceStatuses(t, cfn); got[0] != "Good DELETE_COMPLETE" {
+				t.Errorf("resource events = %v, want Good deleted last", got)
+			}
+		})
+	})
+	t.Run("RollbackStack from UPDATE_FAILED restores the stack", func(t *testing.T) {
+		run(t, func(t *testing.T, m *awsfake.CloudFormation, cfn *cloudformation.Client) {
+			createStack(t, cfn, "S", templateWithResource)
+			failedUpdate(t, cfn, templateWithFailingResource)
+			if _, err := cfn.RollbackStack(t.Context(), &cloudformation.RollbackStackInput{StackName: aws.String("S")}); err != nil {
+				t.Fatal(err)
+			}
+			flush()
+			wantStatus(t, cfn, "S", types.StackStatusUpdateRollbackComplete)
+			if got := getTemplate(t, cfn, &cloudformation.GetTemplateInput{StackName: aws.String("S")}); got != templateWithResource {
+				t.Errorf("template = %s, want %s", got, templateWithResource)
+			}
+		})
+	})
+	t.Run("a failed change set execution with rollback disabled keeps what it rolls back to", func(t *testing.T) {
+		run(t, func(t *testing.T, m *awsfake.CloudFormation, cfn *cloudformation.Client) {
+			createStack(t, cfn, "S", templateWithResource)
+			createChangeSet(t, cfn, &cloudformation.CreateChangeSetInput{StackName: aws.String("S"), ChangeSetName: aws.String("CS"), TemplateBody: aws.String(templateWithFailingResource)})
+			flush()
+			executeChangeSet(t, cfn, &cloudformation.ExecuteChangeSetInput{StackName: aws.String("S"), ChangeSetName: aws.String("CS"), DisableRollback: aws.Bool(true)})
+			flush()
+			wantStatus(t, cfn, "S", types.StackStatusUpdateFailed)
+			if _, err := cfn.RollbackStack(t.Context(), &cloudformation.RollbackStackInput{StackName: aws.String("S")}); err != nil {
+				t.Fatal(err)
+			}
+			flush()
+			if got := getTemplate(t, cfn, &cloudformation.GetTemplateInput{StackName: aws.String("S")}); got != templateWithResource {
+				t.Errorf("template = %s, want the one before the change set, %s", got, templateWithResource)
+			}
+		})
+	})
+	t.Run("RollbackStack refuses any other status", func(t *testing.T) {
+		run(t, func(t *testing.T, m *awsfake.CloudFormation, cfn *cloudformation.Client) {
+			createStack(t, cfn, "S", templateWithResource)
+			_, err := cfn.RollbackStack(t.Context(), &cloudformation.RollbackStackInput{StackName: aws.String("S")})
+			wantAPIError(t, err, "ValidationError", "can not be rolled back")
+		})
+	})
+	t.Run("a resource that fails rollback fails the automatic rollback", func(t *testing.T) {
+		run(t, func(t *testing.T, m *awsfake.CloudFormation, cfn *cloudformation.Client) {
+			createStack(t, cfn, "S", templateWithResource)
+			if _, err := cfn.UpdateStack(t.Context(), &cloudformation.UpdateStackInput{StackName: aws.String("S"), TemplateBody: aws.String(failsRollback)}); err != nil {
+				t.Fatal(err)
+			}
+			flush()
+			flush()
+			wantStatus(t, cfn, "S", types.StackStatusUpdateRollbackFailed)
+			if got := resourceStatuses(t, cfn); got[0] != "Res UPDATE_FAILED" {
+				t.Errorf("resource events = %v, want Res's rollback failed", got)
+			}
+		})
+	})
+	t.Run("ContinueUpdateRollback fails again unless the resource is skipped", func(t *testing.T) {
+		run(t, func(t *testing.T, m *awsfake.CloudFormation, cfn *cloudformation.Client) {
+			createStack(t, cfn, "S", templateWithResource)
+			failedUpdate(t, cfn, failsRollback)
+			if _, err := cfn.RollbackStack(t.Context(), &cloudformation.RollbackStackInput{StackName: aws.String("S")}); err != nil {
+				t.Fatal(err)
+			}
+			flush()
+			wantStatus(t, cfn, "S", types.StackStatusUpdateRollbackFailed)
+			if _, err := cfn.ContinueUpdateRollback(t.Context(), &cloudformation.ContinueUpdateRollbackInput{StackName: aws.String("S")}); err != nil {
+				t.Fatal(err)
+			}
+			flush()
+			wantStatus(t, cfn, "S", types.StackStatusUpdateRollbackFailed)
+			_, err := cfn.ContinueUpdateRollback(t.Context(), &cloudformation.ContinueUpdateRollbackInput{StackName: aws.String("S"), ResourcesToSkip: []string{"Other"}})
+			wantAPIError(t, err, "ValidationError", "can not be skipped")
+			if _, err := cfn.ContinueUpdateRollback(t.Context(), &cloudformation.ContinueUpdateRollbackInput{StackName: aws.String("S"), ResourcesToSkip: []string{"Res", "Nested-Stack.Inner"}}); err != nil {
+				t.Fatalf("ContinueUpdateRollback() skipping the failed and a nested resource = %v", err)
+			}
+			flush()
+			wantStatus(t, cfn, "S", types.StackStatusUpdateRollbackComplete)
+			if got := getTemplate(t, cfn, &cloudformation.GetTemplateInput{StackName: aws.String("S")}); got != templateWithResource {
+				t.Errorf("template = %s, want %s", got, templateWithResource)
+			}
+		})
+	})
+	t.Run("a creation whose rollback fails ends ROLLBACK_FAILED", func(t *testing.T) {
+		run(t, func(t *testing.T, m *awsfake.CloudFormation, cfn *cloudformation.Client) {
+			if _, err := cfn.CreateStack(t.Context(), &cloudformation.CreateStackInput{StackName: aws.String("S"), TemplateBody: aws.String(failsRollback)}); err != nil {
+				t.Fatal(err)
+			}
+			flush()
+			wantStatus(t, cfn, "S", types.StackStatusRollbackFailed)
+			if got := resourceStatuses(t, cfn); got[0] != "Res DELETE_FAILED" {
+				t.Errorf("resource events = %v, want Res's deletion failed", got)
+			}
+		})
+	})
+}
+
 func TestCreateChangeSet(t *testing.T) {
 	t.Run("CREATE type creates stack in REVIEW_IN_PROGRESS", func(t *testing.T) {
 		run(t, func(t *testing.T, m *awsfake.CloudFormation, cfn *cloudformation.Client) {

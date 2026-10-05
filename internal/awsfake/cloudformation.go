@@ -35,10 +35,13 @@ import (
 //     All succeeding is CREATE_COMPLETE; a failure is CREATE_FAILED with DisableRollback, or else ROLLBACK_IN_PROGRESS, a DELETE_COMPLETE event for each created resource in reverse order, and ROLLBACK_COMPLETE, in the same step.
 //     It fails with AlreadyExistsException when a stack of that name exists, other than a deleted one.
 //   - UpdateStack: the stack must exist and not be *_IN_PROGRESS, nor CREATE_FAILED or UPDATE_FAILED without DisableRollback, which CloudFormation updates only with rollback disabled; when the template, parameters and tags are unchanged, it fails with ValidationError "No updates are to be performed.", and a template URL, which the model can't read, counts as a change.
-//     UPDATE_IN_PROGRESS; after the delay, UPDATE_COMPLETE with the new template, parameters, tags, capabilities and role, or on failure UPDATE_FAILED with DisableRollback, or else UPDATE_ROLLBACK_IN_PROGRESS and, after a further delay, UPDATE_ROLLBACK_COMPLETE.
+//     UPDATE_IN_PROGRESS; after the delay, UPDATE_COMPLETE with the new template, parameters, tags, capabilities and role, or on failure UPDATE_FAILED with DisableRollback, keeping the new template, parameters and tags, or else UPDATE_ROLLBACK_IN_PROGRESS and, after a further delay, UPDATE_ROLLBACK_COMPLETE.
 //     It emits stack events only.
 //   - DeleteStack: nothing for a stack that doesn't exist or is deleted; ValidationError when termination protection is on; DELETE_IN_PROGRESS, then DELETE_COMPLETE after the delay.
-//   - ContinueUpdateRollback: only from UPDATE_ROLLBACK_FAILED, else ValidationError; UPDATE_ROLLBACK_IN_PROGRESS, then UPDATE_ROLLBACK_COMPLETE.
+//   - RollbackStack: only from CREATE_FAILED or UPDATE_FAILED, else ValidationError; ROLLBACK_IN_PROGRESS, a DELETE_COMPLETE event for each resource the creation made, in reverse order, and ROLLBACK_COMPLETE, or UPDATE_ROLLBACK_IN_PROGRESS and UPDATE_ROLLBACK_COMPLETE, restoring the template, parameters, tags and capabilities from before the update; it returns the stack's ID and the operation's.
+//   - ContinueUpdateRollback: only from UPDATE_ROLLBACK_FAILED, else ValidationError; UPDATE_ROLLBACK_IN_PROGRESS, then UPDATE_ROLLBACK_COMPLETE, restoring the stack as RollbackStack does.
+//     ResourcesToSkip names resources that failed the last rollback, which then count as rolled back; any other is a ValidationError, except a nested stack's resource, named <stack name>.<logical ID>, which the model has no nested stacks to check.
+//   - A rollback fails, for a resource whose Properties have FailRollback: true: an automatic rollback, RollbackStack and ContinueUpdateRollback alike end UPDATE_ROLLBACK_FAILED, with an UPDATE_FAILED event for the resource, or, for a creation, ROLLBACK_FAILED, with a DELETE_FAILED event; ContinueUpdateRollback fails again unless the resource is skipped (G.7-D8).
 //   - UpdateTerminationProtection: sets it at once.
 //   - CreateChangeSet: type CREATE makes a REVIEW_IN_PROGRESS stack, or reuses one already in REVIEW_IN_PROGRESS, and fails with AlreadyExistsException for any other existing stack; type UPDATE, the default, needs the stack.
 //     A change set of the same name on the stack, whatever its status, is AlreadyExistsException.
@@ -123,6 +126,31 @@ type FakeStack struct {
 
 	// Events are the stack's events, newest first.
 	Events []types.StackEvent
+
+	// rollbackTo is what a stack paused in a failed update, or whose update rollback failed, rolls back to; created are the resources a stack paused in CREATE_FAILED created; and rollbackFailures are the resources its last rollback failed on.
+	rollbackTo       *stackState
+	created          []string
+	rollbackFailures []string
+}
+
+// stackState is what a rollback restores.
+type stackState struct {
+	template     *cfntemplate.Object
+	parameters   []types.Parameter
+	tags         []types.Tag
+	capabilities []string
+}
+
+func (st *FakeStack) state() *stackState {
+	return &stackState{st.Template, st.Parameters, st.Tags, st.Capabilities}
+}
+
+// restore puts back what the stack rolls back to, if it knows.
+func (st *FakeStack) restore() {
+	if s := st.rollbackTo; s != nil {
+		st.Template, st.Parameters, st.Tags, st.Capabilities = s.template, s.parameters, s.tags, s.capabilities
+	}
+	st.rollbackTo, st.rollbackFailures = nil, nil
 }
 
 // FakeChangeSet is a change set in the model.
@@ -168,7 +196,7 @@ var cloudFormationOps = []string{
 	"CreateStack", "UpdateStack", "DeleteStack", "DescribeStacks", "ListStacks", "DescribeStackEvents",
 	"CreateChangeSet", "DescribeChangeSet", "ExecuteChangeSet", "DeleteChangeSet",
 	"GetTemplate", "GetTemplateSummary", "ListChangeSets", "DescribeEvents",
-	"ContinueUpdateRollback", "UpdateTerminationProtection",
+	"ContinueUpdateRollback", "RollbackStack", "UpdateTerminationProtection",
 }
 
 // NewCloudFormation returns a model with opts, answering f's calls to the operations it covers.
@@ -212,6 +240,8 @@ func (m *CloudFormation) Serve(c Call) Response {
 		result, err = m.deleteStack(req)
 	case "ContinueUpdateRollback":
 		result, err = m.continueUpdateRollback(req)
+	case "RollbackStack":
+		result, err = m.rollbackStack(req)
 	case "UpdateTerminationProtection":
 		result, err = m.updateTerminationProtection(req)
 	case "CreateChangeSet":
@@ -549,14 +579,11 @@ func (m *CloudFormation) createStack(r cfnRequest) (any, *cfnError) {
 		case !failed:
 			m.transition(st, "CREATE_COMPLETE", "", op)
 		case disableRollback:
+			st.created = created
 			m.transition(st, "CREATE_FAILED", "Resource creation failed", op)
 		default:
 			m.transition(st, "ROLLBACK_IN_PROGRESS", "Resource creation failed", op)
-			resources := templateResources(tpl)
-			for _, id := range slices.Backward(created) {
-				m.addResourceEvent(st, id, resourceType(resources, id), "DELETE_COMPLETE", op)
-			}
-			m.transition(st, "ROLLBACK_COMPLETE", "", op)
+			m.rollBackCreation(st, tpl, created, op)
 		}
 	})
 	return &cloudformation.CreateStackOutput{StackId: aws.String(st.ID)}, nil
@@ -590,6 +617,7 @@ func (m *CloudFormation) updateStack(r cfnRequest) (any, *cfnError) {
 	st.LastUpdatedTime = new(time.Now())
 	m.addEvent(st, "UPDATE_IN_PROGRESS", "User Initiated", op)
 	caps, role := r.list("Capabilities"), r.Get("RoleARN")
+	before := st.state()
 	m.after(func() {
 		switch {
 		case !m.shouldFail(tpl):
@@ -608,10 +636,20 @@ func (m *CloudFormation) updateStack(r cfnRequest) (any, *cfnError) {
 			}
 			m.transition(st, "UPDATE_COMPLETE", "", op)
 		case disableRollback:
+			// The failed update's template stays, as ExecuteChangeSet's does, for a rollback to restore what was before.
+			st.rollbackTo = before
+			st.Template = tpl
+			if params != nil {
+				st.Parameters = params
+			}
+			if tags != nil {
+				st.Tags = tags
+			}
 			m.transition(st, "UPDATE_FAILED", "Resource update failed", op)
 		default:
+			st.rollbackTo = before
 			m.transition(st, "UPDATE_ROLLBACK_IN_PROGRESS", "Resource update failed", op)
-			m.after(func() { m.transition(st, "UPDATE_ROLLBACK_COMPLETE", "", op) })
+			m.after(func() { m.rollBackUpdate(st, tpl, nil, op) })
 		}
 	})
 	return &cloudformation.UpdateStackOutput{StackId: aws.String(st.ID)}, nil
@@ -643,11 +681,76 @@ func (m *CloudFormation) continueUpdateRollback(r cfnRequest) (any, *cfnError) {
 	if st.Status != "UPDATE_ROLLBACK_FAILED" {
 		return nil, validationError("Stack [%s] is in %s state and can not be continued", st.Name, st.Status)
 	}
+	skip := r.list("ResourcesToSkip")
+	for _, id := range skip {
+		if !strings.Contains(id, ".") && !slices.Contains(st.rollbackFailures, id) {
+			return nil, validationError("Resource [%s] can not be skipped: it is not one the last rollback of stack [%s] failed on", id, st.Name)
+		}
+	}
 	op := m.operationID()
+	tpl := st.Template
 	st.Status = "UPDATE_ROLLBACK_IN_PROGRESS"
 	m.addEvent(st, "UPDATE_ROLLBACK_IN_PROGRESS", "", op)
-	m.after(func() { m.transition(st, "UPDATE_ROLLBACK_COMPLETE", "", op) })
+	m.after(func() { m.rollBackUpdate(st, tpl, skip, op) })
 	return nil, nil
+}
+
+func (m *CloudFormation) rollbackStack(r cfnRequest) (any, *cfnError) {
+	st, err := m.requireStack(r.Get("StackName"))
+	if err != nil {
+		return nil, err
+	}
+	op := m.operationID()
+	switch st.Status {
+	case "CREATE_FAILED":
+		tpl, created := st.Template, st.created
+		m.transition(st, "ROLLBACK_IN_PROGRESS", "", op)
+		m.after(func() { m.rollBackCreation(st, tpl, created, op) })
+	case "UPDATE_FAILED":
+		tpl := st.Template
+		m.transition(st, "UPDATE_ROLLBACK_IN_PROGRESS", "", op)
+		m.after(func() { m.rollBackUpdate(st, tpl, nil, op) })
+	default:
+		return nil, validationError("Stack [%s] is in %s state and can not be rolled back", st.Name, st.Status)
+	}
+	return &cloudformation.RollbackStackOutput{StackId: aws.String(st.ID), OperationId: aws.String(op)}, nil
+}
+
+// rollBackCreation deletes, in reverse order, the resources of tpl that a failed creation created, ending ROLLBACK_COMPLETE, or ROLLBACK_FAILED at the first whose rollback fails.
+func (m *CloudFormation) rollBackCreation(st *FakeStack, tpl *cfntemplate.Object, created []string, op string) {
+	resources := templateResources(tpl)
+	for i, id := range slices.Backward(created) {
+		if rollbackFails(field(resources, id)) {
+			m.addResourceEvent(st, id, resourceType(resources, id), "DELETE_FAILED", op)
+			st.created, st.rollbackFailures = created[:i+1], []string{id}
+			m.transition(st, "ROLLBACK_FAILED", "The following resource(s) failed to delete: ["+id+"].", op)
+			return
+		}
+		m.addResourceEvent(st, id, resourceType(resources, id), "DELETE_COMPLETE", op)
+	}
+	st.created, st.rollbackFailures = nil, nil
+	m.transition(st, "ROLLBACK_COMPLETE", "", op)
+}
+
+// rollBackUpdate rolls back a failed update from tpl, ending UPDATE_ROLLBACK_COMPLETE with the stack restored, or UPDATE_ROLLBACK_FAILED when a resource of tpl whose rollback fails isn't among skip.
+func (m *CloudFormation) rollBackUpdate(st *FakeStack, tpl *cfntemplate.Object, skip []string, op string) {
+	resources := templateResources(tpl)
+	var failures []string
+	for _, id := range resources.Keys() {
+		if rollbackFails(field(resources, id)) && !slices.Contains(skip, id) {
+			failures = append(failures, id)
+		}
+	}
+	if len(failures) > 0 {
+		for _, id := range failures {
+			m.addResourceEvent(st, id, resourceType(resources, id), "UPDATE_FAILED", op)
+		}
+		st.rollbackFailures = failures
+		m.transition(st, "UPDATE_ROLLBACK_FAILED", "The following resource(s) failed to update: ["+strings.Join(failures, ", ")+"].", op)
+		return
+	}
+	st.restore()
+	m.transition(st, "UPDATE_ROLLBACK_COMPLETE", "", op)
 }
 
 func (m *CloudFormation) updateTerminationProtection(r cfnRequest) (any, *cfnError) {
@@ -826,15 +929,20 @@ func (m *CloudFormation) executeChangeSet(r cfnRequest) (any, *cfnError) {
 		case !m.shouldFail(exec.Template):
 			m.transition(st, complete, "", op)
 		case disableRollback:
+			if !create {
+				st.rollbackTo = previous.state()
+			}
 			m.transition(st, failed, "Resource operation failed", op)
 		default:
 			m.transition(st, rollback, "Resource operation failed", op)
 			m.after(func() {
-				if !create {
-					// A rolled-back update leaves the stack as it was, where upstream keeps the failed template (L.1-D5).
-					st.Template, st.Parameters, st.Tags, st.Capabilities = previous.Template, previous.Parameters, previous.Tags, previous.Capabilities
+				if create {
+					m.transition(st, rolledBack, "", op)
+					return
 				}
-				m.transition(st, rolledBack, "", op)
+				// A rolled-back update leaves the stack as it was, where upstream keeps the failed template (L.1-D5).
+				st.rollbackTo = previous.state()
+				m.rollBackUpdate(st, exec.Template, nil, op)
 			})
 		}
 	})
@@ -1159,6 +1267,16 @@ func (m *CloudFormation) forceFail() bool {
 		return true
 	}
 	return false
+}
+
+// rollbackFails reports whether a resource's Properties have FailRollback: true, which fails every rollback of it.
+func rollbackFails(resource any) bool {
+	r, _ := resource.(*cfntemplate.Object)
+	if r == nil {
+		return false
+	}
+	props, _ := field(r, "Properties").(*cfntemplate.Object)
+	return props != nil && field(props, "FailRollback") == true
 }
 
 func failing(resource any) bool {

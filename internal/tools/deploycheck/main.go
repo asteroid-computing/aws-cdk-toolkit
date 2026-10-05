@@ -1,14 +1,15 @@
-// Command deploycheck runs the toolkit's deployment steps against a real AWS account, one step per invocation, so that `./walle compare deploy` can interleave them with the CDK CLI's (G.1-D11, G.2-D6, G.6-D6).
+// Command deploycheck runs the toolkit's deployment steps against a real AWS account, one step per invocation, so that `./walle compare deploy` can interleave them with the CDK CLI's (G.1-D11, G.2-D6, G.6-D6, G.7-D8).
 //
 // Run it from the repository root, with credentials for the account to deploy to:
 //
-//	go run ./internal/tools/deploycheck [-profile name] [-region name] [-no-rollback] [-v] <command> <assembly dir> <stack> [change set]
+//	go run ./internal/tools/deploycheck [-profile name] [-region name] [-no-rollback] [-force] [-orphan ids] [-v] <command> <assembly dir> <stack> [change set]
 //
 // The commands are:
 //
 //   - prepare: create the named change set for the stack, and leave it for someone else to execute;
 //   - execute: execute the named change set, which someone else created, and wait for the deployment;
 //   - direct: deploy the stack directly, without a change set, and print what came of it as JSON: {"result": "deployed"}, "no-op" or "needs-rollback-first";
+//   - rollback: roll the stack back, with -force skipping the resources that fail a continued rollback, or -orphan the comma-separated logical IDs given, and print what came of it as JSON: {"result": "rolled-back"} or "not-rollbackable";
 //   - skip: print whether a deployment of the stack would be skipped, as JSON: {"skip": true} or false;
 //   - delete-change-set: delete the named change set, leaving the stack, as a REVIEW_IN_PROGRESS stack whose last change set goes is left;
 //   - status: print the stack's status and the logical IDs of its template's resources, as JSON;
@@ -24,6 +25,7 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	"strings"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/cloudformation"
@@ -39,12 +41,14 @@ import (
 	"github.com/asteroid-computing/aws-cdk-toolkit/iohost/console"
 )
 
-const usage = "usage: deploycheck [-profile name] [-region name] [-no-rollback] [-v] <prepare|execute|direct|skip|delete-change-set|status|destroy> <assembly dir> <stack> [change set]"
+const usage = "usage: deploycheck [-profile name] [-region name] [-no-rollback] [-v] <prepare|execute|direct|rollback|skip|delete-change-set|status|destroy> <assembly dir> <stack> [change set]"
 
 func main() {
 	profile := flag.String("profile", "", "AWS profile to use")
 	region := flag.String("region", "", "AWS region to use instead of the profile's")
 	noRollback := flag.Bool("no-rollback", false, "deploy with rollback disabled")
+	force := flag.Bool("force", false, "rollback: skip the resources that fail a continued rollback")
+	orphan := flag.String("orphan", "", "rollback: the comma-separated logical IDs of resources a continued rollback skips")
 	verbose := flag.Bool("v", false, "show debug messages")
 	flag.Parse()
 	args := flag.Args()
@@ -52,13 +56,17 @@ func main() {
 		fmt.Fprintln(os.Stderr, usage)
 		os.Exit(2)
 	}
-	if err := run(context.Background(), args, *profile, *region, *noRollback, *verbose); err != nil {
+	var orphans []string
+	if *orphan != "" {
+		orphans = strings.Split(*orphan, ",")
+	}
+	if err := run(context.Background(), args, *profile, *region, *noRollback, *verbose, deploy.RollbackStackOptions{OrphanFailedResources: *force, OrphanLogicalIDs: orphans}); err != nil {
 		fmt.Fprintln(os.Stderr, "deploycheck:", err)
 		os.Exit(1)
 	}
 }
 
-func run(ctx context.Context, args []string, profile, region string, noRollback, verbose bool) error {
+func run(ctx context.Context, args []string, profile, region string, noRollback, verbose bool, rollback deploy.RollbackStackOptions) error {
 	command, dir, name := args[0], args[1], args[2]
 	host := console.Default()
 	if verbose {
@@ -128,6 +136,22 @@ func run(ctx context.Context, args []string, profile, region string, noRollback,
 		return nil
 	case "direct":
 		return direct(ctx, io, target, stack, env)
+	case "rollback":
+		rollback.CFN, rollback.IO, rollback.StackName, rollback.Artifact = cfn, io, name, stack
+		r, err := deploy.RollbackStack(ctx, rollback)
+		if err != nil {
+			return err
+		}
+		result := "rolled-back"
+		if r.NotRollbackable {
+			result = "not-rollbackable"
+		}
+		b, err := json.Marshal(map[string]string{"result": result})
+		if err != nil {
+			return err
+		}
+		fmt.Println(string(b))
+		return nil
 	case "skip":
 		return skip(ctx, io, target, stack)
 	case "delete-change-set":

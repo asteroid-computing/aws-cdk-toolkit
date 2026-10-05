@@ -13,15 +13,18 @@ import (
 	"github.com/asteroid-computing/aws-cdk-toolkit/cmd/walle/internal/upstream"
 )
 
-// compareDeployCmd checks the toolkit's deployments against a real account, beside the CLI's: G.1's interoperability check, which replaces its sandbox suite (G.1-D11), and G.2's checks of direct deployment (G.2-D6).
+// compareDeployCmd checks the toolkit's deployments against a real account, beside the CLI's: G.1's interoperability check, which replaces its sandbox suite (G.1-D11), G.2's checks of direct deployment (G.2-D6), and G.7's of rollback (G.7-D8).
 //
 // First the toolkit prepares a change set that creates a stack and the CLI executes it, with --method=execute-change-set; then the CLI prepares one that updates it, with --method=prepare-change-set, and the toolkit executes it.
 // The toolkit must then find the stack unchanged, and skip deploying it again, reading the template CloudFormation holds (G.6-D6).
 //
 // Then a second stack is deployed directly: an empty REVIEW_IN_PROGRESS stack, which the CLI's direct deployment fails on, is replaced (G.2-D3); the stack is created, redeployed as a no-op, and updated; an update that fails with rollback disabled leaves it UPDATE_FAILED, which the CLI's direct deployment, with rollback, fails on, and the toolkit's says needs a rollback first (G.2-D2); and an update with rollback disabled then deploys.
 //
+// Then the toolkit rolls back: the second stack, paused in UPDATE_FAILED again, is rolled back, and a second rollback finds nothing to do; and a third stack is put in UPDATE_ROLLBACK_FAILED on purpose, by a custom resource whose handler fails the rollback's update, which a plain rollback can't recover and a forced one does, skipping it.
+// On that stack it also reports, without judging, whether CloudFormation creates a change set for a stack in UPDATE_ROLLBACK_FAILED, the question open on #47.
+//
 // After each step, the stack must be in the status the deployment leaves it in, with the resources its template declares.
-// The stacks are named walle-compare-deploy-<random> and walle-compare-direct-<random>, hold only wait conditions and their handles, which cost nothing, and are deleted at the end, whatever happened.
+// The stacks are named walle-compare-deploy-<random>, walle-compare-direct-<random> and walle-compare-rollback-<random>; the first two hold only wait conditions and their handles, the third a Lambda function, its role, which has no permissions, and the custom resource, all of which cost nothing at rest; and they are deleted at the end, whatever happened.
 type compareDeployCmd struct {
 	Profile string `help:"AWS profile to use; empty means the default credentials, which may come from instance metadata."`
 	Region  string `help:"AWS region to use; empty means AWS_REGION or AWS_DEFAULT_REGION, one of which must then be set."`
@@ -45,6 +48,7 @@ func (c *compareDeployCmd) Run(r *repo) (err error) {
 	rand.Read(suffix)
 	stack := "walle-compare-deploy-" + hex.EncodeToString(suffix)
 	directStack := "walle-compare-direct-" + hex.EncodeToString(suffix)
+	rollbackStack := "walle-compare-rollback-" + hex.EncodeToString(suffix)
 
 	deploycheck := func(args ...string) (string, error) {
 		flags := []string{"run", "./internal/tools/deploycheck", "-region", region}
@@ -72,6 +76,7 @@ func (c *compareDeployCmd) Run(r *repo) (err error) {
 		fmt.Fprintln(os.Stderr, "==> cdk failed, as it should")
 		return nil
 	}
+	// want checks that stack is in status, with the resources its template declares, or, given none, checks only its status.
 	want := func(dir, stack, status string, resources ...string) error {
 		out, err := deploycheck("status", dir, stack)
 		if err != nil {
@@ -84,7 +89,7 @@ func (c *compareDeployCmd) Run(r *repo) (err error) {
 		if err := json.Unmarshal([]byte(out), &got); err != nil {
 			return fmt.Errorf("deploycheck status: %w", err)
 		}
-		if got.Status != status || !slices.Equal(got.Resources, resources) {
+		if got.Status != status || (resources != nil && !slices.Equal(got.Resources, resources)) {
 			return fmt.Errorf("stack %s is %s with resources %q, want %s with %q", stack, got.Status, got.Resources, status, resources)
 		}
 		return nil
@@ -102,8 +107,12 @@ func (c *compareDeployCmd) Run(r *repo) (err error) {
 	if err != nil {
 		return err
 	}
+	rollbackFirst, err := writeDeployTemplate(work, "rollback-first", rollbackStack, customResourceTemplate(false))
+	if err != nil {
+		return err
+	}
 	// Each stack is deleted through an assembly that holds it, since deploycheck finds a stack by name in its assembly.
-	for s, dir := range map[string]string{stack: first, directStack: directFirst} {
+	for s, dir := range map[string]string{stack: first, directStack: directFirst, rollbackStack: rollbackFirst} {
 		defer func() {
 			fmt.Fprintf(os.Stderr, "==> deleting stack %s\n", s)
 			if _, derr := deploycheck("destroy", dir, s); derr != nil {
@@ -152,7 +161,146 @@ func (c *compareDeployCmd) Run(r *repo) (err error) {
 		return err
 	}
 	fmt.Fprintln(os.Stderr, "walle: direct deployments behave as G.2 says")
+
+	if err := c.rollback(work, directStack, rollbackStack, rollbackFirst, deploycheck, want); err != nil {
+		return err
+	}
+	fmt.Fprintln(os.Stderr, "walle: rollbacks behave as G.7 says")
 	return nil
+}
+
+// rollback runs the rollback steps (G.7-D8): on stack, left UPDATE_COMPLETE with the resources First and Second by the direct steps, and on custom, a new stack whose assembly is customFirst.
+func (c *compareDeployCmd) rollback(work, stack, custom, customFirst string, deploycheck func(...string) (string, error), want func(string, string, string, ...string) error) error {
+	// result runs a deploycheck command that prints {"result": ...} on dir and stack, with flags, and returns the result.
+	result := func(command, dir, stack string, flags ...string) (string, error) {
+		out, err := deploycheck(append(flags, command, dir, stack)...)
+		if err != nil {
+			return "", err
+		}
+		var got struct {
+			Result string `json:"result"`
+		}
+		if err := json.Unmarshal([]byte(out), &got); err != nil {
+			return "", fmt.Errorf("deploycheck %s: %w", command, err)
+		}
+		return got.Result, nil
+	}
+	wantResult := func(want, command, dir, stack string, flags ...string) error {
+		got, err := result(command, dir, stack, flags...)
+		if err != nil {
+			return err
+		}
+		if got != want {
+			return fmt.Errorf("deploycheck %v %s of %s was %s, want %s", flags, command, stack, got, want)
+		}
+		return nil
+	}
+
+	fmt.Fprintln(os.Stderr, "==> rolling back a stack paused in UPDATE_FAILED")
+	second, err := writeDeployAssembly(work, "rollback-second", stack, "First", "Second")
+	if err != nil {
+		return err
+	}
+	failing, err := writeDeployTemplate(work, "rollback-failing", stack, map[string]any{
+		"First":  map[string]any{"Type": "AWS::CloudFormation::WaitConditionHandle"},
+		"Second": map[string]any{"Type": "AWS::CloudFormation::WaitConditionHandle"},
+		"Wait":   map[string]any{"Type": "AWS::CloudFormation::WaitCondition", "Properties": map[string]any{"Handle": map[string]string{"Ref": "Second"}, "Timeout": "1"}},
+	})
+	if err != nil {
+		return err
+	}
+	if _, err := deploycheck("-no-rollback", "direct", failing, stack); err == nil {
+		return fmt.Errorf("direct deployment of %s's failing template succeeded, want it to fail", stack)
+	}
+	if err := wantResult("rolled-back", "rollback", second, stack); err != nil {
+		return err
+	}
+	if err := want(second, stack, "UPDATE_ROLLBACK_COMPLETE", "First", "Second"); err != nil {
+		return err
+	}
+	if err := wantResult("not-rollbackable", "rollback", second, stack); err != nil {
+		return err
+	}
+
+	fmt.Fprintln(os.Stderr, "==> recovering a stack from UPDATE_ROLLBACK_FAILED")
+	customSecond, err := writeDeployTemplate(work, "rollback-custom-second", custom, customResourceTemplate(true))
+	if err != nil {
+		return err
+	}
+	if err := wantResult("deployed", "direct", customFirst, custom); err != nil {
+		return err
+	}
+	// The update fails at the wait condition, and its rollback fails at the custom resource.
+	if _, err := deploycheck("direct", customSecond, custom); err == nil {
+		return fmt.Errorf("direct deployment of %s's second template succeeded, want it to fail", custom)
+	}
+	// Only the status: which template CloudFormation holds while a rollback is stuck isn't settled.
+	if err := want(customSecond, custom, "UPDATE_ROLLBACK_FAILED"); err != nil {
+		return err
+	}
+	// Reported, not judged: whether CloudFormation creates a change set for a stack in UPDATE_ROLLBACK_FAILED (#47).
+	// The probe's template differs from both versions, so that a change set created can't be empty, and any error is a refusal.
+	probeResources := customResourceTemplate(false)
+	probeResources["Probe"] = map[string]any{"Type": "AWS::CloudFormation::WaitConditionHandle"}
+	probe, err := writeDeployTemplate(work, "rollback-custom-probe", custom, probeResources)
+	if err != nil {
+		return err
+	}
+	if _, err := deploycheck("prepare", probe, custom, "walle-probe"); err != nil {
+		fmt.Fprintf(os.Stderr, "walle: report for #47: CloudFormation refused a change set on a stack in UPDATE_ROLLBACK_FAILED: %v\n", err)
+	} else {
+		fmt.Fprintln(os.Stderr, "walle: report for #47: CloudFormation created a change set on a stack in UPDATE_ROLLBACK_FAILED")
+		if _, err := deploycheck("delete-change-set", probe, custom, "walle-probe"); err != nil {
+			return err
+		}
+	}
+	if _, err := result("rollback", customFirst, custom); err == nil {
+		return fmt.Errorf("rollback of %s succeeded without skipping the custom resource, want it to fail", custom)
+	}
+	if err := want(customFirst, custom, "UPDATE_ROLLBACK_FAILED"); err != nil {
+		return err
+	}
+	if err := wantResult("rolled-back", "rollback", customFirst, custom, "-force"); err != nil {
+		return err
+	}
+	return want(customFirst, custom, "UPDATE_ROLLBACK_COMPLETE", "Custom", "Handler", "HandlerRole")
+}
+
+// customHandler is the inline Lambda handler of customResourceTemplate's custom resource: it fails an update whose new properties say FailOnUpdate "true", and answers everything else with success, always with one physical ID, so that no update replaces the resource.
+const customHandler = `import cfnresponse
+
+def handler(event, context):
+    props = event.get('ResourceProperties', {})
+    ok = not (event['RequestType'] == 'Update' and props.get('FailOnUpdate') == 'true')
+    cfnresponse.send(event, context, cfnresponse.SUCCESS if ok else cfnresponse.FAILED, {}, 'walle-custom')
+`
+
+// customResourceTemplate returns the resources of the stack that ends in UPDATE_ROLLBACK_FAILED: a custom resource whose handler fails an update to FailOnUpdate "true", which the first version has; the second has "false", so that its update succeeds, and a wait condition that fails after the custom resource is updated, so that the rollback updates it back to "true", which fails.
+func customResourceTemplate(second bool) map[string]any {
+	failOnUpdate := "true"
+	if second {
+		failOnUpdate = "false"
+	}
+	resources := map[string]any{
+		// No policies, so the function writes no logs and leaves nothing behind.
+		"HandlerRole": map[string]any{"Type": "AWS::IAM::Role", "Properties": map[string]any{"AssumeRolePolicyDocument": map[string]any{
+			"Version":   "2012-10-17",
+			"Statement": []any{map[string]any{"Effect": "Allow", "Principal": map[string]any{"Service": "lambda.amazonaws.com"}, "Action": "sts:AssumeRole"}},
+		}}},
+		"Handler": map[string]any{"Type": "AWS::Lambda::Function", "Properties": map[string]any{
+			"Runtime": "python3.12",
+			"Handler": "index.handler",
+			"Role":    map[string]any{"Fn::GetAtt": []string{"HandlerRole", "Arn"}},
+			"Timeout": 30,
+			"Code":    map[string]any{"ZipFile": customHandler},
+		}},
+		"Custom": map[string]any{"Type": "Custom::WalleRollback", "Properties": map[string]any{"ServiceToken": map[string]any{"Fn::GetAtt": []string{"Handler", "Arn"}}, "FailOnUpdate": failOnUpdate}},
+	}
+	if second {
+		resources["Handle"] = map[string]any{"Type": "AWS::CloudFormation::WaitConditionHandle"}
+		resources["Wait"] = map[string]any{"Type": "AWS::CloudFormation::WaitCondition", "DependsOn": "Custom", "Properties": map[string]any{"Handle": map[string]string{"Ref": "Handle"}, "Timeout": "1"}}
+	}
+	return resources
 }
 
 // direct runs the direct-deployment steps on stack (G.2-D6).
