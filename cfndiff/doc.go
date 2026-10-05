@@ -95,13 +95,20 @@
 // Kept as upstream's, as limitations: an inline security-group rule that doesn't render to an object, such as one inside an Fn::If, is dropped, and so is a conditional list of rules, and a conditional policy document yields no statements, since its text has no Statement; each is no change at all (J.4-D7).
 // A resource-policy target that isn't a string is held as its text, where upstream holds the value; IpProtocol is upper-cased by Go's simple case mapping, where JavaScript writes "ß" as "SS"; neither arises from a template CloudFormation accepts.
 //
+// # IAM and security-group defects fixed
+//
+// Two upstream defects in the extraction are fixed, each in one small function whose test shows what upstream gets wrong (#74):
+//
+//   - J.4-D6, sortRows: the tables' rows are sorted on their plain text, before anything colours them, so their order is the same with colour on or off: upstream's colour-off order.
+//     Upstream sorts its tables after colouring them, so with colour on every removal comes before every addition.
+//   - J.4-D7, broadens: a statement whose effect is unknown, such as one inside an Fn::If or one whose Effect is a Ref, broadens permissions whether it is added or removed; otherwise an addition broadens when it isn't negative, and a removal when it is.
+//     Upstream reads such a statement as negative unless it has a Not… target, so adding one doesn't broaden permissions and removing one does, and under the CLI's default approval level a deploy that adds one isn't stopped for approval.
+//     [Statement.IsNegative] is still upstream's answer.
+//
 // # IAM and security-group defects mirrored pending review
 //
-// Four upstream defects in the extraction are mirrored, each in one small function with its own test, until their fixes are reviewed:
+// Two upstream defects in the extraction are mirrored, each in small functions with their own tests, until their fixes are reviewed:
 //
-//   - J.4-D6, sortRows: upstream sorts its tables after colouring them, so with colour on every removal comes first; the rows here are in upstream's colour-off order, and J.5 sorts its coloured rows again to mirror colour on, or, with the fix, doesn't.
-//   - J.4-D7, isNegativeStatement: a statement whose effect is unknown is negative unless it has a Not… target, so adding one doesn't broaden permissions and removing one does.
-//     The proposed fix counts it as broadening either way.
 //   - J.4-D8, identityPolicyPrincipals: only Groups, Users and Roles name an identity policy's principals, so AWS::IAM::RolePolicy, UserPolicy and GroupPolicy yield no statements.
 //     The proposed fix also reads GroupName, UserName and RoleName.
 //   - J.4-D10, typeError, managedPolicyARNsEqual and conditionsEqual: where upstream's extraction throws a TypeError, [DiffTemplate] and [FullDiff] fail as upstream's diff does, returning no diff and an error with upstream's message, naming the resource and property being read; that covers an AWS::IAM::Policy with principals and no PolicyDocument, a resource policy whose policy is missing or null, a null statement, policy or inline rule, a number for a statement, a ManagedPolicyArns that renders to neither a string nor a list, Fn::GetAtt or Fn::Join of null, and Properties that render to null or undefined.

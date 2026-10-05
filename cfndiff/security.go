@@ -99,11 +99,10 @@ func difference[T interface{ Equal(T) bool }](xs, others []T) []T {
 	return r
 }
 
-// sortRows sorts a summary table's rows by their second cell, the resource or group, as JavaScript's < compares strings, then by then if it isn't nil, keeping the order of rows that tie, as upstream's tables sort.
+// sortRows sorts a summary table's rows on their plain text, by their second cell, the resource or group, as JavaScript's < compares strings, then by then if it isn't nil, keeping the order of rows that tie.
+// The rows are sorted before anything colours them, so the order is the same with colour on or off: upstream's order with colour off.
 //
-// J.4-D6: this mirrors upstream pending review, leaving to J.5 the order upstream gives with colour on.
-// Upstream colours each cell green or red before it sorts, so the sort compares the colour's escape code first: with colour on every removal comes before every addition, each group sorted by resource, and with colour off, which these rows are, additions and removals interleave by resource.
-// To mirror upstream with colour on, J.5 sorts the coloured rows again, stably, on their coloured second cell (and, for security groups, direction), which puts every row marked "-" first; the proposed fix is for J.5 to colour these rows without sorting them again, so the order is the same with colour on or off.
+// J.4-D6 fixes an upstream defect (#74): upstream colours each cell green or red before it sorts, so the sort compares the colour's escape code first, and with colour on every removal comes before every addition, each group sorted by resource, where with colour off additions and removals interleave by resource, as the code's comments mean them to.
 func sortRows(rows [][]string, then func(a, b []string) int) {
 	slices.SortStableFunc(rows, func(a, b []string) int {
 		if c := cfntemplate.CompareStrings(a[1], b[1]); c != 0 || then == nil {

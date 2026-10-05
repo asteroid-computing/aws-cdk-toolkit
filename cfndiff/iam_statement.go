@@ -196,16 +196,15 @@ func conditionsEqual(a, b *Statement) bool {
 }
 
 // IsNegative reports whether the statement narrows permissions rather than granting them: upstream's isNegativeStatement.
-// A statement is negative when any of its targets is a Not… one, inverted unless its effect is Allow.
+// A statement is negative when any of its targets is a Not… one, inverted unless its effect is Allow, so for a statement whose effect is unknown the answer means little; [IAMChanges.PermissionsBroadened] counts such a statement as broadening, added or removed (J.4-D7).
 func (s *Statement) IsNegative() bool {
 	return isNegativeStatement(s.Effect, s.Actions.Not || s.Principals.Not || s.Resources.Not)
 }
 
-// isNegativeStatement decides whether a statement is negative from its effect and whether any of its targets is a Not… one.
+// isNegativeStatement decides whether a statement is negative from its effect and whether any of its targets is a Not… one, as upstream's does.
 //
-// J.4-D7: this mirrors upstream pending review, inverting for every effect but Allow, so a statement whose effect is unknown, such as one inside an Fn::If or one whose Effect is a Ref, is negative unless it has a Not… target.
-// Adding such a statement then doesn't broaden permissions, and removing it does, though upstream's comment says the result is inverted only for Deny.
-// The proposed fix counts an unknown statement as broadening whether it is added or removed; it changes this function and [IAMChanges.PermissionsBroadened].
+// It inverts for every effect but Allow, so a statement whose effect is unknown, such as one inside an Fn::If or one whose Effect is a Ref, is negative unless it has a Not… target, though upstream's comment says the result is inverted only for Deny.
+// Nothing here reads that answer for an unknown effect: whether such a statement broadens permissions is decided by broadens (J.4-D7).
 func isNegativeStatement(effect Effect, notTarget bool) bool {
 	if effect == EffectAllow {
 		return notTarget

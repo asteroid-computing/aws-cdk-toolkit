@@ -40,19 +40,31 @@ func (c *IAMChanges) HasChanges() bool {
 	return c.Statements.HasChanges() || c.ManagedPolicies.HasChanges() || c.SSOPermissionSets.HasChanges() || c.SSOAssignments.HasChanges() || c.SSOInstanceACAConfigs.HasChanges()
 }
 
-// PermissionsBroadened reports whether the changes broaden permissions, as upstream's permissionsBroadened does: a statement that isn't negative was added, a negative one was removed (see [Statement.IsNegative]), or a managed policy or IAM Identity Center resource was added.
+// PermissionsBroadened reports whether the changes broaden permissions, as upstream's permissionsBroadened does: a statement that broadens them was added or removed (see broadens), or a managed policy or IAM Identity Center resource was added.
 func (c *IAMChanges) PermissionsBroadened() bool {
 	for _, s := range c.Statements.Additions {
-		if !s.IsNegative() {
+		if broadens(s, true) {
 			return true
 		}
 	}
 	for _, s := range c.Statements.Removals {
-		if s.IsNegative() {
+		if broadens(s, false) {
 			return true
 		}
 	}
 	return c.ManagedPolicies.HasAdditions() || c.SSOPermissionSets.HasAdditions() || c.SSOAssignments.HasAdditions() || c.SSOInstanceACAConfigs.HasAdditions()
+}
+
+// broadens reports whether adding a statement, or removing it, broadens permissions: an addition when the statement isn't negative, a removal when it is (see [Statement.IsNegative]), and either when its effect is unknown.
+//
+// J.4-D7 fixes an upstream defect (#74): upstream reads a statement whose effect is unknown, such as one inside an Fn::If or one whose Effect is a Ref, as negative unless it has a Not… target, so adding one doesn't broaden permissions and removing one does.
+// Under the CLI's default approval level, which stops only for a broadening change, a deploy that adds such a statement isn't stopped, though the statement shows in the security table.
+// Counting it as broadening either way never asks for approval less often than upstream does, and asks more often only for statements no one can classify.
+func broadens(s *Statement, added bool) bool {
+	if s.Effect == EffectUnknown {
+		return true
+	}
+	return s.IsNegative() != added
 }
 
 // SummarizeStatements returns the table of statement changes, as upstream's summarizeStatements does, without colour: a header, then a row for each addition, marked "+", and each removal, marked "-", sorted by resource (see sortRows, J.4-D6).

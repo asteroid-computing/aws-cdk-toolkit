@@ -87,8 +87,7 @@ func TestPermissionChangesReadBeforePropagation(t *testing.T) {
 	checkPermissions(t, d, false, false)
 }
 
-// Rows sort by their resource cell with colour off, so additions and removals interleave: upstream's order without colour (J.4-D6).
-// J.5 owns the order with colour on, where upstream puts every removal first.
+// Rows sort on their plain text by their resource cell, so additions and removals interleave: upstream's order without colour, which J.5 keeps with colour on, where upstream puts every removal first (J.4-D6).
 func TestSummaryRowsSortWithoutColour(t *testing.T) {
 	policy := func(buckets ...string) string {
 		var members []string
@@ -146,29 +145,39 @@ func TestSecurityGroupRowsSort(t *testing.T) {
 	})
 }
 
-// A statement whose effect is unknown is negative unless it has a Not… target, so adding one doesn't broaden permissions and removing one does (J.4-D7, mirrored pending review).
-func TestUnknownEffectMirrorsUpstream(t *testing.T) {
+// A statement whose effect is unknown broadens permissions whether it is added or removed (J.4-D7).
+// Upstream reads it as negative unless it has a Not… target, so adding one doesn't broaden permissions and removing one does: in the three cases below, upstream's permissionsBroadened is false, true and false.
+func TestUnknownEffectBroadens(t *testing.T) {
 	conditional := `{"Fn::If": ["C", {"Effect": "Allow", "Action": "s3:*", "Resource": "*"}, {"Ref": "AWS::NoValue"}]}`
 	refEffect := `{"Effect": {"Ref": "EffectParam"}, "Action": "s3:*", "Resource": "*"}`
-	checkPermissions(t, fullDiff(t, `{}`, userWithPolicy(conditional)), false, true)
+	checkPermissions(t, fullDiff(t, `{}`, userWithPolicy(conditional)), true, true)
 	checkPermissions(t, fullDiff(t, userWithPolicy(conditional), `{}`), true, true)
-	checkPermissions(t, fullDiff(t, `{}`, userWithPolicy(refEffect)), false, true)
+	checkPermissions(t, fullDiff(t, `{}`, userWithPolicy(refEffect)), true, true)
 
 	for _, tt := range []struct {
-		effect    Effect
-		notTarget bool
-		want      bool
+		effect          Effect
+		notTarget       bool
+		negative        bool // upstream's isNegativeStatement, which IsNegative keeps
+		added, removed  bool // whether adding or removing the statement broadens permissions
+		upstreamAdded   bool // upstream's answer for an addition, which differs for an unknown effect
+		upstreamRemoved bool // upstream's answer for a removal, which differs for an unknown effect
 	}{
-		{EffectAllow, false, false},
-		{EffectAllow, true, true},
-		{EffectDeny, false, true},
-		{EffectDeny, true, false},
-		// The rows the proposed fix changes: an unknown effect counts as broadening, added or removed.
-		{EffectUnknown, false, true},
-		{EffectUnknown, true, false},
+		{EffectAllow, false, false, true, false, true, false},
+		{EffectAllow, true, true, false, true, false, true},
+		{EffectDeny, false, true, false, true, false, true},
+		{EffectDeny, true, false, true, false, true, false},
+		{EffectUnknown, false, true, true, true, false, true},
+		{EffectUnknown, true, false, true, true, true, false},
 	} {
-		if got := isNegativeStatement(tt.effect, tt.notTarget); got != tt.want {
-			t.Errorf("isNegativeStatement(%s, %t) = %t, want %t", tt.effect, tt.notTarget, got, tt.want)
+		s := &Statement{Effect: tt.effect, Actions: Targets{Not: tt.notTarget}}
+		if got := isNegativeStatement(tt.effect, tt.notTarget); got != tt.negative || s.IsNegative() != tt.negative {
+			t.Errorf("isNegativeStatement(%s, %t) = %t, want upstream's %t", tt.effect, tt.notTarget, got, tt.negative)
+		}
+		if got := broadens(s, true); got != tt.added {
+			t.Errorf("broadens(%s, not target %t, added) = %t, want %t (upstream's: %t)", tt.effect, tt.notTarget, got, tt.added, tt.upstreamAdded)
+		}
+		if got := broadens(s, false); got != tt.removed {
+			t.Errorf("broadens(%s, not target %t, removed) = %t, want %t (upstream's: %t)", tt.effect, tt.notTarget, got, tt.removed, tt.upstreamRemoved)
 		}
 	}
 }
