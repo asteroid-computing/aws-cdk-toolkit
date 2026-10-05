@@ -38,4 +38,15 @@
 //
 // Deleting a stack whose creation failed still happens before approval, as upstream's does, since no change set can be created on it.
 // A replacement is looked for among the stack's own resources only, as upstream does: one inside a nested stack doesn't ask for a rollback first.
+//
+// # Outputs
+//
+// [OutputsFile] writes the outputs of the stacks a deployment deploys in the format of upstream's outputs file, which the CDK CLI, the integ-runner and scripts read, and [OutputsText] is the text of the message that lists them (G.11).
+// The format is upstream's: an object of CloudFormation stack names to objects of output keys to values, as JSON.stringify writes it with two-space indentation, and a final newline.
+// What changes is when the file is written, in what order, and what happens when it can't be; these fixes of upstream's defects take effect when K.3's deploy action wires the file in:
+//
+//   - the file is written once, when the deployment returns, however it returns, where upstream writes it after each stack that gets far enough, so that stacks finishing together write it at the same time, and a deployment that fails early leaves an earlier run's file (G.11-D3);
+//   - a file that can't be written doesn't hide the deployment's error: the two are joined, the deployment's first, where upstream's write error replaces it (G.11-D4);
+//   - stacks and their outputs are in the order of their names and keys, where upstream's are in the order the stacks finished, so the same deployment writes the same bytes (G.11-D5);
+//   - two selected stacks with one name fail the deployment before anything is deployed, when a file is asked for, where upstream writes the outputs of whichever finished last (G.11-D6).
 package deploy
