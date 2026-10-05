@@ -217,10 +217,11 @@
 //   - a failed step 3 leaves the resources in the stack, retained and decoupled; running the action again completes it, since its plan finds them, and step 1 finds nothing left to resolve;
 //   - a cancellation stops the action before the next step starts, with the stack as the last finished step left it.
 //
-// Four of upstream's behaviours are mirrored while their decisions wait for review:
+// It fixes an upstream defect, as the owner approved: a stack whose creation failed, ROLLBACK_COMPLETE or ROLLBACK_FAILED, is refused after the plan, before CDK_TOOLKIT_I8810 and before anything changes, since there is nothing to orphan, where upstream's first step deletes it and creates it afresh from the deployed template, as every deployment does (M.5-D4, #97).
+//
+// Three of upstream's behaviours are mirrored while their decisions wait for review:
 //
 //   - each step sends the parameters the app's template declares, keeping their deployed values, while it deploys the deployed template, so a parameter only the deployed template declares takes its default, and one only the app's declares makes CloudFormation reject the change set (M.5-D3);
-//   - a stack whose creation failed isn't refused: the first step deletes it and creates it afresh from the deployed template, as every deployment does (M.5-D4);
 //   - a resolved value written into an Fn::Sub string is read as a JavaScript replacement pattern, so "$&", "$$", "$`" and "$'" in it are substituted (M.5-D5);
 //   - a construct path names the resources below it, not one at the path itself, and paths that overlap list a resource once for each (M.5-D6).
 //

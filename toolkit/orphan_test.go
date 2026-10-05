@@ -1104,7 +1104,39 @@ func TestOrphanFailures(t *testing.T) {
 	})
 }
 
-// Upstream's behaviours that M.5-D3 to M.5-D6 would fix, which are mirrored pending review: these pin what upstream does.
+// A stack whose creation failed is refused after the plan, before CDK_TOOLKIT_I8810 and before anything changes, with a KindToolkit error with no Code, where upstream's first step deletes it and creates it afresh from the deployed template, orphaning new resources (M.5-D4).
+func TestOrphanRefusesFailedCreation(t *testing.T) {
+	for _, status := range []string{"ROLLBACK_COMPLETE", "ROLLBACK_FAILED"} {
+		t.Run(status, func(t *testing.T) {
+			e := newDeployEnv(t)
+			e.m.CreateStackSync(awsfake.StackSetup{Name: "TestStack", Status: status, TemplateBody: `{"Resources":{"MyTable":{"Type":"AWS::DynamoDB::Table"},"MyFunction":{"Type":"AWS::Lambda::Function","Properties":{"T":{"Ref":"MyTable"}}}}}`})
+			e.f.On("ListStackResources", awsfake.QueryResponse("ListStackResources", &cloudformation.ListStackResourcesOutput{StackResourceSummaries: []types.StackResourceSummary{
+				{LogicalResourceId: aws.String("MyTable"), PhysicalResourceId: aws.String("deleted-table"), ResourceType: aws.String("AWS::DynamoDB::Table"), ResourceStatus: types.ResourceStatusDeleteComplete, LastUpdatedTimestamp: aws.Time(testTime)},
+			}}))
+			res, err := e.orphanTable(t)
+			ce, ok := errors.AsType[*cdkerr.Error](err)
+			if want := "Stack TestStack failed creation and is in " + status + ": there is nothing to orphan"; res != nil || !ok || ce.Kind != cdkerr.KindToolkit || ce.Code != "" || ce.Error() != want {
+				t.Errorf("Orphan() = %+v, %#v; want a KindToolkit error with no Code: %s", res, err, want)
+			}
+			if r := e.rec.Requests(); len(r) != 0 {
+				t.Errorf("requests = %+v, want no CDK_TOOLKIT_I8810", r)
+			}
+			if e.hasMessage("", "Resources to orphan") {
+				t.Error("the plan was shown, want the refusal first")
+			}
+			for _, op := range []string{"CreateChangeSet", "ExecuteChangeSet", "DeleteStack", "CreateStack", "UpdateStack", "ListStackResources"} {
+				if n := len(e.f.CallsTo(op)); n != 0 {
+					t.Errorf("%s calls = %d, want 0", op, n)
+				}
+			}
+			if st, _ := e.m.Stack("TestStack"); st.Status != status {
+				t.Errorf("the stack is %s, want it left %s", st.Status, status)
+			}
+		})
+	}
+}
+
+// Upstream's behaviours that M.5-D3, M.5-D5 and M.5-D6 would fix, which are mirrored pending review: these pin what upstream does.
 func TestOrphanMirrorsUpstreamPendingReview(t *testing.T) {
 	t.Run("M.5-D3: the steps' parameters are the app's template's, so one only the deployed template declares takes its default", func(t *testing.T) {
 		e := newDeployEnv(t)
@@ -1124,25 +1156,6 @@ func TestOrphanMirrorsUpstreamPendingReview(t *testing.T) {
 		st, _ := e.m.Stack("TestStack")
 		if i := slices.IndexFunc(st.Parameters, func(p types.Parameter) bool { return aws.ToString(p.ParameterKey) == "Old" }); i < 0 || aws.ToString(st.Parameters[i].ParameterValue) != "default" {
 			t.Errorf("parameters %+v, want Old at its default", st.Parameters)
-		}
-	})
-	t.Run("M.5-D4: a stack whose creation failed is deleted and created afresh by the first step", func(t *testing.T) {
-		e := newDeployEnv(t)
-		e.m.CreateStackSync(awsfake.StackSetup{Name: "TestStack", Status: "ROLLBACK_COMPLETE", TemplateBody: `{"Resources":{"MyTable":{"Type":"AWS::DynamoDB::Table"},"MyFunction":{"Type":"AWS::Lambda::Function","Properties":{"T":{"Ref":"MyTable"}}}}}`})
-		e.f.On("ListStackResources", awsfake.QueryResponse("ListStackResources", &cloudformation.ListStackResourcesOutput{StackResourceSummaries: []types.StackResourceSummary{
-			{LogicalResourceId: aws.String("MyTable"), PhysicalResourceId: aws.String("deleted-table"), ResourceType: aws.String("AWS::DynamoDB::Table"), ResourceStatus: types.ResourceStatusDeleteComplete, LastUpdatedTimestamp: aws.Time(testTime)},
-		}}))
-		if _, err := e.orphanTable(t); err != nil {
-			t.Fatal(err)
-		}
-		deleted := e.opIndex("DeleteStack", anyCall)
-		if first := e.opIndex("CreateChangeSet", anyCall); deleted < 0 || deleted > first {
-			t.Errorf("DeleteStack at %d, the first change set at %d, want the stack deleted first", deleted, first)
-		}
-		step2 := e.step(t, 2)
-		awsfake.WantParams(t, step2.call, map[string]string{"ChangeSetType": "CREATE"})
-		if v := valueAt(step2.template, "Resources", "MyFunction", "Properties", "T"); v != "deleted-table" {
-			t.Errorf("MyFunction's T = %v, want the deleted table's physical ID", v)
 		}
 	})
 	t.Run("M.5-D5: a value with a replacement pattern is substituted in an Fn::Sub", func(t *testing.T) {

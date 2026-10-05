@@ -20,7 +20,6 @@ import (
 	"github.com/asteroid-computing/aws-cdk-toolkit/internal/cfnstack"
 	"github.com/asteroid-computing/aws-cdk-toolkit/internal/cfntemplate"
 	"github.com/asteroid-computing/aws-cdk-toolkit/internal/deploy"
-	"github.com/asteroid-computing/aws-cdk-toolkit/internal/iohelper"
 	"github.com/asteroid-computing/aws-cdk-toolkit/internal/orphan"
 	"github.com/asteroid-computing/aws-cdk-toolkit/iohost"
 )
@@ -65,6 +64,7 @@ type OrphanedResource struct {
 // Every stack is synthesized, and the stack is the one the paths are in, by the longest hierarchical ID that prefixes them.
 // The deployed template is read through the stack's lookup role, or, when that fails, with a warning, through its deploy role for reading (M.5-D8).
 // The resources are those whose construct paths are under the paths given and whose logical IDs the deployed template has; the plan lists them, and CDK_TOOLKIT_I8810 asks to go on, defaulting to yes; a decline fails with a [cdkerr.KindAborted] error with Code "OrphanAborted", before anything changes.
+// A stack whose creation failed is refused before the plan is shown, with a [cdkerr.KindToolkit] error with no Code, since there is nothing to orphan, where upstream deletes it and creates it afresh (M.5-D4).
 //
 // Then, as upstream's ResourceOrphaner executes the plan:
 //
@@ -117,12 +117,15 @@ func (t *Toolkit) Orphan(ctx context.Context, src Source, opts OrphanOptions) (*
 	d := &deployment{t: t, sv: sv, a: a.Assembly, opts: DeployOptions{RoleARN: opts.RoleARN}, stacks: []*cloudassembly.Stack{s}, access: access, registry: registry, steps: newAssetSteps(io, access, registry)}
 	o := &orphaning{d: d, s: s, local: local}
 
-	deployed, err := d.readCurrentTemplate(ctx, s)
+	stack, deployed, err := d.readCurrentTemplate(ctx, s)
 	if err != nil {
 		return nil, err
 	}
 	resources, err := orphan.Match(s, deployed, paths)
 	if err != nil {
+		return nil, err
+	}
+	if err := refuseFailedCreation(stack); err != nil {
 		return nil, err
 	}
 	res := &OrphanResult{StackName: s.StackName, ResourceMapping: map[string]map[string]string{}}
@@ -342,7 +345,7 @@ func (o *orphaning) deployStep(ctx context.Context, template *cfntemplate.Object
 		return nil, err
 	}
 	st := &stackDeployment{d: d, s: s, target: target}
-	deployed, err := stepLookup(ctx, st.target.cfn, io, s.StackName)
+	deployed, err := deploy.Lookup(ctx, st.target.cfn, io, s.StackName, 0)
 	if err != nil {
 		return nil, err
 	}
@@ -382,11 +385,14 @@ func (o *orphaning) deployStep(ctx context.Context, template *cfntemplate.Object
 	return st.execute(ctx, pass{cs: cs})
 }
 
-// stepLookup looks the stack up for a step, as every deployment does.
+// refuseFailedCreation fails with a [cdkerr.KindToolkit] error when stack's creation failed, ROLLBACK_COMPLETE or ROLLBACK_FAILED, since there is nothing to orphan.
 //
-// M.5-D4: mirrors upstream pending review: a stack whose creation failed, ROLLBACK_COMPLETE or ROLLBACK_FAILED, isn't refused, so the first step's lookup deletes it, as [deploy.Lookup] deletes one for every deployment, and the step creates it afresh from the deployed template, with new resources to orphan, while the originals are gone or untouched; the fix refuses such a stack after the plan, before CDK_TOOLKIT_I8810 and before anything changes.
-func stepLookup(ctx context.Context, cfn deploy.CloudFormation, io *iohelper.Helper, stackName string) (*cfnstack.Stack, error) {
-	return deploy.Lookup(ctx, cfn, io, stackName, 0)
+// The refusal comes after the plan, before CDK_TOOLKIT_I8810 and before anything changes, which fixes an upstream defect (M.5-D4, #97): upstream checks no status, so its first step's lookup deletes such a stack, as [deploy.Lookup] does for every deployment, and the step creates it afresh from the deployed template, with new resources to orphan, while the originals are gone or untouched.
+func refuseFailedCreation(stack *cfnstack.Stack) error {
+	if status := stack.Status(); status.IsCreationFailure() {
+		return &cdkerr.Error{Kind: cdkerr.KindToolkit, Msg: fmt.Sprintf("Stack %s failed creation and is in %s: there is nothing to orphan", stack.Name(), status.Name)}
+	}
+	return nil
 }
 
 // stepParameters returns the parameters a step sends, each keeping its deployed value.
@@ -396,20 +402,24 @@ func stepParameters(local *cfntemplate.Object, stackName string, deployed map[st
 	return deploy.StackParameters{}.Resolve(deploy.NewTemplateParameters(local), stackName, nil, deployed)
 }
 
-// readCurrentTemplate returns s's deployed template, empty when the stack doesn't exist, read through its lookup role, or through its deploy role when that fails, with a warning: upstream's Deployments.readCurrentTemplate (M.5-D8).
-func (d *deployment) readCurrentTemplate(ctx context.Context, s *cloudassembly.Stack) (*cfntemplate.Object, error) {
+// readCurrentTemplate returns the stack s deploys, as it is looked up, and its deployed template, empty when the stack doesn't exist, read through its lookup role, or through its deploy role when that fails, with a warning: upstream's Deployments.readCurrentTemplate (M.5-D8).
+func (d *deployment) readCurrentTemplate(ctx context.Context, s *cloudassembly.Stack) (*cfnstack.Stack, *cfntemplate.Object, error) {
 	if err := d.sv.io.Debugf(ctx, "Reading existing template for stack %s.", s.DisplayName); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	target, err := d.access.ForLookupBestEffort(ctx, s)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	stack, err := cfnstack.Lookup(ctx, cloudformation.NewFromConfig(target.Config, awsauth.CloudFormationOptions), s.StackName, false)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	return stack.Template(ctx)
+	template, err := stack.Template(ctx)
+	if err != nil {
+		return nil, nil, err
+	}
+	return stack, template, nil
 }
 
 // resourceIdentifierSummaries returns the import identifiers of the resource types of s's template: upstream's Deployments.resourceIdentifierSummaries, which G.13's import shares (M.5-D8).
