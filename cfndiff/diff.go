@@ -29,13 +29,16 @@ type Options struct {
 // It then diffs them as [DiffTemplate] does.
 // With [Options.ChangeSet], it overlays the change set on the diff, as the package documentation describes; otherwise, with [Options.Import], it marks every changed resource as an import.
 //
-// The overlay never fails: upstream's throws when the change set is overlaid on a resource that loses its Metadata, which is fixed here (see hiddenMetadata, J.3-D3).
-// The error is for the failures the IAM and security-group extraction (J.4) adds, where upstream's throws; so far it is always nil.
+// It fails only where upstream's throws, where [DiffTemplate] does.
+// The overlay never fails: upstream's also throws when the change set is overlaid on a resource that loses its Metadata, which is fixed here (see hiddenMetadata, J.3-D3).
 func FullDiff(current, new *Object, opts Options) (*TemplateDiff, error) {
 	current, new = cloneTemplate(current), cloneTemplate(new)
 	normalize(current)
 	normalize(new)
-	d := DiffTemplate(current, new)
+	d, err := DiffTemplate(current, new)
+	if err != nil {
+		return nil, err
+	}
 	switch {
 	case opts.ChangeSet != nil:
 		newOverlay(opts.ChangeSet).apply(d)
@@ -54,7 +57,10 @@ func FullDiff(current, new *Object, opts Options) (*TemplateDiff, error) {
 // The references followed are a {"Ref": id} and a one-member object whose key starts with "Fn::" and whose value is a list starting with id, such as Fn::GetAtt, or Fn::FindInMap with a mapping named like the resource; a reference inside another intrinsic function, such as Fn::Join, Fn::Sub or Fn::If, isn't followed.
 // Only a resource that will certainly be replaced is followed, not one that may be, and only the downstream properties whose impact is a replacement are reported.
 // The new value of such a property shows the replaced reference as {"Ref": "id (replaced)"}, or with "id(replaced)" in place of id in the list.
-func DiffTemplate(current, new *Object) *TemplateDiff {
+//
+// It reads the IAM and security-group changes from the changed resources before following replacements, as upstream does (J.4-D2).
+// It fails only where upstream's throws, when a changed resource holds a value upstream's reading of those changes throws a TypeError on, such as a null statement; the error names the resource (see typeError, J.4-D10).
+func DiffTemplate(current, new *Object) (*TemplateDiff, error) {
 	if current == nil {
 		current = &Object{}
 	}
@@ -62,6 +68,9 @@ func DiffTemplate(current, new *Object) *TemplateDiff {
 		new = &Object{}
 	}
 	d := calculateTemplateDiff(current, new)
+	if err := d.setPermissionChanges(); err != nil {
+		return nil, err
+	}
 
 	rewritten := cfntemplate.Clone(new).(*Object)
 	var replaced *TemplateDiff
@@ -88,7 +97,7 @@ func DiffTemplate(current, new *Object) *TemplateDiff {
 			}
 		}
 	}
-	return d
+	return d, nil
 }
 
 func isReplacement(i ResourceImpact) bool {

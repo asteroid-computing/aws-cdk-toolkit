@@ -309,7 +309,7 @@ func TestDependsOnShownSorted(t *testing.T) {
 func TestDiffTemplateDoesNotNormalize(t *testing.T) {
 	src := `{"Metadata": {"M": {"DependsOn": "A"}}, "Resources": {"B": {"Type": "AWS::S3::Bucket", "DependsOn": "A", "Properties": {"X": {"DependsOn": "A"}, "Y": {"Fn::GetAtt": "R.Arn"}}}}}`
 	a := template(t, src)
-	d := DiffTemplate(a, template(t, src))
+	d := templateDiff(t, a, template(t, src))
 	if got := names(d.Metadata.Changes()); !slices.Equal(got, []string{"M"}) {
 		t.Errorf("changed metadata = %q, want M", got)
 	}
@@ -320,7 +320,7 @@ func TestDiffTemplateDoesNotNormalize(t *testing.T) {
 	if got := names(b.Other.Changes()); len(got) != 0 {
 		t.Errorf("changed other keys = %q, want none", got)
 	}
-	if !DiffTemplate(a, a).IsEmpty() {
+	if !templateDiff(t, a, a).IsEmpty() {
 		t.Error("a template diffed against itself has differences")
 	}
 	if !diffTemplates(t, a, template(t, src), Options{}).IsEmpty() {
@@ -497,7 +497,7 @@ func TestPrototypeKeys(t *testing.T) {
 func TestNilTemplates(t *testing.T) {
 	tmpl := template(t, `{"Resources": {"Q": {"Type": "AWS::SQS::Queue"}}}`)
 	checkImpact(t, "added", resource(t, diffTemplates(t, nil, tmpl, Options{}), "Q").ChangeImpact(), WillCreate)
-	checkImpact(t, "removed", resource(t, DiffTemplate(tmpl, nil), "Q").ChangeImpact(), WillDestroy)
+	checkImpact(t, "removed", resource(t, templateDiff(t, tmpl, nil), "Q").ChangeImpact(), WillDestroy)
 	if !diffTemplates(t, nil, nil, Options{}).IsEmpty() {
 		t.Error("two nil templates differ")
 	}

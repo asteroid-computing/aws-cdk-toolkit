@@ -333,6 +333,11 @@ type TemplateDiff struct {
 
 	// Resources holds each resource's difference by logical ID.
 	Resources *Collection[*ResourceDifference]
+
+	// IAM and SecurityGroups are the changes to IAM statements, managed policies and IAM Identity Center resources, and to security-group rules, read from the changed resources when the templates are diffed, as upstream's TemplateDiff constructor reads them (J.4-D2).
+	// A change-set overlay, or filtering Resources afterwards, leaves them as they are.
+	IAM            IAMChanges
+	SecurityGroups SecurityGroupChanges
 }
 
 // DifferenceCount returns the number of differences: one for each of AWSTemplateFormatVersion, Description and Transform that is set, and each collection's changes.

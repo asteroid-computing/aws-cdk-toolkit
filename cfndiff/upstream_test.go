@@ -32,6 +32,16 @@ func diffTemplates(t testing.TB, current, new *Object, opts Options) *TemplateDi
 	return d
 }
 
+// templateDiff returns DiffTemplate of two templates, failing the test if it fails.
+func templateDiff(t testing.TB, current, new *Object) *TemplateDiff {
+	t.Helper()
+	d, err := DiffTemplate(current, new)
+	if err != nil {
+		t.Fatalf("DiffTemplate: %v", err)
+	}
+	return d
+}
+
 // fullDiff returns FullDiff of two templates written as JSON, without a change set.
 func fullDiff(t testing.TB, current, new string) *TemplateDiff {
 	t.Helper()
