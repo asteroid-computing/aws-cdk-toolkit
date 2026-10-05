@@ -1,6 +1,6 @@
 // Package toolkit synthesizes, diffs, deploys and destroys AWS CDK apps: a Go port of @aws-cdk/toolkit-lib.
 //
-// The package is being built: [Toolkit.Synth], [Toolkit.List], [Toolkit.Bootstrap], [Toolkit.Deploy], [Toolkit.Rollback], [Toolkit.Destroy], [Toolkit.Drift] and [Toolkit.PublishAssets] are its first actions.
+// The package is being built: [Toolkit.Synth], [Toolkit.List], [Toolkit.Bootstrap], [Toolkit.Deploy], [Toolkit.Rollback], [Toolkit.Destroy], [Toolkit.Drift], [Toolkit.PublishAssets] and [Toolkit.Validate] are its first actions.
 // Its design, and how it maps upstream's TypeScript API into Go, are recorded in docs/getting-started/adr-0001-port-toolkit-lib-to-go.md.
 //
 // # Toolkit
@@ -187,4 +187,21 @@
 //   - a failure returns the assets published until then beside every asset's error, where upstream rejects with the last error only and returns none (H.5-D4);
 //   - leaving out the destinations that have their assets already follows each environment's cross-account rule, read from its toolkit stack, so that an object in another account's bucket isn't taken as published where that is forbidden, where upstream's check reads no rule and takes it as published (H.2-D5);
 //   - an asset's span ends when its build or publish fails, where upstream's is left open (K.3-D10).
+//
+// # Validate
+//
+// [Toolkit.Validate] returns the selected stacks' validation report, as cdk validate does: the app's own report and the stacks' annotations, which synth and deploy enforce, here returned rather than failing the action, and, unless [ValidateOptions] says Offline, CloudFormation's early validation of each stack.
+// The zero options validate online, as upstream's default does, so Validate with no options reaches AWS, and creates and deletes a change set in every selected stack's account, through its deploy role (M.10-D1).
+// An app writes its validation report despite errors only when it is synthesized with the context value @aws-cdk/core:failSynthOnValidationErrors false, which the CLI sets for cdk validate and a caller sets in its source's context.
+//
+// Online validation creates a change set for each stack, publishing its template first, as deploy does (M.10-D5); it never executes the change set, and deletes it again, with the stack it created, as upstream's validation does, keeping a stack that existed before in any state (M.10-D3).
+// The change set's preparation is shared with the diff's change set to come, J.6 (M.10-D2).
+// An error in one stack's online validation is a warning, CDK_TOOLKIT_W9602, and the next stack is validated, as upstream's is.
+// Three of upstream's behaviours are mirrored while their decisions wait for review:
+//
+//   - the change set gets the template's parameter defaults, not the values a deployment would send, so an existing stack is validated with its defaults, and a stack with a parameter without a default can't be validated online (M.10-D4);
+//   - an error from the host while a stack is validated online becomes CDK_TOOLKIT_W9602, sent to the same host, where every other action returns it (M.10-D7);
+//   - a violation's template path is "<stack name>.template.json", which names no file for a stack in a stage (M.10-D8).
+//
+// It departs from upstream where Go idiom differs: cancelling the context stops the action with an error and no result, after deleting the change set in progress, where upstream can't be cancelled, and a report cut short would conclude in a success it hasn't established (M.10-D6).
 package toolkit

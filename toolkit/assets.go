@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 
 	"golang.org/x/sync/singleflight"
@@ -18,7 +19,7 @@ import (
 )
 
 // assetSteps runs the asset nodes of one action's work graph through one publisher: what upstream's createBuildAssetFunction, createPublishAssetFunction and Deployments' buildSingleAsset, publishSingleAsset and isSingleAssetPublished do between a node and cdk-assets (H.5-D3).
-// The publish-assets action uses it, and deploy's asset publishing reuses it (K.7).
+// The publish-assets action uses it, deploy's asset publishing reuses it (K.7), and so does online validation's template publishing (M.10).
 //
 // Nothing here depends on the kind of asset: a node's entry goes to [assets.Publisher], which builds and publishes file assets and container images each with its own handler.
 //
@@ -59,15 +60,7 @@ func (s *assetSteps) build(ctx context.Context, n *workgraph.AssetBuildNode) err
 
 // buildInSpan is the work of build inside its span.
 func (s *assetSteps) buildInSpan(ctx context.Context, n *workgraph.AssetBuildNode) error {
-	t, err := s.access.ForStack(ctx, n.ParentStack, awsauth.ForReading)
-	if err != nil {
-		return err
-	}
-	var required *int
-	if n.Manifest.RequiresBootstrapStackVersion > 0 {
-		required = &n.Manifest.RequiresBootstrapStackVersion
-	}
-	if err := s.registry.For(t.Environment, t.Config).ValidateStackVersion(ctx, n.ParentStack.StackName, required, n.Manifest.BootstrapStackVersionSSMParameter); err != nil {
+	if err := s.checkVersion(ctx, n.Manifest, n.ParentStack); err != nil {
 		return err
 	}
 	e, err := s.entry(ctx, n.Manifest, n.Entry, n.ParentStack)
@@ -75,6 +68,57 @@ func (s *assetSteps) buildInSpan(ctx context.Context, n *workgraph.AssetBuildNod
 		return err
 	}
 	return s.publisher.Build(ctx, e)
+}
+
+// checkVersion checks that the environment of stack, m's stack, has a bootstrap stack at least the version m requires, reading it through the stack's deploy role, for reading: the check of upstream's buildSingleAsset.
+func (s *assetSteps) checkVersion(ctx context.Context, m *cloudassembly.AssetManifestArtifact, stack *cloudassembly.Stack) error {
+	t, err := s.access.ForStack(ctx, stack, awsauth.ForReading)
+	if err != nil {
+		return err
+	}
+	var required *int
+	if m.RequiresBootstrapStackVersion > 0 {
+		required = &m.RequiresBootstrapStackVersion
+	}
+	return s.registry.For(t.Environment, t.Config).ValidateStackVersion(ctx, stack.StackName, required, m.BootstrapStackVersionSSMParameter)
+}
+
+// publishTemplates builds and publishes the templates of stack that its asset manifests publish, the file assets whose source path ends in .template.json, nested stacks' included, for a change set that is never executed: upstream's uploadStackTemplateAssets, which its validation and diff change sets call (M.10-D5).
+// Each template's manifest has its bootstrap version checked before the build, as upstream's buildSingleAsset checks it; there are no spans, as upstream's Deployments sends none; and nothing is forced, so a destination that has its template already keeps it.
+func (s *assetSteps) publishTemplates(ctx context.Context, stack *cloudassembly.Stack) error {
+	for _, d := range stack.Dependencies {
+		m, ok := d.(*cloudassembly.AssetManifestArtifact)
+		if !ok {
+			continue
+		}
+		manifest, err := m.ReadManifest()
+		if err != nil {
+			return err
+		}
+		for _, a := range manifest.Entries() {
+			if f, ok := a.(*cloudassembly.FileAssetEntry); !ok || !strings.HasSuffix(f.Source.Path, ".template.json") {
+				continue
+			}
+			if err := s.checkVersion(ctx, m, stack); err != nil {
+				return err
+			}
+			e, err := s.entry(ctx, m, a, stack)
+			if err != nil {
+				return err
+			}
+			if err := s.publisher.Build(ctx, e); err != nil {
+				return err
+			}
+			allow, err := s.allowCrossAccount(ctx, stack, e.Env)
+			if err != nil {
+				return err
+			}
+			if err := s.publisher.Publish(ctx, e, assets.PublishOptions{AllowCrossAccount: allow}); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 // publish publishes the node's asset to its destination in a CDK_TOOLKIT_I5220 span, with the cross-account rule of its stack's environment, uploading it even when the destination has it already if force is set: upstream's publishAsset function and publishSingleAsset.

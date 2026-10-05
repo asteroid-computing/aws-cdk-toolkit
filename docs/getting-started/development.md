@@ -202,5 +202,16 @@ It needs the CLI release `mise.toml` pins: the one built from the [upstream base
 - The pushed images are deleted from the repository at the end, whatever happened; the local images both tools built are left for `docker image prune`.
 - The toolkit's steps run through `internal/tools/assetcheck`, as for `./walle compare assets`.
 
+`./walle compare validate` checks that the toolkit's online validation reports what the CLI's `cdk validate --unstable=validate` reports, and that both leave nothing behind (M.10-D9); it needs credentials for a real account, and creates and deletes change sets and the empty stacks they make, but deploys nothing:
+
+```bash
+./walle compare validate --profile <profile> --region eu-west-2
+```
+
+- It writes two assemblies, each with one stack that doesn't exist: `walle-compare-validate-ok-<random>`, a wait condition handle, and `walle-compare-validate-bad-<random>`, an SSM parameter with a property its type doesn't have, which CloudFormation's early validation rejects.
+- The toolkit's `Validate` must pass the first, and fail the second with a violation of its resource `Bad` in a report named `CloudFormation`; the CLI must pass the first, and fail the second, naming the same resource and description.
+- After each tool's validation, neither stack may exist; one that does is deleted at the end, whatever happened.
+- The toolkit's steps run through `internal/tools/deploycheck`'s `validate-app`.
+
 The content types file assets are uploaded with come from a table, `internal/assets/mime_gen.go`, generated from the type lists of the mime package upstream's cdk-assets-lib uses, at the version its `yarn.lock` resolves.
 `./walle upstream mime` downloads that package from the npm registry, keeps its lists in `cmd/walle/internal/mimetypes`, and regenerates the table, which `./walle check` verifies against them; until it has run, the table is empty, and every file asset but a zip is uploaded as `application/octet-stream`.
