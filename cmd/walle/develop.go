@@ -56,7 +56,7 @@ func (c *checkCmd) Run(r *repo) error {
 }
 
 // gofmtCheck fails if any Go file in the repository is not gofmt-formatted, listing the files.
-// gofmt walks directories itself and ignores go.mod boundaries, so one run at the root covers both modules.
+// gofmt walks directories itself and ignores go.mod boundaries, so one run at the root covers every module.
 func gofmtCheck(r *repo) error {
 	fmt.Fprintln(os.Stderr, "==> repository: gofmt -l")
 	// The gofmt beside the go command in use, not whichever one PATH happens to find first.

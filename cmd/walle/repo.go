@@ -23,12 +23,14 @@ type module struct {
 	dir  string // absolute path of the directory holding its go.mod
 }
 
-// modules returns every Go module in the repository: the library first, then walle.
+// modules returns every Go module in the repository the gate covers: the library first, then walle, then the docker credential helper.
 // A module added to the repository must be added here, or no gate or test covers it.
+// The fixture app in internal/fixtures/apps is left out, since it requires the library through a replace directive and its tests are opt in.
 func (r *repo) modules() []module {
 	return []module{
 		{name: "library", dir: r.root},
 		{name: "walle", dir: filepath.Join(r.root, walleModuleDir)},
+		{name: "docker-credential-cdk-assets", dir: filepath.Join(r.root, "cmd", "docker-credential-cdk-assets")},
 	}
 }
 

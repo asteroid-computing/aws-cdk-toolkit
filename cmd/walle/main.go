@@ -8,7 +8,7 @@
 //	./walle test --race       # the test suites
 //	./walle upstream fixtures # refresh the fixture corpus from the pinned upstream commit
 //
-// Every command acts on the whole repository — the library module at the root and this module — wherever it is invoked from; see [findRepo].
+// Every command acts on the whole repository — the library module at the root, this module and the docker credential helper's — wherever it is invoked from; see [findRepo].
 package main
 
 import (
@@ -24,10 +24,10 @@ import (
 //
 // The group tags bucket commands under the headings passed to kong.Groups in main, and the order of the fields within a group is the order they appear beneath it.
 type CLI struct {
-	Check checkCmd `cmd:"" group:"develop" help:"Pre-commit gate: gofmt and generated code, then go vet (also for Windows), staticcheck, race tests and go mod tidy across both modules. CI runs exactly this."`
-	Test  testCmd  `cmd:"" group:"develop" help:"Run the test suites of both modules."`
-	Fmt   fmtCmd   `cmd:"" group:"develop" help:"Format every Go source file (go fmt) in both modules."`
-	Vet   vetCmd   `cmd:"" group:"develop" help:"Run go vet on both modules."`
+	Check checkCmd `cmd:"" group:"develop" help:"Pre-commit gate: gofmt and generated code, then go vet (also for Windows), staticcheck, race tests and go mod tidy across every module. CI runs exactly this."`
+	Test  testCmd  `cmd:"" group:"develop" help:"Run the test suites of every module."`
+	Fmt   fmtCmd   `cmd:"" group:"develop" help:"Format every Go source file (go fmt) in every module."`
+	Vet   vetCmd   `cmd:"" group:"develop" help:"Run go vet on every module."`
 
 	Upstream upstreamCmd `cmd:"" group:"upstream" help:"Work with the pinned aws/aws-cdk-cli commit the port is translated from."`
 	Fixtures fixturesCmd `cmd:"" group:"fixtures" help:"Work with the fixtures our own Go CDK app synthesizes."`

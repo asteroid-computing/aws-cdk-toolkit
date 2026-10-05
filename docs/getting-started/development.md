@@ -32,7 +32,7 @@ It fails at the first problem it finds, in this order: gofmt drift, generated co
 
 ## Modules
 
-The repository holds two Go modules:
+`./walle check` covers three Go modules:
 
 - `github.com/asteroid-computing/aws-cdk-toolkit` at the root is the library.
   Its `go.mod` should list only what the library itself needs, because every consumer inherits it.
@@ -40,6 +40,12 @@ The repository holds two Go modules:
   It is a separate module so that its dependencies, such as kong and staticcheck, never reach the library's consumers.
   Developer tools are pinned there with `tool` directives.
   Add one with `go -C cmd/walle get -tool <package>@<version>`.
+- `github.com/asteroid-computing/aws-cdk-toolkit/cmd/docker-credential-cdk-assets` is the docker credential helper container image builds use to pull from registries listed in a CDK Docker credentials file; its package documentation describes it.
+  It is a separate module so that its Secrets Manager and ECR clients never reach the library's consumers, and it doesn't depend on the library's module.
+  Its `go.mod` must have no `replace` directives, because `go install <package>@<version>` refuses a module that has them.
+  Its tests use a small `httptest` stand-in for AWS of their own, rather than `internal/awsfake`.
+
+The fixture app in `internal/fixtures/apps` is a fourth module, which the gate doesn't build; see [Fixtures](#fixtures).
 
 ## Fixtures
 
@@ -103,3 +109,19 @@ It needs the CLI release `mise.toml` pins: the one built from the [upstream base
   An endpoint other than `169.254.169.254` goes in `AWS_EC2_METADATA_SERVICE_ENDPOINT`.
 - Both runs happen in a temporary directory, so nothing is written to the repository.
   On a mismatch, walle keeps the directory, with the CLI's `cdk.context.json` and the toolkit's `toolkit.context.json`, and prints its path.
+
+## The docker credential helper against a real account
+
+An opt-in test runs the docker credential helper's `get` against a real account, with the credentials and region of its environment, as docker would run it.
+It has two cases, each skipped unless its variable is set, as it is in CI:
+
+- `DOCKER_CREDENTIAL_TEST_SECRET_ID` names a Secrets Manager secret whose string is a JSON object holding a test registry's login in its `username` and `secret` fields.
+- `DOCKER_CREDENTIAL_TEST_ECR_ROLE_ARN` names a role in a second account that the environment's credentials can assume, and that may call `ecr:GetAuthorizationToken`; the helper assumes it and fetches a login to that account's registry.
+
+```bash
+cd cmd/docker-credential-cdk-assets
+AWS_PROFILE=<profile> AWS_REGION=eu-west-2 DOCKER_CREDENTIAL_TEST_SECRET_ID=<secret> DOCKER_CREDENTIAL_TEST_ECR_ROLE_ARN=<role ARN> go test -run RealAccount -v
+```
+
+It checks that the helper succeeds and writes a login with a user and a secret, and never prints either.
+Upstream's integration test `cdk-assets-docker-credential.integtest.ts` does the same for the ECR case.

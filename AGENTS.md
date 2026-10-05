@@ -20,6 +20,8 @@ When asking how something should behave, read the upstream source at that commit
   Never edit them by hand.
 - `cmd/walle/`: the developer task runner, its own Go module.
   `internal/upstream` holds the upstream pin.
+- `cmd/docker-credential-cdk-assets/`: the docker credential helper container image builds use for the registries in a CDK Docker credentials file, its own Go module.
+  It must not depend on the library's module or have `replace` directives, so that `go install` can install it.
 - `docs/getting-started/`: ADRs (`adr-NNNN-slug.md`) and developer documentation.
   All documentation goes here for now.
 - `.github/workflows/`: CI, which runs `./walle check`.
@@ -62,7 +64,7 @@ When asking how something should behave, read the upstream source at that commit
 
 ## Commits and pull requests
 
-Commits follow [Conventional Commits](https://www.conventionalcommits.org/en/v1.0.0/), scoped by the area they change: `toolkit`, `cdkerr`, `cloudassembly`, `iohost`, `cfndiff`, `fixtures`, `walle`, `docs`, `ci`.
+Commits follow [Conventional Commits](https://www.conventionalcommits.org/en/v1.0.0/), scoped by the area they change: `toolkit`, `cdkerr`, `cloudassembly`, `iohost`, `cfndiff`, `assets`, `fixtures`, `walle`, `docs`, `ci`.
 For example: `feat(cloudassembly): load nested assemblies`.
 
 Work is tracked in the [aws-cdk-toolkit project](https://github.com/orgs/asteroid-computing/projects/2).
