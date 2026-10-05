@@ -638,9 +638,7 @@ func greatQueue(t *testing.T, resourceType, old, new string, impact ResourceImpa
 // checkRefined refines Queue's impacts with o, and checks the outcome.
 func checkRefined(t *testing.T, o *overlay, queue *ResourceDifference, different bool, impact ResourceImpact) {
 	t.Helper()
-	if err := o.refineImpacts("Queue", queue); err != nil {
-		t.Fatal(err)
-	}
+	o.refineImpacts("Queue", queue)
 	if got := queue.IsDifferent(); got != different {
 		t.Errorf("isDifferent = %t, want %t", got, different)
 	}

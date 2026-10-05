@@ -1,7 +1,6 @@
 package cfndiff
 
 import (
-	"fmt"
 	"math"
 	"slices"
 	"strings"
@@ -30,7 +29,8 @@ type Options struct {
 // It then diffs them as [DiffTemplate] does.
 // With [Options.ChangeSet], it overlays the change set on the diff, as the package documentation describes; otherwise, with [Options.Import], it marks every changed resource as an import.
 //
-// It fails only where upstream's throws, when the change set is overlaid on a resource that loses its Metadata (see hiddenMetadata, J.3-D3).
+// The overlay never fails: upstream's throws when the change set is overlaid on a resource that loses its Metadata, which is fixed here (see hiddenMetadata, J.3-D3).
+// The error is for the failures the IAM and security-group extraction (J.4) adds, where upstream's throws; so far it is always nil.
 func FullDiff(current, new *Object, opts Options) (*TemplateDiff, error) {
 	current, new = cloneTemplate(current), cloneTemplate(new)
 	normalize(current)
@@ -38,9 +38,7 @@ func FullDiff(current, new *Object, opts Options) (*TemplateDiff, error) {
 	d := DiffTemplate(current, new)
 	switch {
 	case opts.ChangeSet != nil:
-		if err := newOverlay(opts.ChangeSet).apply(d); err != nil {
-			return nil, fmt.Errorf("overlaying the change set on the diff: %w", err)
-		}
+		newOverlay(opts.ChangeSet).apply(d)
 	case opts.Import:
 		for _, r := range d.Resources.Ordered() {
 			r.Import = true

@@ -48,7 +48,7 @@
 //   - It works on the resources the template diff found changed, removals first, then additions, then updates.
 //     A changed property the change set names takes its mode's impact: Always replaces, Never updates, Conditionally may replace, and any other mode keeps the template's impact.
 //     A changed property it doesn't name, or of a resource it doesn't have, is hidden, not different and with no impact, when either value is resolved at deploy time (a string containing "{{resolve:", or a member named Ref or starting with "Fn::", at any depth), and kept otherwise, since a change set can fail to report a static change.
-//     A changed Metadata is hidden, compared against itself (but see J.3-D3 below).
+//     A changed Metadata is hidden, compared against itself, or, when the new resource has none, kept with Different cleared (J.3-D3, below).
 //   - It adds each property the change set names that the template diff didn't find changed, forced different, with its mode's impact, unless the mode is none of the three; its values come from the first change for the resource, each side from the last detail with a value, parsed as JSON where it parses, else from the change's before or after context, else an empty object.
 //   - It adds each resource the change set modifies that the template diff didn't find changed, built from the change's before and after contexts with its type spliced in, or, without both, from its details' values, refined as above, and only if it differs.
 //   - It marks as an import each changed resource the change set imports.
@@ -60,20 +60,19 @@
 //
 // # Upstream defects fixed
 //
-// Two upstream defects in the diff are fixed, each in one small function whose test shows what upstream gets wrong (#72):
+// Three upstream defects in the diff and the overlay are fixed, each in one small function whose test shows what upstream gets wrong (#72, #73):
 //
 //   - J.2-D4, equalAsNumbers: [Equal]'s numeric rule applies only between a string and a number, so 10 and "10" are still equal.
 //     Upstream applies it whenever either value is a string, so two different strings that read as the same number, such as "1.10" and "1.1", are equal, and a change between them, to an SSM parameter's value for example, is reported as no change, even with a change set that reports it.
 //   - J.2-D6, splitGetAtt: the short form of Fn::GetAtt is split at the first dot, so "DB.Endpoint.Address" is the long form ["DB", "Endpoint.Address"].
 //     Upstream splits at every dot, so the two forms differ, and a property referring to such an attribute may be reported as replacing its resource.
+//   - J.3-D3, hiddenMetadata: when the new resource has no Metadata, the overlay hides the removal by keeping the existing difference, values included, with Different cleared, so the overlay never fails.
+//     Upstream compares the new value against itself, which its Difference constructor rejects when there is none, so removing a resource's Metadata with a change set present, even an empty one, makes its diff fail; that is reached by removing AWS::CloudFormation::Init from an instance, or by turning off path metadata, which removes aws:cdk:path from every resource.
 //
 // # Upstream defects mirrored pending review
 //
-// Two upstream defects in the overlay are mirrored, each in one small function with its own test, until their fixes are reviewed; approving a fix changes only that function and its test's rows:
+// One upstream defect in the overlay is mirrored, in one small function with its own test, until its fix is reviewed; approving the fix changes only that function and its test's rows:
 //
-//   - J.3-D3, hiddenMetadata: the overlay hides a changed Metadata by comparing the new value against itself, which upstream's Difference constructor rejects when the new resource has no Metadata, so removing a resource's Metadata with a change set present, even an empty one, makes the diff fail; [FullDiff] returns an error where upstream throws.
-//     It is reached by removing AWS::CloudFormation::Init from an instance, or by turning off path metadata, which removes aws:cdk:path from every resource.
-//     The proposed fix keeps the existing difference, with Different cleared, so the change is hidden either way.
 //   - J.3-D5, detailValues: a property only the change set knows takes a detail's values whatever the detail's Path, so a detail for an element below the property gives the element's value as the whole property's: Roles shown as going from "old-role" rather than ["old-role"].
 //     Only the values shown are wrong, not the impact.
 //     The proposed fix uses a detail's values only when its Path is absent or is the property's own, and the contexts' otherwise.

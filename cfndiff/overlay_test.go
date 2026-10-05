@@ -29,40 +29,45 @@ func bucketNameChange(recreation types.RequiresRecreation) types.Change {
 	})
 }
 
-// J.3-D3, mirrored pending review: removing a resource's Metadata with a change set present fails the diff, as upstream's throws, while adding it, or removing it without a change set, doesn't.
+// J.3-D3: removing a resource's Metadata with a change set present hides the metadata change, as any other metadata change is hidden, where upstream's diff throws "oldValue and newValue are both undefined!" in each of these cases.
+// The hidden difference keeps its values, with Different cleared.
 func TestRemovedMetadataWithChangeSet(t *testing.T) {
 	const path = `{"aws:cdk:path": "Stack/Bucket/Resource"}`
-	fails := []struct {
-		name     string
-		new      string
-		changes  []types.Change
-		resource string
-	}{
-		{"an empty change set", bucketWithMetadata("b", ""), nil, "Bucket"},
-		{"a Modify change naming it", bucketWithMetadata("b", ""), []types.Change{bucketNameChange(types.RequiresRecreationNever)}, "Bucket"},
-		{"alongside a property change", bucketWithMetadata("c", ""), []types.Change{bucketNameChange(types.RequiresRecreationAlways)}, "Bucket"},
+	hidden := func(t *testing.T, r *ResourceDifference) {
+		t.Helper()
+		m, ok := r.Other.Get("Metadata")
+		if !ok {
+			t.Fatal("no Metadata difference")
+		}
+		if got, want := describe(t, m), `old=`+format(t, parse(t, path))+` new=undefined impact= different=false`; got != want {
+			t.Errorf("Metadata = %s, want %s", got, want)
+		}
 	}
-	for _, tt := range fails {
+	for _, tt := range []struct {
+		name    string
+		new     string
+		changes []types.Change
+		count   int // the differences left: the BucketName change, where there is one
+	}{
+		{"an empty change set", bucketWithMetadata("b", ""), nil, 0},
+		{"a Modify change naming it", bucketWithMetadata("b", ""), []types.Change{bucketNameChange(types.RequiresRecreationNever)}, 1},
+		{"alongside a property change", bucketWithMetadata("c", ""), []types.Change{bucketNameChange(types.RequiresRecreationAlways)}, 1},
+	} {
 		t.Run(tt.name, func(t *testing.T) {
-			d, err := FullDiff(template(t, bucketWithMetadata("b", path)), template(t, tt.new), Options{ChangeSet: changeSetOf(tt.changes...)})
-			if err == nil {
-				t.Fatalf("FullDiff succeeded, with %d differences; want upstream's failure", d.DifferenceCount())
-			}
-			if d != nil {
-				t.Error("FullDiff returned a diff with its error")
-			}
-			if msg := err.Error(); !strings.Contains(msg, "resource "+tt.resource+":") || !strings.Contains(msg, "oldValue and newValue are both undefined") {
-				t.Errorf("error = %q, want one naming the resource and upstream's assertion", msg)
-			}
+			d := diffWithChangeSet(t, bucketWithMetadata("b", path), tt.new, changeSetOf(tt.changes...))
+			checkCount(t, "differenceCount", d.DifferenceCount(), tt.count)
+			hidden(t, getResource(t, d, "Bucket"))
 		})
 	}
 	t.Run("a resource only the change set changes", func(t *testing.T) {
 		tmpl := `{"Resources": {"Queue": {"Type": "AWS::SQS::Queue", "Properties": {"QueueName": {"Ref": "P"}}}}}`
-		_, err := FullDiff(template(t, tmpl), template(t, tmpl), Options{ChangeSet: changeSetOf(queueNameChange(func(rc *types.ResourceChange) {
+		d := diffWithChangeSet(t, tmpl, tmpl, changeSetOf(queueNameChange(func(rc *types.ResourceChange) {
 			rc.BeforeContext = aws.String(`{"Properties":{"QueueName":"old"},"Metadata":{"aws:cdk:path":"Stack/Queue/Resource"}}`)
-		}))})
-		if err == nil {
-			t.Error("FullDiff succeeded; want upstream's failure")
+		})))
+		r := getResource(t, d, "Queue")
+		checkImpact(t, "queue", r.ChangeImpact(), WillReplace)
+		if m, _ := r.Other.Get("Metadata"); m == nil || m.Different || !m.HasOld || m.HasNew {
+			t.Errorf("Metadata = %+v, want the removal kept, not different", m)
 		}
 	})
 	t.Run("without a change set", func(t *testing.T) {
@@ -75,21 +80,22 @@ func TestRemovedMetadataWithChangeSet(t *testing.T) {
 	})
 }
 
-// hiddenMetadata compares the new value against itself, and fails, as upstream's Difference constructor throws, only when there is no new value; a null one is a value.
+// hiddenMetadata compares the new value against itself, as upstream's overlay does; a null new value is a value.
+// When there is no new value, where upstream's Difference constructor throws, it keeps the removal, with Different cleared, and leaves the difference it was given as it was (J.3-D3).
 func TestHiddenMetadata(t *testing.T) {
 	changed := newDifference(parse(t, `{"a": 1}`), true, parse(t, `{"a": 2}`), true)
-	h, err := hiddenMetadata(changed)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got := describe(t, h); got != `old={"a":2} new={"a":2} impact= different=false` {
+	if got := describe(t, hiddenMetadata(changed)); got != `old={"a":2} new={"a":2} impact= different=false` {
 		t.Errorf("hidden = %s", got)
 	}
-	if h, err := hiddenMetadata(newDifference(parse(t, `{"a": 1}`), true, nil, true)); err != nil || describe(t, h) != `old=null new=null impact= different=false` {
-		t.Errorf("hiddenMetadata of a null new value = %v, %v", h, err)
+	if got := describe(t, hiddenMetadata(newDifference(parse(t, `{"a": 1}`), true, nil, true))); got != `old=null new=null impact= different=false` {
+		t.Errorf("hiddenMetadata of a null new value = %s", got)
 	}
-	if _, err := hiddenMetadata(newDifference(parse(t, `{"a": 1}`), true, nil, false)); err == nil {
-		t.Error("hiddenMetadata of a removal succeeded")
+	removed := newDifference(parse(t, `{"a": 1}`), true, nil, false)
+	if got := describe(t, hiddenMetadata(removed)); got != `old={"a":1} new=undefined impact= different=false` {
+		t.Errorf("hiddenMetadata of a removal = %s", got)
+	}
+	if !removed.Different {
+		t.Error("hiddenMetadata changed the difference it was given")
 	}
 }
 

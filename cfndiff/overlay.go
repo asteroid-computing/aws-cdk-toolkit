@@ -2,8 +2,6 @@ package cfndiff
 
 import (
 	"cmp"
-	"errors"
-	"fmt"
 	"slices"
 	"strings"
 
@@ -114,22 +112,17 @@ func modeImpact(mode string) (ResourceImpact, bool) {
 }
 
 // apply overlays the change set on d, in upstream's order: it captures the resources the template diff found changed; refines each changed resource's impacts and adds the properties only the change set knows, removals first, then additions, then updates; adds the resources only the change set knows; and marks imports.
-func (o *overlay) apply(d *TemplateDiff) error {
+func (o *overlay) apply(d *TemplateDiff) {
 	changed := map[string]bool{}
 	for id := range d.Resources.Changes() {
 		changed[id] = true
 	}
 	for id, r := range d.Resources.Ordered() {
-		if err := o.refineImpacts(id, r); err != nil {
-			return err
-		}
+		o.refineImpacts(id, r)
 		o.addProperties(id, r)
 	}
-	if err := o.addResources(d.Resources, changed); err != nil {
-		return err
-	}
+	o.addResources(d.Resources, changed)
 	o.markImports(d.Resources)
-	return nil
 }
 
 // skipsSAM reports whether the overlay leaves a resource as the template diff found it: when its type changed, or its type contains AWS::Serverless, since CloudFormation applies the SAM transform before it creates the change set, which then describes the transformed resources (J.3-D7).
@@ -152,9 +145,9 @@ func changedNames(c *Collection[*Difference]) []string {
 // A property the change set names takes its mode's impact, or keeps the template's for a mode other than the three.
 // A property it doesn't name, or of a resource it doesn't have, is hidden when either value is resolved at deploy time, because CloudFormation knows how those resolve, and kept otherwise, because a static difference is a real change that a change set can fail to report.
 // Upstream tells those two cases apart and treats them alike; here a resource the change set doesn't have names no property.
-func (o *overlay) refineImpacts(id string, r *ResourceDifference) error {
+func (o *overlay) refineImpacts(id string, r *ResourceDifference) {
 	if skipsSAM(r) {
-		return nil
+		return
 	}
 	res := o.resources[id]
 	for _, name := range changedNames(r.Properties) {
@@ -171,27 +164,22 @@ func (o *overlay) refineImpacts(id string, r *ResourceDifference) error {
 			continue
 		}
 		m, _ := r.Other.Get(name)
-		hidden, err := hiddenMetadata(m)
-		if err != nil {
-			return fmt.Errorf("resource %s: %w", id, err)
-		}
-		r.Other.Set(name, hidden)
+		r.Other.Set(name, hiddenMetadata(m))
 	}
-	return nil
 }
 
-// hiddenMetadata returns the difference that hides a change to a resource's Metadata, the new value against itself, as upstream's overlay builds it.
+// hiddenMetadata returns the difference that hides a change to a resource's Metadata: the new value against itself, as upstream's overlay builds it, or, when the new resource has no Metadata, the existing difference, values included, with Different cleared.
 //
-// J.3-D3: this mirrors upstream pending review.
-// When the new resource has no Metadata, upstream's Difference constructor throws, since both its values are undefined, and so the whole diff fails; so does this, with an error.
-// That happens whenever a resource that stays loses its Metadata with a change set present, even an empty one: removing AWS::CloudFormation::Init from an instance, or turning off path metadata, which removes aws:cdk:path from every resource.
-// The proposed fix keeps the existing difference, with Different cleared, when the new resource has no Metadata.
-// The error is upstream's message without its final exclamation mark, which staticcheck refuses in an error string.
-func hiddenMetadata(d *Difference) (*Difference, error) {
+// J.3-D3 fixes an upstream defect (#73): upstream always builds the new value against itself, and when the new resource has no Metadata, its Difference constructor throws, since both values are undefined, so the whole diff fails.
+// That happens whenever a resource that stays loses its Metadata with a change set present, even an empty one: removing AWS::CloudFormation::Init from an instance, or turning off path metadata, which removes aws:cdk:path from every resource; and it fails cdk diff and the approval of a change-set deploy.
+// Either way the metadata change isn't shown, which is what upstream's overlay means to do.
+func hiddenMetadata(d *Difference) *Difference {
 	if !d.HasNew {
-		return nil, errors.New("oldValue and newValue are both undefined")
+		hidden := *d
+		hidden.Different = false
+		return &hidden
 	}
-	return newDifference(d.New, true, d.New, true), nil
+	return newDifference(d.New, true, d.New, true)
 }
 
 // hideIfResolvedAtDeployTime gives a property's difference no impact, and makes it not different, when either of its values is resolved at deploy time.
@@ -340,7 +328,7 @@ func contextProperty(context *string, name string) (any, bool) {
 // addResources adds the resources the change set modifies that the template diff didn't find changed, each built from the change, refined as any other, and added only if different: upstream's addChangeSetResourcesNotInTemplateDiff.
 // It replaces an unchanged difference for the same logical ID in place.
 // A change whose type contains AWS::Serverless is skipped, though a real change set gives the transformed type, so this guard only fires on a change set that names a SAM type (J.3-D7).
-func (o *overlay) addResources(c *Collection[*ResourceDifference], changed map[string]bool) error {
+func (o *overlay) addResources(c *Collection[*ResourceDifference], changed map[string]bool) {
 	for _, ch := range o.changes {
 		rc := ch.ResourceChange
 		if rc == nil || aws.ToString(rc.LogicalResourceId) == "" {
@@ -350,33 +338,26 @@ func (o *overlay) addResources(c *Collection[*ResourceDifference], changed map[s
 		if rc.Action != types.ChangeActionModify || changed[id] || strings.Contains(aws.ToString(rc.ResourceType), "AWS::Serverless") {
 			continue
 		}
-		r, err := o.resourceFromChange(rc)
-		if err != nil {
-			return err
-		}
-		if r != nil && r.IsDifferent() {
+		if r := o.resourceFromChange(rc); r != nil && r.IsDifferent() {
 			c.Set(id, r)
 		}
 	}
-	return nil
 }
 
 // resourceFromChange builds a resource's difference from its change alone, and refines it, or returns nil when the change has nothing to compare: upstream's resourceDifferenceFromChangeSetResource.
 // The two sides are the before and after contexts with the change's type spliced in, or, without both, the details' values.
-func (o *overlay) resourceFromChange(rc *types.ResourceChange) (*ResourceDifference, error) {
+func (o *overlay) resourceFromChange(rc *types.ResourceChange) *ResourceDifference {
 	id := *rc.LogicalResourceId
 	old, new := resourceFromContext(rc.BeforeContext, rc), resourceFromContext(rc.AfterContext, rc)
 	if old == nil || new == nil {
 		old, new = resourcesFromDetails(rc)
 		if old == nil {
-			return nil, nil
+			return nil
 		}
 	}
 	r := diffResource(id, old, true, new, true)
-	if err := o.refineImpacts(id, r); err != nil {
-		return nil, err
-	}
-	return r, nil
+	o.refineImpacts(id, r)
+	return r
 }
 
 // resourceFromContext returns a context as a resource: Type, the change's type, first, then the context's members, a Type among them replacing it, as upstream's object spread does.
