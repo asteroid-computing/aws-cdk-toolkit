@@ -3,11 +3,13 @@ package awsauth
 import (
 	"context"
 	"errors"
+	"strings"
 	"sync"
 	"testing"
 
 	"github.com/asteroid-computing/aws-cdk-toolkit/cdkerr"
 	"github.com/asteroid-computing/aws-cdk-toolkit/cloudassembly"
+	"github.com/asteroid-computing/aws-cdk-toolkit/internal/awsfake"
 )
 
 // versionsFunc is a fake [BootstrapVersions].
@@ -150,5 +152,126 @@ func TestAccessForLookupWithoutRole(t *testing.T) {
 	tgt, err := a.ForLookup(t.Context(), stack("", nil))
 	if err != nil || tgt.AssumedRole || tgt.FallbackCredentials || accountOf(t, tgt.Config) != "88888" {
 		t.Errorf("ForLookup() = %+v, %v, want the default credentials", tgt, err)
+	}
+}
+
+// bestEffortStack returns a stack in account 88888 whose lookup role is arn:aws:role, which needs bootstrap version 8, and whose deploy role is arn:aws:iam::88888:role/deploy.
+func bestEffortStack() *cloudassembly.Stack {
+	return stack("arn:aws:iam::88888:role/deploy", &cloudassembly.BootstrapRole{ARN: "arn:aws:role", RequiresBootstrapStackVersion: 8, BootstrapStackVersionSSMParameter: "/p"})
+}
+
+func TestAccessForLookupBestEffort(t *testing.T) {
+	f := assumeRoleFake(t, "11111")
+	f.RegisterRole("88888", "arn:aws:iam::88888:role/deploy", "11111")
+	p, _ := newProvider(t, Options{})
+	io, rec := newHelper()
+	a := NewAccess(p, io, versionsFunc(func(Target, string) (int, error) { return 8, nil }))
+	tgt, err := a.ForLookupBestEffort(t.Context(), bestEffortStack())
+	if err != nil || !tgt.AssumedRole || accountOf(t, tgt.Config) != "88888" {
+		t.Fatalf("ForLookupBestEffort() = %+v, %v", tgt, err)
+	}
+	if r := f.AssumedRoles(); len(r) != 1 || r[0].RoleARN != "arn:aws:role" {
+		t.Errorf("assumed roles = %+v, want the lookup role alone", r)
+	}
+	if w := warnings(rec); len(w) != 0 {
+		t.Errorf("warnings = %q, want none", w)
+	}
+}
+
+func TestAccessForLookupBestEffortFallback(t *testing.T) {
+	for _, tt := range []struct {
+		name    string
+		setup   func(f *awsfake.Server)
+		version int
+		want    string
+	}{
+		{
+			name:    "a bootstrap stack too old for the lookup role",
+			version: 7,
+			want:    "Bootstrap stack version '8' is required, found version '7'. To get rid of this error, please upgrade to bootstrap version >= 8",
+		},
+		{
+			name:    "a lookup role that can't be assumed",
+			setup:   func(f *awsfake.Server) { f.RegisterRole("88888", "arn:aws:role", "33333") },
+			version: 8,
+			want:    "Could not assume role in target account using current credentials (which are for account 11111) Identity from account: 11111 not allowed to assume arn:aws:role, must be one of: 33333 . Please make sure that this role exists in the account. If it doesn't exist, (re)-bootstrap the environment with the right '--trust', using the latest version of the CDK CLI.\nIdentity from account: 11111 not allowed to assume arn:aws:role, must be one of: 33333",
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			f := assumeRoleFake(t, "11111")
+			f.RegisterRole("88888", "arn:aws:iam::88888:role/deploy", "11111")
+			if tt.setup != nil {
+				tt.setup(f)
+			}
+			p, _ := newProvider(t, Options{})
+			io, rec := newHelper()
+			a := NewAccess(p, io, versionsFunc(func(Target, string) (int, error) { return tt.version, nil }))
+			tgt, err := a.ForLookupBestEffort(t.Context(), bestEffortStack())
+			if err != nil || !tgt.AssumedRole || accountOf(t, tgt.Config) != "88888" {
+				t.Fatalf("ForLookupBestEffort() = %+v, %v", tgt, err)
+			}
+			if r := f.AssumedRoles(); len(r) == 0 || r[len(r)-1].RoleARN != "arn:aws:iam::88888:role/deploy" {
+				t.Errorf("assumed roles = %+v, want the deploy role last", r)
+			}
+			// The fallback is the access for reading, so the cached access serves a later read.
+			n := len(f.AssumedRoles())
+			if _, err := a.ForStack(t.Context(), bestEffortStack(), ForReading); err != nil || len(f.AssumedRoles()) != n {
+				t.Errorf("ForStack(ForReading) after the fallback: %v, assumed %d more roles, want the fallback's access", err, len(f.AssumedRoles())-n)
+			}
+			if w := warnings(rec); len(w) != 1 || w[0] != tt.want {
+				t.Errorf("warnings = %q, want %q", w, tt.want)
+			}
+		})
+	}
+}
+
+func TestFormatErrorMessage(t *testing.T) {
+	cause := errors.New("the cause")
+	for _, tt := range []struct {
+		err  error
+		want string
+	}{
+		{cause, "the cause"},
+		{&cdkerr.Error{Msg: "the message"}, "the message"},
+		{&cdkerr.Error{Msg: "outer", Err: &cdkerr.Error{Msg: "inner", Err: cause}}, "outer\ninner\nthe cause"},
+		{&cdkerr.Error{Err: cause}, "the cause"},
+	} {
+		if got := formatErrorMessage(tt.err); got != tt.want {
+			t.Errorf("formatErrorMessage(%#v) = %q, want %q", tt.err, got, tt.want)
+		}
+	}
+}
+
+func TestAccessForLookupBestEffortFallbackFails(t *testing.T) {
+	assumeRoleFake(t, "11111")
+	p, _ := newProvider(t, Options{})
+	io, rec := newHelper()
+	a := NewAccess(p, io, versionsFunc(func(Target, string) (int, error) { return 7, nil }))
+	_, err := a.ForLookupBestEffort(t.Context(), bestEffortStack())
+	if e, ok := errors.AsType[*cdkerr.Error](err); !ok || e.Code != "AssumeRoleFailed" || !strings.Contains(e.Msg, "role/deploy") {
+		t.Errorf("error = %v, want the deploy role's AssumeRoleFailed", err)
+	}
+	if w := warnings(rec); len(w) != 1 {
+		t.Errorf("warnings = %q, want the lookup role's failure alone", w)
+	}
+}
+
+func TestAccessForLookupBestEffortCancelled(t *testing.T) {
+	f := assumeRoleFake(t, "11111")
+	f.RegisterRole("88888", "arn:aws:iam::88888:role/deploy", "11111")
+	p, _ := newProvider(t, Options{})
+	io, rec := newHelper()
+	a := NewAccess(p, io, versionsFunc(func(Target, string) (int, error) { return 8, nil }))
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	_, err := a.ForLookupBestEffort(ctx, bestEffortStack())
+	if err == nil {
+		t.Error("ForLookupBestEffort() succeeded with a cancelled context")
+	}
+	if w := warnings(rec); len(w) != 0 {
+		t.Errorf("warnings = %q, want none", w)
+	}
+	if r := f.AssumedRoles(); len(r) != 0 {
+		t.Errorf("assumed roles = %+v, want none", r)
 	}
 }

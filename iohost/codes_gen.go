@@ -546,20 +546,20 @@ var ToolkitI9402 = Code[any]{ID: "CDK_TOOLKIT_I9402", Level: LevelResult, Descri
 // ToolkitI9500 is CDK_TOOLKIT_I9500: Stack diagnosis (no problems found)
 //
 // It is sent at info level.
-// Its payload is upstream's DiagnosedStack, which is not ported yet, so Data is untyped.
-var ToolkitI9500 = Code[any]{ID: "CDK_TOOLKIT_I9500", Level: LevelInfo, Description: "Stack diagnosis (no problems found)"}
+// Its payload is [DiagnosedStack].
+var ToolkitI9500 = Code[DiagnosedStack]{ID: "CDK_TOOLKIT_I9500", Level: LevelInfo, Description: "Stack diagnosis (no problems found)"}
 
 // ToolkitE9500 is CDK_TOOLKIT_E9500: Stack diagnosis (problems found)
 //
 // It is sent at error level.
-// Its payload is upstream's DiagnosedStack, which is not ported yet, so Data is untyped.
-var ToolkitE9500 = Code[any]{ID: "CDK_TOOLKIT_E9500", Level: LevelError, Description: "Stack diagnosis (problems found)"}
+// Its payload is [DiagnosedStack].
+var ToolkitE9500 = Code[DiagnosedStack]{ID: "CDK_TOOLKIT_E9500", Level: LevelError, Description: "Stack diagnosis (problems found)"}
 
 // ToolkitW9501 is CDK_TOOLKIT_W9501: Stack diagnosis (diagnosis could not be performed)
 //
 // It is sent at warn level.
-// Its payload is upstream's DiagnosedStack, which is not ported yet, so Data is untyped.
-var ToolkitW9501 = Code[any]{ID: "CDK_TOOLKIT_W9501", Level: LevelWarn, Description: "Stack diagnosis (diagnosis could not be performed)"}
+// Its payload is [DiagnosedStack].
+var ToolkitW9501 = Code[DiagnosedStack]{ID: "CDK_TOOLKIT_W9501", Level: LevelWarn, Description: "Stack diagnosis (diagnosis could not be performed)"}
 
 // ToolkitI9600 is CDK_TOOLKIT_I9600: Validation did not find any problems
 //
