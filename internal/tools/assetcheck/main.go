@@ -1,4 +1,4 @@
-// Command assetcheck runs the toolkit's asset publishing against a real AWS account, one step per invocation, so that `./walle compare assets` can interleave it with the CDK CLI's deployments (H.2-D9).
+// Command assetcheck runs the toolkit's asset publishing against a real AWS account, one step per invocation, so that `./walle compare assets` and `./walle compare images` can interleave it with the CDK CLI's (H.2-D9, H.3-D10).
 //
 // Run it from the repository root, with credentials for the account to publish to:
 //
@@ -8,8 +8,9 @@
 //
 //   - publish <assembly dir>: build and publish every asset of the assembly's stacks, as the work graph does, with the cross-account rule the environment's toolkit stack gives, and print the assets uploaded and those found published already, as JSON: {"uploaded": ["<asset ID>:<destination ID>", ...], "found": [...]};
 //   - is-published <assembly dir>: print whether each asset of the assembly's stacks is published, as JSON: {"<asset ID>:<destination ID>": true, ...};
-//   - versions <assembly dir>: print how many versions of each asset's object its bucket holds, as JSON: {"<asset ID>:<destination ID>": n, ...};
-//   - delete <assembly dir>: delete every version of each asset's object;
+//   - versions <assembly dir>: print how many versions of each file asset's object its bucket holds, as JSON: {"<asset ID>:<destination ID>": n, ...};
+//   - pushed <assembly dir>: print when each container image asset's image was pushed to its repository, or "" when it wasn't, as JSON: {"<asset ID>:<destination ID>": "<RFC 3339 time>", ...};
+//   - delete <assembly dir>: delete every version of each file asset's object, and each container image asset's image;
 //   - zip <directory> <file>: zip the directory into the file, as the toolkit zips a directory asset.
 package main
 
@@ -22,8 +23,11 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
+	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
+	"github.com/aws/aws-sdk-go-v2/service/ecr"
+	ecrtypes "github.com/aws/aws-sdk-go-v2/service/ecr/types"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
 	"github.com/aws/aws-sdk-go-v2/service/s3/types"
 
@@ -37,7 +41,7 @@ import (
 	"github.com/asteroid-computing/aws-cdk-toolkit/iohost/console"
 )
 
-const usage = "usage: assetcheck [-profile name] [-region name] [-v] <publish|is-published|versions|delete> <assembly dir> | zip <directory> <file>"
+const usage = "usage: assetcheck [-profile name] [-region name] [-v] <publish|is-published|versions|pushed|delete> <assembly dir> | zip <directory> <file>"
 
 func main() {
 	profile := flag.String("profile", "", "AWS profile to use")
@@ -81,7 +85,8 @@ func run(ctx context.Context, args []string, profile, region string, verbose boo
 	if err != nil {
 		return err
 	}
-	pub := assets.New(io, access)
+	env := os.Environ()
+	pub := assets.New(io, access, assets.Docker{Command: assets.DockerCommand(env), Env: env})
 	// allow reads, as the deploy action will, whether a stack's environment lets assets go to another account's bucket, from its toolkit stack, read with the stack's deploy role.
 	allow := func(it item) (bool, error) {
 		t, err := access.ForStack(ctx, it.stack, awsauth.ForReading)
@@ -133,9 +138,23 @@ func run(ctx context.Context, args []string, profile, region string, verbose boo
 			}
 		}
 		return printJSON(out)
+	case "pushed":
+		out := map[string]string{}
+		for _, it := range items {
+			if out[it.entry.Asset.Identifier().String()], err = pushed(ctx, access, it.entry, false); err != nil {
+				return err
+			}
+		}
+		return printJSON(out)
 	case "versions", "delete":
 		out := map[string]int{}
 		for _, it := range items {
+			if _, ok := it.entry.Asset.(*cloudassembly.DockerImageAssetEntry); ok && args[0] == "delete" {
+				if _, err := pushed(ctx, access, it.entry, true); err != nil {
+					return err
+				}
+				continue
+			}
 			n, err := versions(ctx, access, it.entry, args[0] == "delete")
 			if err != nil {
 				return err
@@ -214,6 +233,39 @@ func versions(ctx context.Context, access *awsauth.Access, e assets.Entry, del b
 		}
 	}
 	return n, nil
+}
+
+// pushed returns when e's image was pushed to its repository, in RFC 3339, or "" when the repository hasn't got it, deleting it when del is set.
+func pushed(ctx context.Context, access *awsauth.Access, e assets.Entry, del bool) (string, error) {
+	ie, ok := e.Asset.(*cloudassembly.DockerImageAssetEntry)
+	if !ok {
+		return "", fmt.Errorf("asset %s isn't a container image asset", e.Asset.Label(true))
+	}
+	d, err := ie.Destination.Resolve(ctx, access.Placeholders(e.Env))
+	if err != nil {
+		return "", err
+	}
+	t, err := access.ForDestination(ctx, e.Env, d.AWSDestination)
+	if err != nil {
+		return "", err
+	}
+	client := ecr.NewFromConfig(t.Config)
+	ids := []ecrtypes.ImageIdentifier{{ImageTag: aws.String(d.ImageTag)}}
+	if del {
+		_, err := client.BatchDeleteImage(ctx, &ecr.BatchDeleteImageInput{RepositoryName: aws.String(d.RepositoryName), ImageIds: ids})
+		return "", err
+	}
+	out, err := client.DescribeImages(ctx, &ecr.DescribeImagesInput{RepositoryName: aws.String(d.RepositoryName), ImageIds: ids})
+	if _, notFound := errors.AsType[*ecrtypes.ImageNotFoundException](err); notFound {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	if len(out.ImageDetails) == 0 || out.ImageDetails[0].ImagePushedAt == nil {
+		return "", nil
+	}
+	return out.ImageDetails[0].ImagePushedAt.Format(time.RFC3339Nano), nil
 }
 
 // countingHost counts the upload events it is sent, and passes every message on.

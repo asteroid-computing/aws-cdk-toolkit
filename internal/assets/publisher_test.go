@@ -13,7 +13,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/asteroid-computing/aws-cdk-toolkit/cdkerr"
 	"github.com/asteroid-computing/aws-cdk-toolkit/cloudassembly"
 	"github.com/asteroid-computing/aws-cdk-toolkit/internal/awsfake"
 	"github.com/asteroid-computing/aws-cdk-toolkit/internal/iohelper"
@@ -417,7 +416,7 @@ func TestZipUpload(t *testing.T) {
 	e.wantText(t, "build: Zip "+filepath.Join(e.dir, "some_dir")+" -> "+zipped)
 
 	// Another action's publish reuses the zip; this action's packaged it once already (H.2-D4).
-	e.p = New(e.p.io, e.p.access)
+	e.p = New(e.p.io, e.p.access, e.p.docker)
 	e.publish(t, en, PublishOptions{AllowCrossAccount: true})
 	e.wantText(t, "cached: From cache "+zipped)
 	if got := e.f.CallsTo("PutObject")[1].Body; got != put.Body {
@@ -534,18 +533,5 @@ func TestHostFailureMidPublish(t *testing.T) {
 	e.f.On("GetBucketLocation")
 	if err := e.p.Publish(t.Context(), e.simple(t), PublishOptions{AllowCrossAccount: true}); err != hostErr {
 		t.Errorf("Publish = %v, want the host's error alone", err)
-	}
-}
-
-func TestContainerImagesUnsupported(t *testing.T) {
-	e := newEnv(t)
-	en := Entry{Asset: &cloudassembly.DockerImageAssetEntry{ID: cloudassembly.AssetDestinationID{AssetID: "image", DestinationID: "d"}}, Env: cloudassembly.MakeEnvironment(account, region)}
-	err := e.p.Build(t.Context(), en)
-	if ce, ok := err.(*cdkerr.Error); !ok || ce.Code != "AssetBuildFailed" || !strings.Contains(ce.Error(), "isn't supported yet") {
-		t.Errorf("Build = %v", err)
-	}
-	wantPublishError(t, e.p.Publish(t.Context(), en, PublishOptions{}), "isn't supported yet")
-	if _, err := e.p.IsPublished(t.Context(), en, true); err == nil || !strings.Contains(err.Error(), "isn't supported yet") {
-		t.Errorf("IsPublished = %v", err)
 	}
 }

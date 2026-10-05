@@ -3,7 +3,6 @@ package assets
 import (
 	"context"
 	"errors"
-	"fmt"
 	"sync"
 
 	"github.com/asteroid-computing/aws-cdk-toolkit/cdkerr"
@@ -15,22 +14,33 @@ import (
 	"golang.org/x/sync/singleflight"
 )
 
-// Publisher builds and publishes the assets of one action: upstream's AssetPublishing, its file handler, and toolkit-lib's PublishingAws and cachedPublisher.
+// Publisher builds and publishes the assets of one action: upstream's AssetPublishing, its file and container image handlers, and toolkit-lib's PublishingAws and cachedPublisher.
 // One Publisher serves every stack and manifest of the action (H.2-D1).
 // It is safe for concurrent use; the work graph's workers share it.
 type Publisher struct {
 	io     *iohelper.Helper
 	access *awsauth.Access
+	docker Docker
 
 	accounts    cache[string]
 	ownerships  cache[ownership]
 	encryptions cache[bucketEncryption]
 	packages    cache[packaged] // by manifest directory and asset ID (H.2-D4)
+	images      cache[imageInit]
+
+	mu     sync.Mutex
+	built  map[string]bool                 // the container image entries this publisher has built, by imageKey
+	logins map[progressKey]*registryLogins // by loginScope
 }
 
-// New returns a publisher that sends its messages with io and reaches each destination through access.
-func New(io *iohelper.Helper, access *awsauth.Access) *Publisher {
-	return &Publisher{io: io, access: access}
+// progressKey identifies what upstream keeps a publisher for: a manifest, in an environment.
+type progressKey struct {
+	manifest, account, region string
+}
+
+// New returns a publisher that sends its messages with io, reaches each destination through access, and builds and pushes container images with docker.
+func New(io *iohelper.Helper, access *awsauth.Access, docker Docker) *Publisher {
+	return &Publisher{io: io, access: access, docker: docker, built: map[string]bool{}, logins: map[progressKey]*registryLogins{}}
 }
 
 // Entry is an asset entry with what building and publishing it needs.
@@ -38,7 +48,7 @@ type Entry struct {
 	// Dir is the directory of the asset's manifest, which its source's path is relative to.
 	Dir string
 
-	// Asset is the asset and one of its destinations: a *cloudassembly.FileAssetEntry; container images arrive with H.3.
+	// Asset is the asset and one of its destinations: a *cloudassembly.FileAssetEntry or a *cloudassembly.DockerImageAssetEntry.
 	Asset cloudassembly.AssetEntry
 
 	// Env is the environment of the stack whose asset it is, resolved, which the destination's placeholders are resolved with and whose account and region it is published to unless it names its own region.
@@ -63,6 +73,7 @@ type PublishOptions struct {
 
 // Build builds e's asset, sending a start message and then a success or failure message, as upstream's buildEntry does.
 // Building a file asset does nothing: packaging happens when it is published, as upstream's does.
+// Building a container image makes the local image and tags it for the destination, unless the destination has it already.
 //
 // A failure is a [cdkerr.KindToolkit] error with Code "AssetBuildFailed", which wraps this entry's error only, where upstream's carries every failure the manifest's publisher has had (Epic H's EH-5).
 func (p *Publisher) Build(ctx context.Context, e Entry) error {
@@ -71,10 +82,13 @@ func (p *Publisher) Build(ctx context.Context, e Entry) error {
 		return err
 	}
 	var err error
-	switch e.Asset.(type) {
+	switch a := e.Asset.(type) {
 	case *cloudassembly.FileAssetEntry:
-	default:
-		err = unsupported(e.Asset)
+	case *cloudassembly.DockerImageAssetEntry:
+		err = p.buildImage(ctx, e, a)
+	}
+	if notify, ok := errors.AsType[notifyError](err); ok {
+		return notify.err
 	}
 	if err != nil {
 		if nerr := p.event(ctx, e, iohost.AssetEventFail, errorText(err)); nerr != nil {
@@ -97,8 +111,9 @@ func (p *Publisher) Publish(ctx context.Context, e Entry, opts PublishOptions) e
 	switch a := e.Asset.(type) {
 	case *cloudassembly.FileAssetEntry:
 		err = p.publishFile(ctx, e, a, opts)
-	default:
-		err = unsupported(e.Asset)
+	case *cloudassembly.DockerImageAssetEntry:
+		// A container image ignores opts, as upstream's handler does: the bootstrap repository's tags are immutable, so a published tag can't be replaced.
+		err = p.publishImage(ctx, e, a)
 	}
 	if notify, ok := errors.AsType[notifyError](err); ok {
 		return notify.err
@@ -115,21 +130,20 @@ func (p *Publisher) Publish(ctx context.Context, e Entry, opts PublishOptions) e
 // IsPublished reports whether e's destination has its asset already, as upstream's isEntryPublished does; the work graph's pruning calls it before a run (I.2).
 // allowCrossAccount is [AllowCrossAccount]'s answer for the stack's environment.
 //
-// A failure to check counts as not published, after a debug message, as upstream's does; only a failure to resolve the destination's placeholders, or to send a message, is returned.
+// A failure to check counts as not published, after a debug message, as upstream's does; only a failure to send a message is returned, and, for a file asset, a failure to resolve the destination's placeholders.
 func (p *Publisher) IsPublished(ctx context.Context, e Entry, allowCrossAccount bool) (bool, error) {
+	var ok bool
+	var err error
 	switch a := e.Asset.(type) {
 	case *cloudassembly.FileAssetEntry:
-		ok, err := p.fileIsPublished(ctx, e, a, allowCrossAccount)
-		if notify, isNotify := errors.AsType[notifyError](err); isNotify {
-			return false, notify.err
-		}
-		return ok, err
+		ok, err = p.fileIsPublished(ctx, e, a, allowCrossAccount)
+	case *cloudassembly.DockerImageAssetEntry:
+		ok, err = p.imageIsPublished(ctx, e, a)
 	}
-	return false, unsupported(e.Asset)
-}
-
-func unsupported(a cloudassembly.AssetEntry) error {
-	return &cdkerr.Error{Kind: cdkerr.KindToolkit, Msg: fmt.Sprintf("Publishing asset %s isn't supported yet: only file assets can be published", a.Label(true))}
+	if notify, isNotify := errors.AsType[notifyError](err); isNotify {
+		return false, notify.err
+	}
+	return ok, err
 }
 
 // notifyError is a host's failure to take a message, which fails the action rather than the asset.

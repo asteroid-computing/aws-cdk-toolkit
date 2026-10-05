@@ -26,6 +26,7 @@ type compareCmd struct {
 	Actions compareActionsCmd `cmd:"" help:"Run the CDK CLI's ls and synth and the toolkit's List and Synth on every fixture assembly, and compare what they report. Needs the CDK CLI and Node that mise.toml pins, but no AWS credentials."`
 	Deploy  compareDeployCmd  `cmd:"" help:"Deploy a stack without assets with change sets that the toolkit prepares and the CDK CLI executes, and the other way round, against a real account. Creates and deletes a stack. Needs credentials, and the CDK CLI and Node that mise.toml pins."`
 	Assets  compareAssetsCmd  `cmd:"" help:"Publish file assets with the toolkit and deploy them with the CDK CLI, and the other way round, against a real account, and compare the two tools' zips. Creates and deletes a stack and its objects in the staging bucket. Needs credentials, a region bootstrapped with the default qualifier, and the CDK CLI and Node that mise.toml pins."`
+	Images  compareImagesCmd  `cmd:"" help:"Publish a container image asset with the toolkit and with the CDK CLI's publish-assets, each finding the other's image published, against a real account. Pushes and deletes images in the container assets repository. Needs credentials, a region bootstrapped with the default qualifier, docker running, and the CDK CLI and Node that mise.toml pins."`
 }
 
 // compareLookupsCmd compares the context the CDK CLI and the toolkit look up for the lookup fixture app (Epic D's D.2-D6, and the comparison #28 and #32 wait for).
