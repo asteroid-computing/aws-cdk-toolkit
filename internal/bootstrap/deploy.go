@@ -289,14 +289,6 @@ func update(ctx context.Context, o DeployOptions, name string, info *ToolkitInfo
 	if err != nil {
 		return Result{}, err
 	}
-	// Deploying the bootstrap stack can't rely on a bootstrap stack, so a template too large to send inline fails.
-	noToolkit := func(context.Context) (cfnstack.ToolkitInfo, error) {
-		return nil, toolkitError("BootstrapStackRequired", "Trying to perform an operation that requires a bootstrap stack; you should not see this error, this is a bug in the CDK CLI.")
-	}
-	body, err := cfnstack.BodyParameter(ctx, io, stack, o.Environment, nil, noToolkit, nil)
-	if err != nil {
-		return Result{}, err
-	}
 	values, err := deploy.StackParameters{ReplaceExisting: o.ReplaceExisting}.Resolve(deploy.NewTemplateParameters(o.Template), name, params, deployed.Parameters())
 	if err != nil {
 		return Result{}, err
@@ -316,7 +308,21 @@ func update(ctx context.Context, o DeployOptions, name string, info *ToolkitInfo
 		// A name of its own, so that bootstrapping several environments at once doesn't collide; a change set left for review keeps the default name, so that bootstrapping again replaces it.
 		changeSet.Name = "cdk-bootstrap-change-set-" + uuid.NewV4().String()
 	}
-	cs, err := deploy.Prepare(ctx, deploy.PrepareOptions{Target: target, StackInputs: deploy.StackInputs{Template: body, Parameters: values.API, Tags: o.Tags}, ChangeSet: changeSet, NoExecute: o.NoExecute, Force: o.Force})
+	opts := deploy.PrepareOptions{Target: target, StackInputs: deploy.StackInputs{Parameters: values.API, Tags: o.Tags}, ChangeSet: changeSet, NoExecute: o.NoExecute, Force: o.Force}
+	// An unchanged bootstrap stack is left alone unless forced, as upstream's is (G.6).
+	if d, err := deploy.CanSkip(ctx, opts, o.Template, values); err != nil {
+		return Result{}, err
+	} else if d != nil {
+		return Result{NoOp: true}, nil
+	}
+	// Deploying the bootstrap stack can't rely on a bootstrap stack, so a template too large to send inline fails.
+	noToolkit := func(context.Context) (cfnstack.ToolkitInfo, error) {
+		return nil, toolkitError("BootstrapStackRequired", "Trying to perform an operation that requires a bootstrap stack; you should not see this error, this is a bug in the CDK CLI.")
+	}
+	if opts.Template, err = cfnstack.BodyParameter(ctx, io, stack, o.Environment, nil, noToolkit, nil); err != nil {
+		return Result{}, err
+	}
+	cs, err := deploy.Prepare(ctx, opts)
 	if err != nil {
 		return Result{}, err
 	}

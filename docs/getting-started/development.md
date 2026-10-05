@@ -151,6 +151,7 @@ It needs the CLI release `mise.toml` pins: the one built from the [upstream base
 
 - The toolkit prepares a change set that creates a stack named `walle-compare-deploy-<random>`, and the CLI executes it; then the CLI prepares one that updates the stack, and the toolkit executes it.
   After each, the stack must be `CREATE_COMPLETE` or `UPDATE_COMPLETE`, with the resources its template declares.
+  The toolkit must then find the stack unchanged and skip deploying it again, which checks its reading of the template CloudFormation holds (G.6-D6).
 - Then it checks direct deployment on a second stack, `walle-compare-direct-<random>` (G.2-D6):
   - an empty `REVIEW_IN_PROGRESS` stack, which the CLI's `--method=direct` fails on, is replaced by the toolkit (G.2-D3);
   - the stack is created, redeployed as a no-op, and updated;

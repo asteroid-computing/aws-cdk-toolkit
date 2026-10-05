@@ -14,7 +14,7 @@
 // [Deploy] deploys the bootstrap stack, as upstream's Bootstrapper and BootstrapStack do (Epic E's E.2).
 // The template is upstream's, copied at the pinned commit by `./walle upstream bootstrap` and embedded (E.2-D1).
 // The parameters are merged with the deployed stack's, validated and refused as upstream does, with its messages, so that a stack bootstrapped by either the toolkit or the CDK CLI bootstraps again with the other without losing trust, policies, the KMS key or the boundary (E.2-D2); a refusal is a warning and a no-op, not an error.
-// The stack is deployed through a change set, from an assembly of the template written to a temporary directory, as upstream's is.
+// The stack is deployed through a change set, from an assembly of the template written to a temporary directory, as upstream's is; an unchanged stack is skipped unless forced, by G.6's check, with no change set.
 // It departs from upstream in three places:
 //
 //   - the example permissions boundary is created as the bootstrap template defines it, denying the creation of roles and users without it, where upstream's code creates a policy that denies nothing (E.2-D3);
