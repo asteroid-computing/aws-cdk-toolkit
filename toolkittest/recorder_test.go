@@ -19,7 +19,7 @@ func TestRecorder(t *testing.T) {
 	if err != nil || canned != false {
 		t.Errorf("Request with a canned response = %v, %v, want false", canned, err)
 	}
-	def, err := r.Request(ctx, iohost.SDKI1100.Req("MFA token:", nil, ""))
+	def, err := r.Request(ctx, iohost.SDKI1100.Req("MFA token:", iohost.MFATokenRequest{}, ""))
 	if err != nil || def != nil {
 		t.Errorf("Request without a canned response = %v, %v, want nil (the default)", def, err)
 	}

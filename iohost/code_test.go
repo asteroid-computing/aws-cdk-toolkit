@@ -49,7 +49,7 @@ func TestConfirmCodeDefaultsToYes(t *testing.T) {
 }
 
 func TestQuestionCodeCarriesItsDefault(t *testing.T) {
-	req := iohost.SDKI1100.Req("MFA token for arn:aws:iam::123456789012:mfa/me", nil, "")
+	req := iohost.SDKI1100.Req("MFA token for arn:aws:iam::123456789012:mfa/me", iohost.MFATokenRequest{DeviceARN: "arn:aws:iam::123456789012:mfa/me"}, "")
 	if req.Default != "" {
 		t.Errorf("Default = %#v, want the given default", req.Default)
 	}

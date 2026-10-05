@@ -14,6 +14,8 @@
 //
 // Upstream's method tracing, which logs every SDK and provider method with a global indent, is not ported (Epic D's D.3-D4).
 //
+// When a profile's role needs MFA, its mfa_serial, the token is asked of the host with a CDK_SDK_I1100 request, as upstream asks it (D.4); an empty answer, which a host that doesn't answer requests gives, goes on to STS, which refuses it with its own message.
+//
 // Role sessions are named from CDK_ROLE_SESSION_NAME or the OS user name, as upstream names them; these are the other process globals the package reads.
 package awsauth
 
@@ -23,8 +25,10 @@ import (
 
 	"github.com/asteroid-computing/aws-cdk-toolkit/cdkerr"
 	"github.com/asteroid-computing/aws-cdk-toolkit/internal/iohelper"
+	"github.com/asteroid-computing/aws-cdk-toolkit/iohost"
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/config"
+	"github.com/aws/aws-sdk-go-v2/credentials/stscreds"
 )
 
 // DefaultRegion is the region used when no other is configured, as the CDK CLI defaults.
@@ -63,7 +67,7 @@ func BaseConfig(ctx context.Context, io *iohelper.Helper, opts Options) (aws.Con
 		}
 	} else {
 		// The default region is a load option, rather than set afterwards, so that the clients the SDK makes while loading, such as the STS client of a profile that assumes a role, have it too.
-		load := []func(*config.LoadOptions) error{config.WithDefaultRegion(DefaultRegion)}
+		load := []func(*config.LoadOptions) error{config.WithDefaultRegion(DefaultRegion), config.WithAssumeRoleCredentialOptions(mfaTokens(ctx, io))}
 		if opts.Profile != "" {
 			load = append(load, config.WithSharedConfigProfile(opts.Profile))
 		}
@@ -90,6 +94,31 @@ func BaseConfig(ctx context.Context, io *iohelper.Helper, opts Options) (aws.Con
 	}
 	configure(&cfg, io)
 	return cfg, nil
+}
+
+// mfaTokens returns the assume-role option that asks the host for an MFA token, upstream's tokenCodeFn.
+// The SDK asks for a token without a context, when credentials are next needed, inside some other call; the request is sent under ctx without its cancellation, since BaseConfig's caller may have finished by then.
+func mfaTokens(ctx context.Context, io *iohelper.Helper) func(*stscreds.AssumeRoleOptions) {
+	ctx = context.WithoutCancel(ctx)
+	return func(o *stscreds.AssumeRoleOptions) {
+		// The SDK's own option function, which runs first, has set the profile's mfa_serial.
+		device := aws.ToString(o.SerialNumber)
+		o.TokenProvider = func() (string, error) {
+			if err := io.Debugf(ctx, "Require MFA token from MFA device with ARN %s", device); err != nil {
+				return "", err
+			}
+			answer, err := io.Request(ctx, iohost.SDKI1100.Req("MFA token for "+device, iohost.MFATokenRequest{DeviceARN: device}, ""))
+			if err != nil {
+				// Upstream's debug message, best effort, since the error that follows says the same.
+				_ = io.Debugf(ctx, "Failed to get MFA token %v", err)
+				return "", &cdkerr.Error{Kind: cdkerr.KindAuthentication, Code: "MfaTokenError", Msg: fmt.Sprintf("Error fetching MFA token: %v", err), Err: err}
+			}
+			if err := io.Debugf(ctx, "Successfully got MFA token from user"); err != nil {
+				return "", err
+			}
+			return answer.(string), nil
+		}
+	}
 }
 
 // regionConfigured reports whether the environment or the shared files the SDK loaded set a region.

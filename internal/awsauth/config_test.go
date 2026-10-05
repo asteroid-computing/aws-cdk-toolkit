@@ -6,10 +6,12 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/asteroid-computing/aws-cdk-toolkit/cdkerr"
+	"github.com/asteroid-computing/aws-cdk-toolkit/internal/awsfake"
 	"github.com/asteroid-computing/aws-cdk-toolkit/internal/iohelper"
 	"github.com/asteroid-computing/aws-cdk-toolkit/iohost"
 	"github.com/asteroid-computing/aws-cdk-toolkit/toolkittest"
@@ -222,3 +224,127 @@ func TestRegionFallbackReachesRoleProfile(t *testing.T) {
 type roundTripper func(*http.Request) (*http.Response, error)
 
 func (f roundTripper) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+const (
+	mfaConfig      = "[profile mfa]\nregion = eu-west-1\nrole_arn = arn:aws:iam::66666:role/Protected\nsource_profile = assumer\nmfa_serial = arn:aws:iam::11111:mfa/me\n"
+	mfaCredentials = "[assumer]\naws_access_key_id = AKIDASSUMER\naws_secret_access_key = secret\n"
+)
+
+// mfaFake starts the fake with a user who may assume the MFA-protected role, and returns a base configuration for the mfa profile whose host is rec.
+func mfaFake(t *testing.T, rec iohost.Host) (aws.Config, *awsfake.Server) {
+	t.Helper()
+	f := awsfake.New(t)
+	isolate(t, mfaConfig, mfaCredentials)
+	f.RegisterUser("11111", "AKIDASSUMER", "")
+	f.RegisterRole("66666", "arn:aws:iam::66666:role/Protected", "11111")
+	cfg, err := BaseConfig(t.Context(), iohelper.New(rec, iohost.ActionSynth), Options{Profile: "mfa", HTTPClient: f.HTTPClient()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return cfg, f
+}
+
+func TestMFAToken(t *testing.T) {
+	rec := &toolkittest.Recorder{Responses: map[string]any{iohost.SDKI1100.ID: "123456"}}
+	cfg, f := mfaFake(t, rec)
+	if _, err := cfg.Credentials.Retrieve(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	reqs := rec.Requests()
+	if len(reqs) != 1 {
+		t.Fatalf("requests = %+v, want one", reqs)
+	}
+	want := iohost.SDKI1100.Req("MFA token for arn:aws:iam::11111:mfa/me", iohost.MFATokenRequest{DeviceARN: "arn:aws:iam::11111:mfa/me"}, "")
+	if got := reqs[0]; got.Code != want.Code || got.Text != want.Text || got.Data != want.Data || got.Default != want.Default || got.Level != iohost.LevelInfo {
+		t.Errorf("request = %+v, want %+v", got, want)
+	}
+	assumed := f.AssumedRoles()
+	if len(assumed) != 1 || assumed[0].SerialNumber != "arn:aws:iam::11111:mfa/me" || assumed[0].TokenCode != "123456" {
+		t.Errorf("AssumeRole calls = %+v, want one with the device and the token", assumed)
+	}
+	var debug []string
+	for _, m := range rec.Messages() {
+		if m.Level == iohost.LevelDebug {
+			debug = append(debug, m.Text)
+		}
+	}
+	if want := []string{"Require MFA token from MFA device with ARN arn:aws:iam::11111:mfa/me", "Successfully got MFA token from user"}; !slices.Equal(debug, want) {
+		t.Errorf("debug messages = %q, want %q", debug, want)
+	}
+}
+
+// A host that doesn't answer gives the empty default, which goes on to STS, as upstream sends it (D.4-D1).
+func TestMFATokenUnanswered(t *testing.T) {
+	cfg, f := mfaFake(t, &toolkittest.Recorder{})
+	cfg.Credentials.Retrieve(t.Context())
+	if assumed := f.AssumedRoles(); len(assumed) != 1 || assumed[0].TokenCode != "" || assumed[0].SerialNumber == "" {
+		t.Errorf("AssumeRole calls = %+v, want one with the device and an empty token", assumed)
+	}
+}
+
+// failingRequests is a host whose requests fail.
+type failingRequests struct{ toolkittest.Recorder }
+
+func (*failingRequests) Request(context.Context, iohost.Request) (any, error) {
+	return nil, errors.New("no terminal")
+}
+
+func TestMFATokenHostError(t *testing.T) {
+	cfg, f := mfaFake(t, &failingRequests{})
+	_, err := cfg.Credentials.Retrieve(t.Context())
+	e, ok := errors.AsType[*cdkerr.Error](err)
+	if !ok || e.Kind != cdkerr.KindAuthentication || e.Code != "MfaTokenError" || e.Msg != "Error fetching MFA token: no terminal" {
+		t.Errorf("Retrieve = %v, want upstream's MfaTokenError", err)
+	}
+	if assumed := f.AssumedRoles(); len(assumed) != 0 {
+		t.Errorf("AssumeRole calls = %+v, want none", assumed)
+	}
+}
+
+func TestMFATokenOnlyWhenNeeded(t *testing.T) {
+	rec := &toolkittest.Recorder{}
+	f := awsfake.New(t)
+	isolate(t, "[profile plain]\nregion = eu-west-1\nrole_arn = arn:aws:iam::66666:role/Open\nsource_profile = assumer\n", mfaCredentials)
+	f.RegisterUser("11111", "AKIDASSUMER", "")
+	f.RegisterRole("66666", "arn:aws:iam::66666:role/Open", "11111")
+	cfg, err := BaseConfig(t.Context(), iohelper.New(rec, iohost.ActionSynth), Options{Profile: "plain", HTTPClient: f.HTTPClient()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := cfg.Credentials.Retrieve(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if reqs := rec.Requests(); len(reqs) != 0 {
+		t.Errorf("requests = %+v, want none for a role without MFA", reqs)
+	}
+}
+
+// contextHost answers MFA requests with a token, unless the request's context is done.
+type contextHost struct{ toolkittest.Recorder }
+
+func (h *contextHost) Request(ctx context.Context, req iohost.Request) (any, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	return "123456", nil
+}
+
+// The token is asked for when credentials are next needed, after the context BaseConfig was given may be done.
+func TestMFATokenAfterCancel(t *testing.T) {
+	f := awsfake.New(t)
+	isolate(t, mfaConfig, mfaCredentials)
+	f.RegisterUser("11111", "AKIDASSUMER", "")
+	f.RegisterRole("66666", "arn:aws:iam::66666:role/Protected", "11111")
+	ctx, cancel := context.WithCancel(t.Context())
+	cfg, err := BaseConfig(ctx, iohelper.New(&contextHost{}, iohost.ActionSynth), Options{Profile: "mfa", HTTPClient: f.HTTPClient()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cancel()
+	if _, err := cfg.Credentials.Retrieve(t.Context()); err != nil {
+		t.Fatalf("Retrieve after BaseConfig's context was cancelled = %v", err)
+	}
+	if assumed := f.AssumedRoles(); len(assumed) != 1 || assumed[0].TokenCode != "123456" {
+		t.Errorf("AssumeRole calls = %+v, want one with the token", assumed)
+	}
+}

@@ -42,6 +42,7 @@ var payloads = map[string]string{
 	"StackActivity":                "StackActivity",
 	"StackMonitoringControlEvent":  "StackMonitoringControlEvent",
 	"SdkTrace":                     "SDKTrace",
+	"MfaTokenRequest":              "MFATokenRequest",
 	"StackSelectionDetails":        "StackSelectionDetails",
 	"StackAndAssemblyData":         "StackAndAssemblyData",
 	"AssemblyData":                 "AssemblyData",

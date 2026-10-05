@@ -102,7 +102,7 @@ func TestRequestsTakeTheDefault(t *testing.T) {
 	}{
 		{iohost.ToolkitI5060.Req("Do you wish to deploy these changes?", nil), "Do you wish to deploy these changes? (auto-confirmed)\n"},
 		{iohost.Request{Message: iohost.Message{Text: "Roll back?"}, Default: false}, "Roll back? (auto-denied)\n"},
-		{iohost.SDKI1100.Req("MFA token:", nil, "123456"), "MFA token: (auto-responded with default: 123456)\n"},
+		{iohost.SDKI1100.Req("MFA token:", iohost.MFATokenRequest{}, "123456"), "MFA token: (auto-responded with default: 123456)\n"},
 	}
 	for _, tt := range tests {
 		h, _, stderr := newHost(false, false)

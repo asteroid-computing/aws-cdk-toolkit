@@ -118,6 +118,13 @@ type SDKTrace struct {
 	Content string
 }
 
+// MFATokenRequest is the payload of the request for an MFA token (CDK_SDK_I1100): upstream's MfaTokenRequest.
+// The answer is the token, as text.
+type MFATokenRequest struct {
+	// DeviceARN is the ARN, or serial number, of the MFA device a token is needed for.
+	DeviceARN string
+}
+
 // StackSelectionDetails is the payload of the message that starts synthesis (CDK_TOOLKIT_I1001).
 type StackSelectionDetails struct {
 	// Stacks is the selection the action will make from the assembly.

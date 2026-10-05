@@ -714,5 +714,5 @@ var SDKI0100 = Code[SDKTrace]{ID: "CDK_SDK_I0100", Level: LevelTrace, Descriptio
 // SDKI1100 is CDK_SDK_I1100: Get an MFA token for an MFA device.
 //
 // It is a request for a free-text answer, sent at info level.
-// Its payload is upstream's MfaTokenRequest, which is not ported yet, so Data is untyped.
-var SDKI1100 = QuestionCode[any]{ID: "CDK_SDK_I1100", Level: LevelInfo, Description: "Get an MFA token for an MFA device."}
+// Its payload is [MFATokenRequest].
+var SDKI1100 = QuestionCode[MFATokenRequest]{ID: "CDK_SDK_I1100", Level: LevelInfo, Description: "Get an MFA token for an MFA device."}

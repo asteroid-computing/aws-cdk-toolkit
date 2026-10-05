@@ -113,7 +113,8 @@ func TestGenerateTypesMappedPayloads(t *testing.T) {
 		"// Its payload is [StackSelectionDetails].\nvar ToolkitI1001 = Code[StackSelectionDetails]{",
 		"var ToolkitI1002 = Code[any]{",
 		"var ToolkitI5060 = ConfirmCode[any]{",
-		"var SDKI1100 = QuestionCode[any]{",
+		"// Its payload is [MFATokenRequest].\nvar SDKI1100 = QuestionCode[MFATokenRequest]{",
+		"var ToolkitI3110 = QuestionCode[any]{",
 		"var AssemblyI0150 = Code[any]{",
 		"var AssetsE5279 = Code[any]{",
 	} {
