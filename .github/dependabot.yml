@@ -1,0 +1,14 @@
+# Dependabot opens a pull request within about a day of each aws-cdk-go release, for the fixture app (B.6, #20).
+# The Fixtures workflow then regenerates the fixtures with the new release and runs ./walle check on them, so a release whose cloud assembly the loader can't read shows as a red pull request, naming the version, before anyone upgrades.
+# Only aws-cdk-go is watched; go get moves constructs and the jsii runtime with it when the release needs newer ones.
+version: 2
+updates:
+  - package-ecosystem: gomod
+    directory: /internal/fixtures/apps
+    schedule:
+      interval: daily
+    allow:
+      - dependency-name: github.com/aws/aws-cdk-go/awscdk/v2
+    commit-message:
+      prefix: chore(fixtures)
+    labels: []

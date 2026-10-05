@@ -61,7 +61,7 @@ The public API has been additive only since 1.0, and the IO message registry has
 - **The resource spec database** the diff loads is 15 MB of JSON with no Go package.
   A generator extracts the replacement and scrutiny flags the diff uses, about 33 KB gzipped, embedded with `go:embed`.
 - **The manifest schema version** increments on every schema change, and the loader rejects newer majors.
-  A canary that synthesizes with each new aws-cdk-go release would find out before anyone upgrades; it is deferred until the loader works ([#20](https://github.com/asteroid-computing/aws-cdk-toolkit/issues/20)).
+  A canary that synthesizes with each new aws-cdk-go release finds out before anyone upgrades: Dependabot opens a pull request for the fixture app within about a day of each release, and the Fixtures workflow regenerates the fixtures with it and runs `./walle check` ([#20](https://github.com/asteroid-computing/aws-cdk-toolkit/issues/20)).
 - **Previously deployed templates** can be YAML with CloudFormation short-form tags, so the port needs a YAML reader that understands them.
 
 Asset hashes are computed by aws-cdk-lib at synth time and read from the asset manifest, so asset zips only need to be deterministic within Go, not byte-identical to the TypeScript output.

@@ -1,0 +1,68 @@
+name: Fixtures
+
+# On a pull request that moves the fixture app's dependencies, such as Dependabot's for a new aws-cdk-go release, regenerate the fixtures with them and run ./walle check (B.6, #20).
+# A schema the loader doesn't accept fails Load, and a field it doesn't model fails the round-trip tests, so the pull request goes red, naming the release.
+# When the check passes, the regenerated fixtures are committed to the pull request, so that merging it moves the fixtures with the pin (B.6-D2).
+# Nothing here touches AWS, and it needs no secrets.
+
+on:
+  pull_request:
+    branches:
+      - main
+    types: [opened, synchronize, reopened]
+    paths:
+      - "internal/fixtures/apps/go.mod"
+
+# Committing the fixtures needs write access; a pull request from a fork gets a read-only token whatever this asks, and its commit step is skipped.
+permissions:
+  contents: write
+
+concurrency:
+  group: fixtures-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  regenerate:
+    name: Regenerate fixtures
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        # https://github.com/actions/checkout
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.pull_request.head.ref }}
+          repository: ${{ github.event.pull_request.head.repo.full_name }}
+
+      # As in pull-request.yaml.
+      - name: Setup Go
+        # https://github.com/actions/setup-go
+        uses: actions/setup-go@v6
+        with:
+          go-version: "1.27"
+          cache-dependency-path: "**/go.sum"
+
+      # The major version mise.toml pins; aws-cdk-go runs aws-cdk-lib through jsii, which needs Node.
+      - name: Setup Node
+        # https://github.com/actions/setup-node
+        uses: actions/setup-node@v7
+        with:
+          node-version: "24"
+
+      - name: Synthesize the fixtures
+        run: ./walle fixtures synth
+
+      - name: Check
+        run: ./walle check
+
+      - name: Commit the regenerated fixtures
+        if: github.event.pull_request.head.repo.full_name == github.repository
+        run: |
+          if git diff --quiet -- internal/fixtures/synth; then
+            echo "The fixtures are unchanged."
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add internal/fixtures/synth
+          git commit -m "chore(fixtures): regenerate the fixtures"
+          git push
