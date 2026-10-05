@@ -188,6 +188,36 @@ func TestDeployAssets(t *testing.T) {
 		}
 		successfulDeployment(t, e.rec)
 	})
+	t.Run("pruning reads the cross-account rule, and an object in another account's bucket isn't taken as published where that is forbidden (H.2-D5)", func(t *testing.T) {
+		e := newDeployEnv(t)
+		// A staging bucket and a bootstrap version below 21 forbid publishing to another account's bucket.
+		e.m.CreateStackSync(awsfake.StackSetup{Name: "CDKToolkit", Outputs: []types.Output{{OutputKey: aws.String("BucketName"), OutputValue: aws.String("cdk-hnb659fds-assets-11111-eu-west-3")}, {OutputKey: aws.String("BootstrapVersion"), OutputValue: aws.String("20")}}})
+		e.published()
+		e.f.On("GetBucketLocation")
+		e.f.Handle("GetBucketLocation", func(c awsfake.Call) awsfake.Response {
+			if c.Header.Get("X-Amz-Expected-Bucket-Owner") != "" {
+				return awsfake.Response{Status: http.StatusForbidden, Body: awsfake.S3Error("AccessDenied", "Access Denied")}
+			}
+			return awsfake.Response{Status: http.StatusOK, Body: "<LocationConstraint/>"}
+		})
+		res, err := e.deploy(t, fixture("stack-with-asset"), DeployOptions{})
+		if ce := findError(err, func(e *cdkerr.Error) bool { return e.Code == "AssetPublishFailed" }); ce == nil || !strings.Contains(err.Error(), "UNEXPECTED BUCKET OWNER DETECTED") {
+			t.Fatalf("Deploy() = %v, want the publishes to refuse the bucket", err)
+		}
+		// Upstream's check lists the keys, finds them, prunes the publishes, and deploys the stack from the other account's objects.
+		if got := e.calls("ListObjectsV2", "PutObject", "CreateChangeSet"); len(got) != 0 || res == nil || len(res.Stacks) != 0 {
+			t.Errorf("calls %v, result %+v; want nothing listed, uploaded or deployed", got, res)
+		}
+		reads := 0
+		for _, c := range e.f.CallsTo("DescribeStacks") {
+			if c.Params.Get("StackName") == "CDKToolkit" {
+				reads++
+			}
+		}
+		if reads != 1 {
+			t.Errorf("the toolkit stack read %d times, want once, for the environment", reads)
+		}
+	})
 	t.Run("deploy of nested stacks", func(t *testing.T) {
 		const parent, nested = "a9cd13a791f4aef397eef949b7375a06233528c6dc5559e0955ea3d260de5d6e", "84881fa3c56e505d58f036e6da9f57de51fa9de913ca7e21af7b485fad281b95"
 		e := newDeployEnv(t)

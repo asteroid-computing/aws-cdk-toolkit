@@ -204,11 +204,11 @@ type DeployedStack struct {
 // The selected stacks' validation findings are checked first, as [Toolkit.Synth] checks them; a selection of no stacks gets CDK_TOOLKIT_E5001 and an empty result.
 //
 // The stacks' assets, those of their asset manifests, the template asset aws-cdk-lib's default synthesizer gives every stack included, are built and published as [Toolkit.PublishAssets] builds and publishes them, each one before the stack that needs it: every build before any stack, unless AssetBuildTime says just in time, AssetBuildConcurrency builds and 8 publishes at once, or one of each with NoAssetParallelism.
-// Unless ForceAssetPublishing is set, the destinations that have their assets already are left out first, as I.2's pruning leaves them out, and the toolkit stack isn't read for that, as upstream's isn't (H.2-D5: mirrors upstream pending review).
+// Unless ForceAssetPublishing is set, the destinations that have their assets already are left out first, as I.2's pruning leaves them out, following the cross-account rule of each stack's environment, read from its toolkit stack once per environment, so that where publishing to another account's bucket is forbidden an object in such a bucket isn't taken as published, where upstream's check reads no rule and takes it as published (H.2-D5).
 // Each build and publish is a span, CDK_TOOLKIT_I5210 and CDK_TOOLKIT_I5220, around the publisher's messages, and container images are built and pushed with the docker CLI that CDK_DOCKER names, or docker, run with the process's environment (H.3-D2).
 // [ExecuteChangeSetDeployment] builds and publishes nothing, as upstream's doesn't, since the command that prepared the change set published them; the destinations are still checked unless forced, as upstream's are.
 // A template too large to pass to CloudFormation directly, from a stack that doesn't publish its template as an asset, is uploaded to the environment's staging bucket before its stack's change set is created, outside any span, unforced, with the cross-account rule of the stack's environment, as the CDK CLI uploads it.
-// It is built and then published, as H.2 has it, so its messages are a build's and a publish's, where upstream's legacy publishAssets sends one start and one success for both; and the toolkit stack is read for the cross-account rule only when there is such a template, once per environment, where upstream reads it for every stack it deploys.
+// It is built and then published, as H.2 has it, so its messages are a build's and a publish's, where upstream's legacy publishAssets sends one start and one success for both; and the toolkit stack is read for the cross-account rule once per environment, when assets are checked or published or such a template is uploaded, where upstream reads it for every stack it deploys.
 //
 // Each stack is deployed as upstream's deploy action deploys it.
 // A stack with no resources is skipped, with CDK_TOOLKIT_W5021, or, when it exists, deleted, with CDK_TOOLKIT_W5022, as [Toolkit.Destroy] deletes it, asking CDK_TOOLKIT_I7010, whose decline fails the stack with Code "DestroyAborted"; it is deleted with opts.RoleARN and StackEventPollingInterval, where upstream's polls at the defaults (K.3-D9).
@@ -228,7 +228,7 @@ type DeployedStack struct {
 // A stack's error is "<stack name> failed: " and its cause, which errors.Is and errors.As find, as they do a cancellation's (K.3-D11); the errors of stacks that failed together are joined.
 // A change set the deployment prepared and didn't execute is deleted on every way out, and with it a stack that was only its shell.
 //
-// It departs from upstream in ten places:
+// It departs from upstream in twelve places:
 //
 //   - a negative Concurrency or AssetBuildConcurrency is refused before synthesis, and an AssetBuildConcurrency of zero means 1, where upstream's work graph never settles for either (G.8-D5, I.1-D4);
 //   - when a stack fails, the stacks deployed until then are returned beside the errors of every stack that failed, joined, where upstream rejects with the last error only (EI-1, EI-4);
@@ -237,9 +237,11 @@ type DeployedStack struct {
 //   - a stack's error wraps its cause, so that errors.As finds a deployment's or a bootstrap stack's error directly, where upstream's is a new error naming the cause's code (K.3-D11);
 //   - the outputs file is written once, when Deploy returns, however it returns, where upstream writes it after each stack that gets far enough; a file that can't be written is joined with the deployment's error, or returned beside the result of a deployment that succeeded, where upstream's write error replaces the deployment's; and two selected stacks with one name fail the action before anything is deployed, where upstream writes the outputs of whichever finished last (G.11-D3, G.11-D4, G.11-D6);
 //   - every message of a rollback the deployment performs first carries the deploy action, where upstream's work sends its own with the rollback action (K.3-D8);
-//   - a stack's span ends when the stack fails, with its usual "Total time" text, where upstream leaves it open (K.3-D10);
+//   - a stack's span ends when the stack fails, with its usual "Total time" text, where upstream leaves it open (K.3-D10), and so does an asset's when its build or publish fails;
 //   - a change set that replaces a resource, in a deployment with rollback disabled, is executed again with rollback enabled once CDK_TOOLKIT_I5050 confirms it, so that the change set executed is the one approved, where upstream removes it and executes a new one nobody approved (K.3-D5);
-//   - a stack with no resources is deleted polling at StackEventPollingInterval, where upstream polls at the defaults whatever the option says (K.3-D9).
+//   - a stack with no resources is deleted polling at StackEventPollingInterval, where upstream polls at the defaults whatever the option says (K.3-D9);
+//   - leaving out the destinations that have their assets already follows the cross-account rule, as publishing does, where upstream's check doesn't (H.2-D5);
+//   - each asset event's payload carries its asset, the entry's own progress and the stack name of the call's own entry, where upstream's carries no asset, a percentage that passes 100, and the first caller's stack name (H.2-D8).
 //
 // Cancelling ctx stops new deployments, builds and publishes; a CloudFormation operation already started goes on, and an upload already started is stopped, as the toolkit's Cancellation section says.
 func (t *Toolkit) Deploy(ctx context.Context, src Source, opts DeployOptions) (*DeployResult, error) {
