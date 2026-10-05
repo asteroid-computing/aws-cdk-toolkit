@@ -156,13 +156,15 @@ func prepare(ctx context.Context, io *iohelper.Helper, t deploy.Target, stack *c
 		return err
 	}
 	cs, err := deploy.Prepare(ctx, deploy.PrepareOptions{
-		Target:           t,
-		Template:         body,
-		Parameters:       params.API,
-		Tags:             deploy.StackTags(nil, stack.Tags),
-		NotificationARNs: arns,
-		ChangeSet:        deploy.ChangeSetOptions{Name: changeSet},
-		NoExecute:        true,
+		Target: t,
+		StackInputs: deploy.StackInputs{
+			Template:         body,
+			Parameters:       params.API,
+			Tags:             deploy.StackTags(nil, stack.Tags),
+			NotificationARNs: arns,
+		},
+		ChangeSet: deploy.ChangeSetOptions{Name: changeSet},
+		NoExecute: true,
 	})
 	if err != nil {
 		return err

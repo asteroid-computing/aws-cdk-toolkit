@@ -109,7 +109,20 @@ type ChangeSetOptions struct {
 // PrepareOptions are the options for [Prepare].
 type PrepareOptions struct {
 	Target
+	StackInputs
 
+	// ChangeSet are the change set's options.
+	ChangeSet ChangeSetOptions
+
+	// NoExecute says the change set won't be executed: it is announced as waiting for someone to execute it, and kept even when it has no changes.
+	NoExecute bool
+
+	// Force says the deployment was forced, for the warning when the change set has no changes.
+	Force bool
+}
+
+// StackInputs are what a deployment sends CloudFormation for the stack, whichever way it deploys: upstream's commonPrepareOptions (G.2-D1).
+type StackInputs struct {
 	// Template is the template to deploy, from [cfnstack.BodyParameter], published already if it was uploaded.
 	Template cfnstack.TemplateBody
 
@@ -124,15 +137,6 @@ type PrepareOptions struct {
 
 	// RoleARN is the role CloudFormation deploys the stack with; empty means the stack's, or the caller's credentials.
 	RoleARN string
-
-	// ChangeSet are the change set's options.
-	ChangeSet ChangeSetOptions
-
-	// NoExecute says the change set won't be executed: it is announced as waiting for someone to execute it, and kept even when it has no changes.
-	NoExecute bool
-
-	// Force says the deployment was forced, for the warning when the change set has no changes.
-	Force bool
 }
 
 // Lookup looks up the stack to deploy as name, and returns it as the deployment will find it: upstream's lookup at the start of deployStack (G.1-D1, as amended).

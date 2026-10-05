@@ -152,7 +152,7 @@ func (e *env) prepare(t *testing.T, o options) (*ChangeSet, error) {
 	if err != nil {
 		return nil, err
 	}
-	return Prepare(ctx, PrepareOptions{Target: target, Template: body, Parameters: params.API, Tags: StackTags(nil, stack.Tags), NotificationARNs: arns, ChangeSet: o.changeSet, NoExecute: o.noExecute, Force: o.force})
+	return Prepare(ctx, PrepareOptions{Target: target, StackInputs: StackInputs{Template: body, Parameters: params.API, Tags: StackTags(nil, stack.Tags), NotificationARNs: arns}, ChangeSet: o.changeSet, NoExecute: o.noExecute, Force: o.force})
 }
 
 // deploy deploys the stack as upstream's deployStack does with the change-set and execute-change-set methods, as K.3 will: prepare, or describe the existing change set, then execute, and clean up a change set left unexecuted.
@@ -1120,7 +1120,7 @@ func TestLargeTemplate(t *testing.T) {
 		if err != nil || len(published.keys) != 1 {
 			t.Fatalf("BodyParameter() = %+v, %v, with %d assets; want one uploaded", body, err, len(published.keys))
 		}
-		cs, err := Prepare(t.Context(), PrepareOptions{Target: target, Template: body, Tags: []types.Tag{}})
+		cs, err := Prepare(t.Context(), PrepareOptions{Target: target, StackInputs: StackInputs{Template: body, Tags: []types.Tag{}}})
 		if err != nil {
 			t.Fatal(err)
 		}
