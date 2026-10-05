@@ -59,7 +59,7 @@ The public API has been additive only since 1.0, and the IO message registry has
 - **Diff output** depends on JavaScript key order, `JSON.stringify`, jsdiff hunk boundaries and chalk escape codes.
   We port the diff semantics and define our own golden output rather than chase byte parity.
 - **The resource spec database** the diff loads is 15 MB of JSON with no Go package.
-  A generator extracts the replacement and scrutiny flags the diff uses, about 33 KB gzipped, embedded with `go:embed`.
+  A generator extracts the replacement and scrutiny flags the diff uses, for every top-level property, embedded with `go:embed` as 627 KB of text, 85 KB gzipped, which adds about 650 KB to a binary that diffs (J.1-D2, J.1-D3, #71).
 - **The manifest schema version** increments on every schema change, and the loader rejects newer majors.
   A canary that synthesizes with each new aws-cdk-go release would find out before anyone upgrades; it is deferred until the loader works ([#20](https://github.com/asteroid-computing/aws-cdk-toolkit/issues/20)).
 - **Previously deployed templates** can be YAML with CloudFormation short-form tags, so the port needs a YAML reader that understands them.

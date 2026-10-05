@@ -9,6 +9,7 @@ Every behaviour question is settled by reading the code at this commit.
 | Commit                | [`00fb6f633ebd6f4693afd4bc2e1519d6b53e0091`](https://github.com/aws/aws-cdk-cli/tree/00fb6f633ebd6f4693afd4bc2e1519d6b53e0091)                    |
 | Package               | [`@aws-cdk/toolkit-lib`](https://github.com/aws/aws-cdk-cli/tree/00fb6f633ebd6f4693afd4bc2e1519d6b53e0091/packages/%40aws-cdk/toolkit-lib) 1.42.0 |
 | Cloud assembly schema | v54                                                                                                                                               |
+| Resource spec         | `@aws-cdk/aws-service-spec` 0.1.212                                                                                                               |
 | Bootstrap template    | v32                                                                                                                                               |
 | IO message codes      | 119                                                                                                                                               |
 | Owner                 | AJ Beck                                                                                                                                           |
@@ -59,12 +60,22 @@ Refresh them with:
 ./walle upstream schema
 ```
 
+## Resource spec
+
+`internal/spec/resources.tsv` holds the CloudFormation resource facts the template diff reads, extracted from the `@aws-cdk/aws-service-spec` version that the baseline's `yarn.lock` resolves, the copy the pinned CLI bundles.
+The database is megabytes, so it isn't kept here: `./walle check` checks only that the table's header names the baseline, and the Resource spec workflow regenerates it over the network on pull requests that touch the table, its generator or the pin.
+Refresh it with:
+
+```bash
+./walle upstream spec
+```
+
 ## Moving the baseline
 
 Moving the baseline is a deliberate change, made in one pull request:
 
 1. Update `Commit` and `ToolkitLibVersion` in `cmd/walle/internal/upstream/upstream.go`, and the table above.
-2. Run `./walle upstream fixtures`, `./walle upstream codes` and `./walle upstream schema`, and review the fixture, message-code and schema diffs.
+2. Run `./walle upstream fixtures`, `./walle upstream codes`, `./walle upstream schema` and `./walle upstream spec`, and review the fixture, message-code, schema and resource-spec diffs.
    If the schema changed, update `cloudassembly`'s types and `SchemaVersion` until its tests pass, and regenerate our own fixtures with `./walle fixtures synth` against an `aws-cdk-go` release that writes the new version.
 3. Review the upstream changes between the old and new commits in areas already ported, and record what was carried over or deliberately not.
 

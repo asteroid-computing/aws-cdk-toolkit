@@ -175,6 +175,7 @@ func ReadFile(r io.Reader, name string) ([]byte, error) {
 
 // ReadFiles reads a gzipped source tarball of the upstream repository from r and returns the contents of the named files, keyed by name, reading the tarball once.
 // Names are slash-separated paths from the repository root, and it is an error if any is missing.
+// It reads any gzipped tarball whose files are under one top-level directory, as an npm package's are, under package/.
 func ReadFiles(r io.Reader, names ...string) (map[string][]byte, error) {
 	gz, err := gzip.NewReader(r)
 	if err != nil {

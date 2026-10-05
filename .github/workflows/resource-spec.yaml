@@ -1,0 +1,45 @@
+name: Resource spec
+
+# Regenerate internal/spec/resources.tsv over the network and fail if it differs from the committed table (J.1-D5).
+# ./walle check verifies only the table's header offline, since its input is megabytes; this runs when the table, its generator or the upstream pin might have changed it.
+# It is its own workflow because paths filters apply to a whole workflow, and ./walle check must run on every pull request.
+# Nothing here touches AWS.
+
+on:
+  pull_request:
+    branches:
+      - main
+    types: [opened, synchronize, reopened]
+    paths:
+      - "internal/spec/**"
+      - "cmd/walle/internal/spec/**"
+      - "cmd/walle/internal/upstream/**"
+      - "cmd/walle/upstream.go"
+      - ".github/workflows/resource-spec.yaml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: resource-spec-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  spec:
+    name: Resource spec
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        # https://github.com/actions/checkout
+        uses: actions/checkout@v7
+
+      # As in pull-request.yaml.
+      - name: Setup Go
+        # https://github.com/actions/setup-go
+        uses: actions/setup-go@v6
+        with:
+          go-version: "1.27"
+          cache-dependency-path: "**/go.sum"
+
+      - name: Check the resource table
+        run: ./walle upstream spec --check

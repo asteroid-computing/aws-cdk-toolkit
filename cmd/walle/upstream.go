@@ -1,14 +1,19 @@
 package main
 
 import (
+	"bytes"
 	"context"
+	"encoding/json/v2"
 	"fmt"
+	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
 
 	"github.com/asteroid-computing/aws-cdk-toolkit/cmd/walle/internal/codes"
+	"github.com/asteroid-computing/aws-cdk-toolkit/cmd/walle/internal/spec"
 	"github.com/asteroid-computing/aws-cdk-toolkit/cmd/walle/internal/upstream"
 )
 
@@ -21,6 +26,7 @@ type upstreamCmd struct {
 	Fixtures upstreamFixturesCmd `cmd:"" help:"Replace internal/fixtures/testdata with toolkit-lib's fixtures at the pinned commit."`
 	Codes    upstreamCodesCmd    `cmd:"" help:"Refresh the copy of toolkit-lib's message registry at the pinned commit and regenerate the message codes and span definitions from it."`
 	Schema   upstreamSchemaCmd   `cmd:"" help:"Refresh the copy of the cloud assembly JSON Schemas at the pinned commit, which package cloudassembly's tests check its types against."`
+	Spec     upstreamSpecCmd     `cmd:"" help:"Regenerate internal/spec's resource table from the @aws-cdk/aws-service-spec version yarn.lock resolves at the pinned commit."`
 }
 
 // upstreamFixturesCmd refreshes the fixture corpus from the pinned upstream commit.
@@ -138,4 +144,91 @@ func (c *upstreamSchemaCmd) Run(ctx context.Context, r *repo) error {
 	}
 	fmt.Fprintf(os.Stderr, "walle: wrote %s from %s@%s to %s\n", strings.Join(schemaFiles, ", "), upstream.Repository, upstream.Commit[:12], schemaDir)
 	return nil
+}
+
+// upstreamSpecCmd regenerates internal/spec's resource table (J.1).
+// It reads the version of @aws-cdk/aws-service-spec that yarn.lock resolves at the pinned commit, downloads that version from the npm registry, checks it against the registry's integrity hash, and extracts the table.
+// With --check it writes nothing, and fails if the table differs from what it would write, as CI runs it when the table, its generator or the pin changes (J.1-D5).
+type upstreamSpecCmd struct {
+	Check bool `help:"Fail if the table differs from what would be written, instead of writing it."`
+}
+
+func (c *upstreamSpecCmd) Run(ctx context.Context, r *repo) error {
+	fmt.Fprintf(os.Stderr, "==> downloading %s\n", upstream.TarballURL())
+	body, err := upstream.Download(ctx, http.DefaultClient)
+	if err != nil {
+		return err
+	}
+	defer body.Close()
+	lock, err := upstream.ReadFile(body, spec.YarnLockPath)
+	if err != nil {
+		return err
+	}
+	version, err := spec.Version(lock)
+	if err != nil {
+		return err
+	}
+
+	meta := "https://registry.npmjs.org/" + url.PathEscape(spec.Package) + "/" + version
+	fmt.Fprintf(os.Stderr, "==> reading %s\n", meta)
+	b, err := get(ctx, meta)
+	if err != nil {
+		return err
+	}
+	var dist struct {
+		Dist struct {
+			Tarball   string `json:"tarball"`
+			Integrity string `json:"integrity"`
+		} `json:"dist"`
+	}
+	if err := json.Unmarshal(b, &dist); err != nil {
+		return fmt.Errorf("%s: %w", meta, err)
+	}
+	fmt.Fprintf(os.Stderr, "==> downloading %s\n", dist.Dist.Tarball)
+	tgz, err := get(ctx, dist.Dist.Tarball)
+	if err != nil {
+		return err
+	}
+	table, duplicates, err := spec.Table(tgz, version, dist.Dist.Integrity, upstream.Repository, upstream.Commit)
+	if err != nil {
+		return err
+	}
+	for _, d := range duplicates {
+		fmt.Fprintf(os.Stderr, "walle: warning: %s@%s has resource type %s more than once; the first is kept, as upstream keeps it\n", spec.Package, version, d)
+	}
+
+	path := filepath.Join(r.root, filepath.FromSlash(spec.TablePath))
+	if c.Check {
+		got, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		if !bytes.Equal(got, table) {
+			return fmt.Errorf("%s differs from what %s@%s gives; run ./walle upstream spec", spec.TablePath, spec.Package, version)
+		}
+		fmt.Fprintf(os.Stderr, "walle: %s is what %s@%s gives\n", spec.TablePath, spec.Package, version)
+		return nil
+	}
+	if err := os.WriteFile(path, table, 0o644); err != nil {
+		return err
+	}
+	fmt.Fprintf(os.Stderr, "walle: wrote %s from %s@%s, which yarn.lock resolves at %s@%s\n", spec.TablePath, spec.Package, version, upstream.Repository, upstream.Commit[:12])
+	return nil
+}
+
+// get returns the body of a GET of u, failing on any status but 200.
+func get(ctx context.Context, u string) ([]byte, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
+	if err != nil {
+		return nil, err
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("GET %s: %s", u, resp.Status)
+	}
+	return io.ReadAll(resp.Body)
 }
