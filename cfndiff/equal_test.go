@@ -29,7 +29,18 @@ func format(t testing.TB, v any) string {
 	return string(b)
 }
 
-// Equal agrees with upstream's deepEqual on every pair in the oracle's table, the rows of J.2-D4 included, since D4 mirrors upstream; regenerate it with equal.mjs.
+// d4Pairs are the oracle's pairs that upstream's deepEqual calls equal only through its numeric rule applied beyond a string and a number, which J.2-D4 fixes, so [Equal] calls them different.
+// Each is the pair as compact JSON.
+var d4Pairs = []string{
+	// A string and a bool that toString doesn't match, equal through Number() of both.
+	`["1",true]`, `[true,"1"]`, `["0",false]`, `[false,"0"]`, `["",false]`, `["1.0",true]`,
+	// Two different strings that read as the same number.
+	`["1.10","1.1"]`, `["007","7"]`, `["1e1","10"]`, `["","  "]`, `["0x10","16"]`, `["0o17","15"]`, `["+5","5"]`, `[".5","0.5"]`, `["Infinity","+Infinity"]`,
+	// A string and a value that Number() reads as the same number.
+	`["",null]`, `[null,""]`, `["0",null]`, `["5",["5"]]`, `["5",[5]]`, `["5",[[5]]]`, `["",[]]`, `["0",[]]`, `["",[null]]`,
+}
+
+// Equal agrees with upstream's deepEqual on every pair in the oracle's table but the pairs J.2-D4 changes, which it calls different where upstream calls them equal; regenerate the table with equal.mjs.
 func TestEqualMatchesUpstream(t *testing.T) {
 	b, err := os.ReadFile("testdata/equal/equal.golden.json")
 	if err != nil {
@@ -39,11 +50,28 @@ func TestEqualMatchesUpstream(t *testing.T) {
 	if len(rows) < 100 {
 		t.Fatalf("the oracle has %d rows", len(rows))
 	}
+	fixed := map[string]bool{}
+	for _, p := range d4Pairs {
+		fixed[format(t, parse(t, p))] = false
+	}
 	for _, row := range rows {
 		r := row.([]any)
 		a, b, want := r[0], r[1], r[2].(bool)
+		pair := format(t, []any{a, b})
+		if _, ok := fixed[pair]; ok {
+			if !want {
+				t.Errorf("upstream's Equal(%s, %s) = false; the pair isn't one D4 changes", format(t, a), format(t, b))
+			}
+			fixed[pair] = true
+			want = false
+		}
 		if got := Equal(a, b); got != want {
 			t.Errorf("Equal(%s, %s) = %t, want %t", format(t, a), format(t, b), got, want)
+		}
+	}
+	for pair, seen := range fixed {
+		if !seen {
+			t.Errorf("D4's pair %s isn't in the oracle's table", pair)
 		}
 	}
 }
@@ -74,13 +102,13 @@ func TestEqualBeyondJSON(t *testing.T) {
 	}
 }
 
-// equalAsNumbers mirrors deepEqual's numeric rule, pending review of J.2-D4: when either value is a string, Number() of both decides.
-// Each row marked fix changes when D4's fix is approved; the others hold either way.
+// equalAsNumbers applies deepEqual's numeric rule only between a string and a number (J.2-D4).
+// The rows marked upstream are those upstream's rule, applied whenever either value is a string, calls equal, where the fix doesn't.
 func TestEqualAsNumbers(t *testing.T) {
 	tests := []struct {
-		a, b any
-		want bool
-		fix  bool // the fix, which applies the rule only between a string and a number, gives the opposite
+		a, b     any
+		want     bool
+		upstream bool // upstream's rule gives the opposite
 	}{
 		{"10", 10.0, true, false},
 		{10.0, "10", true, false},
@@ -90,18 +118,18 @@ func TestEqualAsNumbers(t *testing.T) {
 		{"", 0.0, true, false},
 		{"10", 11.0, false, false},
 		{"abc", 0.0, false, false},
-		{"1.10", "1.1", true, true},
-		{"007", "7", true, true},
-		{"1e1", "10", true, true},
-		{"", "  ", true, true},
-		{"", nil, true, true},
-		{"0", nil, true, true},
-		{"0", false, true, true},
-		{"1", true, true, true},
-		{"5", []any{"5"}, true, true},
-		{"5", []any{[]any{5.0}}, true, true},
-		{"", []any{}, true, true},
-		{"", []any{nil}, true, true},
+		{"1.10", "1.1", false, true},
+		{"007", "7", false, true},
+		{"1e1", "10", false, true},
+		{"", "  ", false, true},
+		{"", nil, false, true},
+		{"0", nil, false, true},
+		{"0", false, false, true},
+		{"1", true, false, true},
+		{"5", []any{"5"}, false, true},
+		{"5", []any{[]any{5.0}}, false, true},
+		{"", []any{}, false, true},
+		{"", []any{nil}, false, true},
 		{"1,2", []any{"1", "2"}, false, false},
 		{"0", &Object{}, false, false},
 		{"abc", "abc", false, false},
@@ -112,7 +140,7 @@ func TestEqualAsNumbers(t *testing.T) {
 	}
 	for _, tt := range tests {
 		if got := equalAsNumbers(tt.a, tt.b); got != tt.want {
-			t.Errorf("equalAsNumbers(%#v, %#v) = %t, want %t (fix: %t)", tt.a, tt.b, got, tt.want, tt.want != tt.fix)
+			t.Errorf("equalAsNumbers(%#v, %#v) = %t, want %t (upstream's: %t)", tt.a, tt.b, got, tt.want, tt.want != tt.upstream)
 		}
 	}
 }

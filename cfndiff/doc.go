@@ -23,7 +23,7 @@
 //
 // # What mirrors upstream
 //
-// The diff mirrors upstream's at the pinned commit, apart from what Go can't sensibly reproduce (J.2-D8):
+// The diff mirrors upstream's at the pinned commit, apart from the upstream defects it fixes and what Go can't sensibly reproduce (J.2-D8), both below:
 //
 //   - [FullDiff] normalizes copies of its templates, then diffs them as [DiffTemplate] does; neither changes its arguments.
 //   - Sections are diffed in the order JavaScript sorts their names; a section whose two values are equal makes no difference, and a section the diff doesn't know goes into Unknown.
@@ -35,18 +35,18 @@
 //   - A replacement is followed through references to a fixed point, but only through a Ref or Fn::GetAtt that isn't inside another intrinsic function, so a reference in Fn::Join or Fn::Sub doesn't carry it, and only from a resource that will certainly be replaced; see [DiffTemplate] (J.2-D7).
 //   - A resource's impact is the worst of its properties', with upstream's ranking, ties going to the later.
 //
-// # Upstream defects mirrored pending review
+// # Upstream defects fixed
 //
-// Two upstream defects are mirrored, each in one small function with its own test, until their fixes are reviewed; approving a fix changes only that function and its test's rows:
+// Two upstream defects in the diff are fixed, each in one small function whose test shows what upstream gets wrong (#72):
 //
-//   - J.2-D4, equalAsNumbers: [Equal]'s numeric rule applies whenever either value is a string, so two different strings that read as the same number, such as "1.10" and "1.1", are equal, and a change between them, to an SSM parameter's value for example, is reported as no change.
-//     The proposed fix applies the rule only between a string and a number.
-//   - J.2-D6, splitGetAtt: the short form of Fn::GetAtt is split at every dot, so "DB.Endpoint.Address" differs from the long form ["DB", "Endpoint.Address"], and a property referring to it may be reported as replacing its resource.
-//     The proposed fix splits at the first dot only.
+//   - J.2-D4, equalAsNumbers: [Equal]'s numeric rule applies only between a string and a number, so 10 and "10" are still equal.
+//     Upstream applies it whenever either value is a string, so two different strings that read as the same number, such as "1.10" and "1.1", are equal, and a change between them, to an SSM parameter's value for example, is reported as no change, even with a change set that reports it.
+//   - J.2-D6, splitGetAtt: the short form of Fn::GetAtt is split at the first dot, so "DB.Endpoint.Address" is the long form ["DB", "Endpoint.Address"].
+//     Upstream splits at every dot, so the two forms differ, and a property referring to such an attribute may be reported as replacing its resource.
 //
 // # JavaScript artefacts
 //
 // Upstream's templates are plain JavaScript objects, which inherit Object.prototype's members, and its code reads keys from them: a member named hasOwnProperty in two compared objects makes its diff throw, and a property or section named constructor or toString is misread.
-// Mirroring that would mean writing code that fails on those names, so the package does what Go does naturally (J.2-D8): every key is only a key, a value that isn't an object where an object belongs (a section, a resource, Properties) reads as an empty object, a Type that isn't a string reads as no type, and a section that is null on one side and missing on the other makes no difference, where upstream's would throw.
+// Mirroring that would mean writing code that fails on those names, so the package does what Go does naturally (J.2-D8, approved on #72): every key is only a key, a value that isn't an object where an object belongs (a section, a resource, Properties) reads as an empty object, a Type that isn't a string reads as no type, and a section that is null on one side and missing on the other makes no difference, where upstream's would throw.
 // Only the first of these arises in templates CloudFormation accepts.
 package cfndiff

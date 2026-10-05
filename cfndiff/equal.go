@@ -12,7 +12,7 @@ import (
 //
 //   - Two scalars are equal when they are the same string, bool or number, 0 and -0 alike, or both null; an *Object is equal to itself, as JavaScript's === makes it.
 //   - A string and a bool are equal when the string is "true" or "false" and matches, since CloudFormation accepts a string in a boolean field.
-//   - When either value is a string, the two are equal when JavaScript's Number() reads them as the same number, since CloudFormation treats 10 and "10" alike; see equalAsNumbers for what else that rule makes equal (J.2-D4).
+//   - A string and a number are equal when JavaScript's Number() reads the string as the number, since CloudFormation treats 10 and "10" alike; upstream applies the rule whenever either value is a string, which this doesn't (see equalAsNumbers, J.2-D4).
 //   - Otherwise values of different kinds differ, arrays are equal element by element, and objects are equal when they have the same members with equal values, in any order.
 //   - A member named DependsOn, at any depth, compares a one-element array equal to its element, and two arrays equal when they hold the same elements in any order, duplicates counted.
 //     Two DependsOn values neither of which is an array are not equal, as upstream has it; [FullDiff] reads a DependsOn string as a one-element array before it compares.
@@ -96,38 +96,20 @@ func stringMatchesBool(s, b any) bool {
 	return ok && str == strconv.FormatBool(bv)
 }
 
-// equalAsNumbers is deepEqual's numeric rule: when either value is a string, the two are equal when JavaScript's Number() reads both as the same number.
+// equalAsNumbers is deepEqual's numeric rule, as J.2-D4 fixes it: a string and a number are equal when JavaScript's Number() reads the string as the number, so 10 and "10" are equal, and so are "0o17" and 15, which EJ-2 relies on.
 //
-// J.2-D4: this mirrors upstream pending review.
-// Besides 10 and "10", the rule makes two different strings equal when they read as the same number, such as "1.10" and "1.1", "007" and "7", or "" and "  ", so a change between them is reported as no change; and, through Number() of other values, "" and null, "0" and false, "1" and true, "5" and ["5"], and "" and [].
-// The proposed fix applies the rule only between a string and a number, which keeps 10 and "10" equal, and "0o17" and 15, which EJ-2 relies on.
+// J.2-D4 fixes an upstream defect (#72): upstream applies the rule whenever either value is a string, comparing Number() of both.
+// That makes two different strings equal when they read as the same number, such as "1.10" and "1.1", "007" and "7", or "" and "  ", so a change between them, to an SSM parameter's value for example, is reported as no change, even with a change set that reports it; and, through Number() of other values, it makes "" and null, "0" and false, "1" and true, "5" and ["5"], and "" and [] equal.
 func equalAsNumbers(a, b any) bool {
-	_, aString := a.(string)
-	_, bString := b.(string)
-	if !aString && !bString {
-		return false
+	if s, ok := a.(string); ok {
+		n, ok := b.(float64)
+		return ok && cfntemplate.StringToNumber(s) == n
 	}
-	return toNumber(a) == toNumber(b)
-}
-
-// toNumber returns v as JavaScript's Number(v) reads it.
-func toNumber(v any) float64 {
-	switch v := v.(type) {
-	case nil:
-		return 0
-	case bool:
-		if v {
-			return 1
-		}
-		return 0
-	case float64:
-		return v
-	case string:
-		return cfntemplate.StringToNumber(v)
-	case []any:
-		return cfntemplate.StringToNumber(jsString(v))
+	if s, ok := b.(string); ok {
+		n, ok := a.(float64)
+		return ok && cfntemplate.StringToNumber(s) == n
 	}
-	return math.NaN()
+	return false
 }
 
 // jsString returns v as JavaScript's String(v) writes it: an array as its elements joined by commas, null among them written as nothing, and an object as "[object Object]".

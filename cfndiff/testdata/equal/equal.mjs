@@ -1,4 +1,5 @@
 // Writes equal.golden.json: what upstream's deepEqual says of each pair of template values below, for the Go test of Equal to compare against (J.2-D9).
+// The table is upstream's answer, unfixed: the Go test expects the opposite on the pairs J.2-D4's fix changes, which it lists as d4Pairs.
 //
 // Run it from the repository root with `node cfndiff/testdata/equal/equal.mjs`.
 //

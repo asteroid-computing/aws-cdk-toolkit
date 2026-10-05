@@ -229,27 +229,27 @@ func TestReplaceReference(t *testing.T) {
 	}
 }
 
-// splitGetAtt mirrors upstream pending review of J.2-D6: the short form is split at every dot.
-// The rows marked fix change when D6's fix, which splits at the first dot only, is approved.
+// splitGetAtt splits the short form at the first dot (J.2-D6).
+// The rows with upstream set are those upstream's normalize, which splits at every dot, gets wrong.
 func TestSplitGetAtt(t *testing.T) {
 	tests := []struct {
-		in, want string
-		fix      bool
+		in, want, upstream string
 	}{
-		{"Bucket.Arn", `["Bucket","Arn"]`, false},
-		{"Bucket", `["Bucket"]`, false},
-		{"", `[""]`, false},
-		{"DB.Endpoint.Address", `["DB","Endpoint","Address"]`, true},
-		{"a..b", `["a","","b"]`, true},
+		{"Bucket.Arn", `["Bucket","Arn"]`, ""},
+		{"Bucket", `["Bucket"]`, ""},
+		{"", `[""]`, ""},
+		{"DB.Endpoint.Address", `["DB","Endpoint.Address"]`, `["DB","Endpoint","Address"]`},
+		{"a..b", `["a",".b"]`, `["a","","b"]`},
+		{"a.", `["a",""]`, ""},
 	}
 	for _, tt := range tests {
 		if got := format(t, splitGetAtt(tt.in)); got != tt.want {
-			t.Errorf("splitGetAtt(%q) = %s, want %s (changes with the fix: %t)", tt.in, got, tt.want, tt.fix)
+			t.Errorf("splitGetAtt(%q) = %s, want %s (upstream's: %s)", tt.in, got, tt.want, tt.upstream)
 		}
 	}
 }
 
-// A dotted attribute in the short form differs from the long form, so a property that refers to it reports a replacement, as upstream's does (J.2-D6, mirrored pending review).
+// A dotted attribute in the short form is the same reference as the long form, so a template with one and a template with the other don't differ, where upstream's report a replacement of the queue (J.2-D6).
 func TestGetAttDottedAttribute(t *testing.T) {
 	short := `{"Fn::GetAtt": "DB.Endpoint.Address"}`
 	long := `{"Fn::GetAtt": ["DB", "Endpoint.Address"]}`
@@ -257,9 +257,11 @@ func TestGetAttDottedAttribute(t *testing.T) {
 		return `{"Resources": {"Q": {"Type": "AWS::SQS::Queue", "Properties": {"QueueName": ` + ref + `}}}}`
 	}
 	for _, pair := range [][2]string{{short, long}, {long, short}} {
-		d := fullDiff(t, tmpl(pair[0]), tmpl(pair[1]))
-		checkImpact(t, "queue", resource(t, d, "Q").ChangeImpact(), WillReplace)
+		checkCount(t, "differenceCount", fullDiff(t, tmpl(pair[0]), tmpl(pair[1])).DifferenceCount(), 0)
 	}
+	// Upstream's split, at every dot, differs from the long form, and the queue's name requires replacement.
+	d := fullDiff(t, tmpl(long), tmpl(`{"Fn::GetAtt": ["DB", "Endpoint", "Address"]}`))
+	checkImpact(t, "queue", resource(t, d, "Q").ChangeImpact(), WillReplace)
 	// A single dot is the same reference either way.
 	checkCount(t, "differenceCount", fullDiff(t, tmpl(`{"Fn::GetAtt": "DB.Endpoint"}`), tmpl(`{"Fn::GetAtt": ["DB", "Endpoint"]}`)).DifferenceCount(), 0)
 }
@@ -335,6 +337,19 @@ func TestOctalStringEqualsYAMLNumber(t *testing.T) {
 		return `{"Resources": {"P": {"Type": "AWS::SSM::Parameter", "Properties": {"Value": ` + v + `}}}}`
 	}
 	checkCount(t, "differenceCount", fullDiff(t, tmpl(`15`), tmpl(`"0o17"`)).DifferenceCount(), 0)
+}
+
+// An SSM parameter's value changing between two strings that read as the same number is a change, which upstream reports as none (J.2-D4); a number and the string that reads as it are still the same value.
+func TestNumericStringsDiffer(t *testing.T) {
+	tmpl := func(v string) string {
+		return `{"Resources": {"P": {"Type": "AWS::SSM::Parameter", "Properties": {"Value": ` + v + `}}}}`
+	}
+	for _, pair := range [][2]string{{`"1.10"`, `"1.1"`}, {`"007"`, `"7"`}} {
+		d := fullDiff(t, tmpl(pair[0]), tmpl(pair[1]))
+		checkCount(t, pair[0]+" to "+pair[1], d.DifferenceCount(), 1)
+		checkImpact(t, "parameter", resource(t, d, "P").ChangeImpact(), WillUpdate)
+	}
+	checkCount(t, "10 to \"10\"", fullDiff(t, tmpl(`10`), tmpl(`"10"`)).DifferenceCount(), 0)
 }
 
 // Options.Import marks every changed resource as an import, and leaves unchanged ones alone.

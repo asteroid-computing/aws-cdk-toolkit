@@ -18,7 +18,7 @@ type Options struct {
 // FullDiff returns the differences between the deployed template, current, and the new one: upstream's fullDiff without a change set.
 // A nil template is an empty one.
 //
-// It normalizes copies of both templates, leaving its arguments as they were, so the model holds the normalized values: a DependsOn string becomes a one-element array, a DependsOn array is sorted, and the short form of Fn::GetAtt, "Resource.Attribute", becomes the long form's list, split at every dot (see splitGetAtt, J.2-D6).
+// It normalizes copies of both templates, leaving its arguments as they were, so the model holds the normalized values: a DependsOn string becomes a one-element array, a DependsOn array is sorted, and the short form of Fn::GetAtt, "Resource.Attribute", becomes the long form's list, split at the first dot, where upstream splits at every dot (see splitGetAtt, J.2-D6).
 // It then diffs them as [DiffTemplate] does, and, with [Options.Import], marks every changed resource as an import.
 func FullDiff(current, new *Object, opts Options) *TemplateDiff {
 	current, new = cloneTemplate(current), cloneTemplate(new)
@@ -367,16 +367,15 @@ func normalize(v any) {
 	}
 }
 
-// splitGetAtt reads the short form of Fn::GetAtt, "Resource.Attribute", as the long form's list, as upstream's normalize does.
+// splitGetAtt reads the short form of Fn::GetAtt, "Resource.Attribute", as the long form's list, splitting at the first dot, so "DB.Endpoint.Address" becomes ["DB", "Endpoint.Address"]; a string without a dot becomes a one-element list.
 //
-// J.2-D6: this mirrors upstream pending review, splitting at every dot, so "DB.Endpoint.Address" becomes ["DB", "Endpoint", "Address"], where the long form of the same reference is ["DB", "Endpoint.Address"].
+// J.2-D6 fixes an upstream defect (#72): upstream's normalize splits at every dot, so "DB.Endpoint.Address" becomes ["DB", "Endpoint", "Address"], where the long form of the same reference is ["DB", "Endpoint.Address"].
 // A template with one form and a template with the other then differ, and the property may be reported as replacing its resource.
-// The proposed fix splits at the first dot only.
+// Upstream's own toolkit-lib splits at the first dot when it evaluates the same expression.
 func splitGetAtt(s string) []any {
-	parts := strings.Split(s, ".")
-	l := make([]any, len(parts))
-	for i, p := range parts {
-		l[i] = p
+	resource, attribute, ok := strings.Cut(s, ".")
+	if !ok {
+		return []any{s}
 	}
-	return l
+	return []any{resource, attribute}
 }
