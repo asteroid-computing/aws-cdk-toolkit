@@ -50,7 +50,7 @@ type Role struct {
 // Provider gives out AWS configurations for environments: upstream's SdkProvider.
 //
 // It picks base credentials for an environment's account: the default credentials, when they are for that account, or the default credentials anyway, noting they may be for another.
-// Credential plugins (Epic D's D.5) will come between the two.
+// Credential plugins come between the two: the first that is available and can provide credentials for the account gives them (Epic D's D.5).
 // It then assumes the role the caller names, if any, and falls back to the base credentials when that fails but they are for the right account, with a warning, as upstream does for setups that predate bootstrap roles.
 //
 // It is safe for concurrent use; concurrent requests for the default account share one STS call.
@@ -59,9 +59,11 @@ type Provider struct {
 	base  aws.Config
 	cache accountCache
 
-	group   singleflight.Group
-	mu      sync.Mutex
-	account *Account // the default account, once found
+	group       singleflight.Group
+	mu          sync.Mutex
+	account     *Account // the default account, once found
+	plugins     []CredentialPlugin
+	pluginCache map[pluginKey]*pluginCredentials // by account and mode, nil for none
 }
 
 // NewProvider returns a provider with the default credentials and region of [BaseConfig].
@@ -71,7 +73,7 @@ func NewProvider(ctx context.Context, io *iohelper.Helper, opts Options) (*Provi
 	if err != nil {
 		return nil, err
 	}
-	return &Provider{io: io, base: base, cache: accountCache{file: opts.AccountCacheFile}}, nil
+	return &Provider{io: io, base: base, cache: accountCache{file: opts.AccountCacheFile}, plugins: opts.CredentialPlugins, pluginCache: map[pluginKey]*pluginCredentials{}}, nil
 }
 
 // DefaultRegion returns the region of the default configuration.
@@ -174,34 +176,51 @@ type credentialSource int
 const (
 	sourceNone             credentialSource = iota
 	sourceCorrectDefault                    // the default credentials, for the target account
+	sourcePlugin                            // a credential plugin's
 	sourceIncorrectDefault                  // the default credentials, for another account
 )
 
 type baseCredentials struct {
-	source  credentialSource
-	account string // the default credentials' account, for sourceIncorrectDefault
+	source        credentialSource
+	creds         aws.CredentialsProvider // nil for sourceNone
+	account       string                  // the default credentials' account, for sourceIncorrectDefault
+	plugin        string                  // the plugin's name, for sourcePlugin
+	unusedPlugins []string                // the plugins that gave none, for sourceIncorrectDefault and sourceNone
 }
 
-// baseCredentials picks the credentials for account: upstream's obtainBaseCredentials.
-func (p *Provider) baseCredentials(ctx context.Context, account string, _ Mode) (baseCredentials, error) {
+// baseCredentials picks the credentials for account: the default credentials when they are for it, else a plugin's, else the default credentials anyway: upstream's obtainBaseCredentials.
+func (p *Provider) baseCredentials(ctx context.Context, account string, mode Mode) (baseCredentials, error) {
 	def, ok, err := p.DefaultAccount(ctx)
 	if err != nil {
 		return baseCredentials{}, err
 	}
-	switch {
-	case ok && def.ID == account:
-		return baseCredentials{source: sourceCorrectDefault}, nil
-	// Credential plugins (D.5) are asked here, before falling back to the default credentials.
-	case ok:
-		return baseCredentials{source: sourceIncorrectDefault, account: def.ID}, nil
+	if ok && def.ID == account {
+		return baseCredentials{source: sourceCorrectDefault, creds: p.base.Credentials}, nil
 	}
-	return baseCredentials{source: sourceNone}, nil
+	plugin, err := p.pluginCredentialsFor(ctx, account, mode)
+	if err != nil {
+		return baseCredentials{}, err
+	}
+	if plugin != nil {
+		return baseCredentials{source: sourcePlugin, creds: plugin.creds, plugin: plugin.name}, nil
+	}
+	if ok {
+		return baseCredentials{source: sourceIncorrectDefault, creds: p.base.Credentials, account: def.ID, unusedPlugins: p.pluginNames()}, nil
+	}
+	return baseCredentials{source: sourceNone, unusedPlugins: p.pluginNames()}, nil
 }
 
 // describe returns where b came from, as upstream's fmtObtainedCredentials does.
 func (b baseCredentials) describe() string {
-	if b.source == sourceIncorrectDefault {
-		return fmt.Sprintf("current credentials (which are for account %s)", b.account)
+	switch b.source {
+	case sourcePlugin:
+		return fmt.Sprintf("credentials returned by plugin '%s'", b.plugin)
+	case sourceIncorrectDefault:
+		msg := "current credentials (which are for account " + b.account
+		if len(b.unusedPlugins) > 0 {
+			msg += ", and none of the following plugins provided credentials: " + strings.Join(b.unusedPlugins, ", ")
+		}
+		return msg + ")"
 	}
 	return "current credentials"
 }
@@ -213,6 +232,9 @@ func obtainError(code, account string, b baseCredentials) error {
 		msg += ", but the current credentials are for " + b.account
 	} else {
 		msg += ", but no credentials have been configured"
+	}
+	if len(b.unusedPlugins) > 0 {
+		msg += ", and none of these plugins found any: " + strings.Join(b.unusedPlugins, ", ")
 	}
 	return &cdkerr.Error{Kind: cdkerr.KindAuthentication, Code: code, Msg: msg}
 }
@@ -235,7 +257,7 @@ func (p *Provider) ForEnvironment(ctx context.Context, env cloudassembly.Environ
 	if base.source == sourceNone {
 		return aws.Config{}, false, obtainError("NoCredentials", env.Account, base)
 	}
-	cfg := p.configFor(p.base.Credentials, env.Region)
+	cfg := p.configFor(base.creds, env.Region)
 
 	if role == nil || role.ARN == "" {
 		if base.source == sourceIncorrectDefault {
@@ -256,7 +278,8 @@ func (p *Provider) ForEnvironment(ctx context.Context, env cloudassembly.Environ
 		return aws.Config{}, false, &cdkerr.Error{Kind: cdkerr.KindAuthentication, Code: "AssumeRoleExpiredToken", Msg: "Assuming role failed: ExpiredToken", Err: err}
 	}
 	failed, ok := errors.AsType[*cdkerr.Error](err)
-	if !ok || failed.Code != "AssumeRoleFailed" || base.source != sourceCorrectDefault {
+	// The base credentials are used when they are for the right account, or a plugin gave them, as upstream does for setups that feed credentials sufficient by themselves.
+	if !ok || failed.Code != "AssumeRoleFailed" || (base.source != sourceCorrectDefault && base.source != sourcePlugin) {
 		return aws.Config{}, false, err
 	}
 	if err := p.io.Debugf(ctx, "%s", failed.Msg); err != nil {
@@ -419,7 +442,13 @@ func (p *Provider) BaseCredentialsPartition(ctx context.Context, env cloudassemb
 	if err != nil || base.source == sourceNone {
 		return "", false, err
 	}
-	// Until credential plugins, the base credentials are always the default ones.
+	if base.source == sourcePlugin {
+		a, err := p.currentAccount(ctx, p.configFor(base.creds, env.Region))
+		if err != nil {
+			return "", false, err
+		}
+		return a.Partition, true, nil
+	}
 	a, ok, err := p.DefaultAccount(ctx)
 	return a.Partition, ok, err
 }

@@ -52,6 +52,9 @@ type Options struct {
 	// AccountCacheFile, when set, caches the default account by access key ID, in upstream's format, so a short-lived process saves an STS call; the CDK CLI uses ~/.cdk/cache/accounts_partitions.json.
 	// The toolkit reaches into no home directory on its own (Epic D's D.2-D3).
 	AccountCacheFile string
+
+	// CredentialPlugins supply credentials for accounts the default credentials aren't for, asked in order (Epic D's D.5).
+	CredentialPlugins []CredentialPlugin
 }
 
 // BaseConfig returns the base AWS configuration: opts.Config, or the SDK's default resolution with opts applied, with the region defaulting to [DefaultRegion] and the toolkit's client settings applied.
