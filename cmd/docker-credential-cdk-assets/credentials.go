@@ -93,10 +93,17 @@ func defaultCredentialsPath(home string) string {
 	return filepath.Join(home, ".cdk", "cdk-docker-creds.json")
 }
 
-// homeDir returns the current user's home directory from the user database, as Node's os.userInfo reads it, rather than $HOME.
-// When the user isn't in the database, where upstream's helper would fail, it falls back to $HOME.
+// homeDir returns the current user's home directory, as homeDirFrom finds it with user.Current.
 func homeDir() string {
-	if u, err := user.Current(); err == nil {
+	return homeDirFrom(user.Current)
+}
+
+// homeDirFrom returns the home directory of the user current returns, from the user database, as Node's os.userInfo reads it, rather than $HOME.
+//
+// It fixes an upstream defect, as approved for part 1 of H.4 on #65: when the user isn't in the user database, as with a container run under an arbitrary user ID, upstream's os.userInfo throws, so its helper fails before it reads the credentials file.
+// Here the home directory is then $HOME, or empty when that isn't set either.
+func homeDirFrom(current func() (*user.User, error)) string {
+	if u, err := current(); err == nil {
 		return u.HomeDir
 	}
 	home, _ := os.UserHomeDir()
@@ -220,7 +227,8 @@ func fromECR(ctx context.Context, cfg aws.Config) (login, error) {
 
 // decodeToken decodes an ECR authorization token from base64.
 //
-// H.4, divergence pending review: the decoding is strict, so a token that isn't valid base64 fails, where upstream's Buffer.from decodes what it can of it.
+// It fixes an upstream defect, as approved for part 1 of H.4 on #65: the decoding is strict, so a token that isn't valid base64 fails.
+// Upstream's Buffer.from decodes what it can of it and ignores the rest, so a valid login followed by anything else is taken as the login.
 // ECR's tokens are always valid base64.
 func decodeToken(s string) ([]byte, error) {
 	return base64.StdEncoding.DecodeString(s)

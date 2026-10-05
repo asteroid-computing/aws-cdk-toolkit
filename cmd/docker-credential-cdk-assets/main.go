@@ -15,7 +15,7 @@
 //
 // # The credentials file
 //
-// The file is $CDK_DOCKER_CREDS_FILE, or ~/.cdk/cdk-docker-creds.json, where the home directory is the user's from the user database, as the CDK CLI's helper reads it:
+// The file is $CDK_DOCKER_CREDS_FILE, or ~/.cdk/cdk-docker-creds.json, where the home directory is the user's from the user database, as the CDK CLI's helper reads it, or $HOME when the user isn't in it:
 //
 //	{
 //	  "version": "1.0",
@@ -51,9 +51,9 @@
 //
 // # Differences from upstream's helper
 //
-// These diverge from upstream's helper, pending review:
+// These fix defects in upstream's helper:
 //
-//   - An ECR token that isn't valid base64 is malformed, where upstream's decodes what it can of it.
+//   - An ECR token that isn't valid base64 is malformed, where upstream's decodes what it can of it, so a valid login followed by anything else is taken as the login.
 //   - When the user isn't in the user database, the home directory is $HOME, where upstream's helper fails.
 package main
 

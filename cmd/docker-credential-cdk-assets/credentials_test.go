@@ -44,6 +44,35 @@ func TestCredentialsPathFromHomeDirectory(t *testing.T) {
 	}
 }
 
+// When the user isn't in the user database, the home directory is $HOME, fixing upstream's helper, whose os.userInfo throws there (H.4 part 1, approved on #65).
+func TestHomeDirFrom(t *testing.T) {
+	found := func() (*user.User, error) { return &user.User{HomeDir: "/home/from-database"}, nil }
+	missing := func() (*user.User, error) { return nil, user.UnknownUserIdError(4242) }
+	t.Run("user in the database", func(t *testing.T) {
+		t.Setenv("HOME", "/home/from-env")
+		if got, want := homeDirFrom(found), "/home/from-database"; got != want {
+			t.Errorf("homeDirFrom() = %q, want %q, the user database's rather than $HOME, as upstream's", got, want)
+		}
+	})
+	t.Run("user not in the database", func(t *testing.T) {
+		t.Setenv("HOME", "/home/from-env")
+		if got, want := homeDirFrom(missing), "/home/from-env"; got != want {
+			t.Errorf("homeDirFrom() = %q, want %q, $HOME, where upstream's helper fails", got, want)
+		}
+	})
+	t.Run("user not in the database and no HOME", func(t *testing.T) {
+		t.Setenv("HOME", "")
+		os.Unsetenv("HOME")
+		got := homeDirFrom(missing)
+		if got != "" {
+			t.Errorf("homeDirFrom() = %q, want empty", got)
+		}
+		if got, want := defaultCredentialsPath(got), filepath.Join("/", ".cdk", "cdk-docker-creds.json"); got != want {
+			t.Errorf("defaultCredentialsPath() = %q, want %q", got, want)
+		}
+	})
+}
+
 func TestDefaultCredentialsPath(t *testing.T) {
 	tests := []struct {
 		home string
@@ -400,6 +429,7 @@ func TestFetch(t *testing.T) {
 			wantErr:   "unexpected ECR authData format",
 			wantCalls: []call{tokenCall(baseKeyID)},
 		},
+		// The fixed defect of decodeToken: upstream's lenient decoding returns {"Username":"myFoo","Secret":"myBar"} here.
 		{
 			name:      "ECR token that isn't valid base64 after its login",
 			address:   "ecr.example.com",
@@ -495,13 +525,31 @@ func TestFetch(t *testing.T) {
 	}
 }
 
-// The decoding is strict, where upstream's is lenient: a divergence pending review.
+// The decoding is strict, fixing upstream's lenient decoding (H.4 part 1, approved on #65).
+// Each case records what upstream's Buffer.from(token, 'base64').toString('ascii') returns.
 func TestDecodeToken(t *testing.T) {
-	if got, err := decodeToken("bXlGb286bXlCYXI="); err != nil || string(got) != "myFoo:myBar" {
-		t.Errorf("decodeToken(valid) = %q, %v, want %q", got, err, "myFoo:myBar")
+	tests := []struct {
+		name     string
+		token    string
+		want     string
+		wantErr  bool
+		upstream string
+	}{
+		{name: "valid", token: "bXlGb286bXlCYXI=", want: "myFoo:myBar", upstream: "myFoo:myBar"},
+		{name: "invalid after the login", token: "bXlGb286bXlCYXI=!", wantErr: true, upstream: "myFoo:myBar"},
+		{name: "unpadded", token: "bXlGb286bXlCYXI", wantErr: true, upstream: "myFoo:myBar"},
 	}
-	if _, err := decodeToken("bXlGb286bXlCYXI=!"); err == nil {
-		t.Error("decodeToken(invalid after the login) error = nil, want one")
+	for _, tt := range tests {
+		got, err := decodeToken(tt.token)
+		if tt.wantErr {
+			if err == nil {
+				t.Errorf("decodeToken(%s) = %q, want an error, where upstream's decodes it to %q", tt.name, got, tt.upstream)
+			}
+			continue
+		}
+		if err != nil || string(got) != tt.want {
+			t.Errorf("decodeToken(%s) = %q, %v, want %q", tt.name, got, err, tt.want)
+		}
 	}
 }
 
