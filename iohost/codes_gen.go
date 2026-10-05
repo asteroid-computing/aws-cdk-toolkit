@@ -192,8 +192,8 @@ var ToolkitI5100 = Code[StackDeployProgress]{ID: "CDK_TOOLKIT_I5100", Level: Lev
 // ToolkitI5210 is CDK_TOOLKIT_I5210: Started building a specific asset
 //
 // It is sent at trace level.
-// Its payload is upstream's BuildAsset, which is not ported yet, so Data is untyped.
-var ToolkitI5210 = Code[any]{ID: "CDK_TOOLKIT_I5210", Level: LevelTrace, Description: "Started building a specific asset"}
+// Its payload is [BuildAsset].
+var ToolkitI5210 = Code[BuildAsset]{ID: "CDK_TOOLKIT_I5210", Level: LevelTrace, Description: "Started building a specific asset"}
 
 // ToolkitI5211 is CDK_TOOLKIT_I5211: Building the asset has completed
 //
@@ -204,8 +204,8 @@ var ToolkitI5211 = Code[SpanEnd]{ID: "CDK_TOOLKIT_I5211", Level: LevelTrace, Des
 // ToolkitI5220 is CDK_TOOLKIT_I5220: Started publishing a specific asset
 //
 // It is sent at trace level.
-// Its payload is upstream's PublishAsset, which is not ported yet, so Data is untyped.
-var ToolkitI5220 = Code[any]{ID: "CDK_TOOLKIT_I5220", Level: LevelTrace, Description: "Started publishing a specific asset"}
+// Its payload is [PublishAsset].
+var ToolkitI5220 = Code[PublishAsset]{ID: "CDK_TOOLKIT_I5220", Level: LevelTrace, Description: "Started publishing a specific asset"}
 
 // ToolkitI5221 is CDK_TOOLKIT_I5221: Publishing the asset has completed
 //
@@ -216,26 +216,26 @@ var ToolkitI5221 = Code[SpanEnd]{ID: "CDK_TOOLKIT_I5221", Level: LevelTrace, Des
 // AssetsI5270 is CDK_ASSETS_I5270: Publishing the asset has started
 //
 // It is sent at info level.
-// Its payload is upstream's PublishAssetEvent, which is not ported yet, so Data is untyped.
-var AssetsI5270 = Code[any]{ID: "CDK_ASSETS_I5270", Level: LevelInfo, Description: "Publishing the asset has started"}
+// Its payload is [PublishAssetEvent].
+var AssetsI5270 = Code[PublishAssetEvent]{ID: "CDK_ASSETS_I5270", Level: LevelInfo, Description: "Publishing the asset has started"}
 
 // AssetsI5271 is CDK_ASSETS_I5271: Debug messaged emitted during publishing of the asset
 //
 // It is sent at debug level.
-// Its payload is upstream's PublishAssetEvent, which is not ported yet, so Data is untyped.
-var AssetsI5271 = Code[any]{ID: "CDK_ASSETS_I5271", Level: LevelDebug, Description: "Debug messaged emitted during publishing of the asset"}
+// Its payload is [PublishAssetEvent].
+var AssetsI5271 = Code[PublishAssetEvent]{ID: "CDK_ASSETS_I5271", Level: LevelDebug, Description: "Debug messaged emitted during publishing of the asset"}
 
 // AssetsI5275 is CDK_ASSETS_I5275: Publishing the asset has completed successfully
 //
 // It is sent at info level.
-// Its payload is upstream's PublishAssetEvent, which is not ported yet, so Data is untyped.
-var AssetsI5275 = Code[any]{ID: "CDK_ASSETS_I5275", Level: LevelInfo, Description: "Publishing the asset has completed successfully"}
+// Its payload is [PublishAssetEvent].
+var AssetsI5275 = Code[PublishAssetEvent]{ID: "CDK_ASSETS_I5275", Level: LevelInfo, Description: "Publishing the asset has completed successfully"}
 
 // AssetsE5279 is CDK_ASSETS_E5279: There was an error while publishing the asset
 //
 // It is sent at error level.
-// Its payload is upstream's PublishAssetEvent, which is not ported yet, so Data is untyped.
-var AssetsE5279 = Code[any]{ID: "CDK_ASSETS_E5279", Level: LevelError, Description: "There was an error while publishing the asset"}
+// Its payload is [PublishAssetEvent].
+var AssetsE5279 = Code[PublishAssetEvent]{ID: "CDK_ASSETS_E5279", Level: LevelError, Description: "There was an error while publishing the asset"}
 
 // ToolkitI5310 is CDK_TOOLKIT_I5310: The computed settings used for file watching
 //

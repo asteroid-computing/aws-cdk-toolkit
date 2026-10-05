@@ -131,6 +131,21 @@ func formatErrorMessage(err error) string {
 	return errorMessage(err)
 }
 
+// ForDestination returns the access for publishing an asset to d, through d's role, in d's region or else env's: upstream's PublishingAws.sdk, which asks forEnvironment for writing with the destination's role.
+// env is the asset's stack's environment, and d has its placeholders resolved already.
+// The access shares the cache of every other, so a destination whose role is the stack's deploy role, or another destination's, assumes it once.
+func (a *Access) ForDestination(ctx context.Context, env cloudassembly.Environment, d cloudassembly.AWSDestination) (Target, error) {
+	if d.Region != "" {
+		env = cloudassembly.MakeEnvironment(env.Account, d.Region)
+	}
+	return a.prepare(ctx, env, ForWriting, d.AssumeRoleARN, d.AssumeRoleExternalID, d.AssumeRoleAdditionalOptions)
+}
+
+// Provider returns the provider a gives access through.
+func (a *Access) Provider() *Provider {
+	return a.p
+}
+
 // prepare returns the access to env, resolved, through the role roleARN names, with its placeholders resolved: upstream's prepareSdk.
 func (a *Access) prepare(ctx context.Context, env cloudassembly.Environment, mode Mode, roleARN, externalID string, additional map[string]any) (Target, error) {
 	env, err := a.p.ResolveEnvironment(ctx, env)

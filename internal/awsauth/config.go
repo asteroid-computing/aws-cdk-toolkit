@@ -16,7 +16,9 @@
 //
 // When a profile's role needs MFA, its mfa_serial, the token is asked of the host with a CDK_SDK_I1100 request, as upstream asks it (D.4); an empty answer, which a host that doesn't answer requests gives, goes on to STS, which refuses it with its own message.
 //
-// Role sessions are named from CDK_ROLE_SESSION_NAME or the OS user name, as upstream names them; these are the other process globals the package reads.
+// S3 clients take [S3Options], which uses path-style addressing when CDK_S3_FORCE_PATH_STYLE is set, or when AWS_ENDPOINT_URL_S3, or else AWS_ENDPOINT_URL, names a loopback host, as upstream's forceS3PathStyle decides (H.2-D7).
+//
+// Role sessions are named from CDK_ROLE_SESSION_NAME or the OS user name, as upstream names them; these and the S3 variables are the other process globals the package reads.
 package awsauth
 
 import (

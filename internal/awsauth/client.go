@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"math"
 	"math/rand/v2"
+	"net/url"
+	"os"
 	"slices"
 	"strings"
 	"time"
@@ -17,6 +19,7 @@ import (
 	awsmiddleware "github.com/aws/aws-sdk-go-v2/aws/middleware"
 	"github.com/aws/aws-sdk-go-v2/aws/retry"
 	"github.com/aws/aws-sdk-go-v2/service/cloudformation"
+	"github.com/aws/aws-sdk-go-v2/service/s3"
 	"github.com/aws/smithy-go"
 	"github.com/aws/smithy-go/logging"
 	"github.com/aws/smithy-go/middleware"
@@ -40,6 +43,42 @@ func configure(cfg *aws.Config, io *iohelper.Helper) {
 // Callers pass it to cloudformation.NewFromConfig.
 func CloudFormationOptions(o *cloudformation.Options) {
 	o.Retryer = newRetryer(7, cappedBackoff{base: time.Second, cap: 15 * time.Second})
+}
+
+// ForcePathStyleEnv names the environment variable that makes S3 clients use path-style addressing, for an S3 emulator, such as LocalStack or MinIO, reached by a host name: upstream's CDK_S3_FORCE_PATH_STYLE.
+// It is one of the process globals the library reads (H.2-D7).
+const ForcePathStyleEnv = "CDK_S3_FORCE_PATH_STYLE"
+
+// S3Options sets an S3 client's addressing as upstream's forceS3PathStyle does: path style when [ForcePathStyleEnv] is set to anything, or when the S3 endpoint the environment names is a loopback host, for the emulators that serve only path-style URLs (H.2-D7).
+// Otherwise it leaves the SDK's choice, which is path style for an IP address endpoint already.
+// Callers pass it to s3.NewFromConfig.
+func S3Options(o *s3.Options) {
+	if os.Getenv(ForcePathStyleEnv) != "" || isLoopback(s3EndpointFromEnv()) {
+		o.UsePathStyle = true
+	}
+}
+
+// s3EndpointFromEnv returns the S3 endpoint the environment names: AWS_ENDPOINT_URL_S3 when it is set, even to nothing, or else AWS_ENDPOINT_URL, as upstream's ?? picks between them.
+//
+// H.2-D7: mirrors upstream pending review: the endpoint is read from the two variables, as upstream reads them; the recommendation tests the client's resolved BaseEndpoint instead, which also covers a profile's endpoint_url.
+func s3EndpointFromEnv() string {
+	if e, ok := os.LookupEnv("AWS_ENDPOINT_URL_S3"); ok {
+		return e
+	}
+	return os.Getenv("AWS_ENDPOINT_URL")
+}
+
+// isLoopback reports whether endpoint is a URL whose host is localhost, 127.* or ::1, as upstream's isLoopbackEndpoint does.
+func isLoopback(endpoint string) bool {
+	if endpoint == "" {
+		return false
+	}
+	u, err := url.Parse(endpoint)
+	if err != nil {
+		return false
+	}
+	host := strings.ToLower(u.Hostname())
+	return host == "localhost" || strings.HasPrefix(host, "127.") || host == "::1"
 }
 
 // stsRetryer returns the retryer for the STS calls that check credentials and find the default account: three quick attempts, without jitter or cap, as upstream makes them.

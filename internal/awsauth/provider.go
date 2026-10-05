@@ -111,6 +111,12 @@ func (p *Provider) DefaultAccount(ctx context.Context) (Account, bool, error) {
 	return Account{}, false, p.io.Debugf(ctx, "Unable to determine the default AWS account (%s): %s", errorName(err), errorMessage(err))
 }
 
+// CurrentAccount returns the account cfg's credentials are for, such as a configuration [Access] gave out: upstream's SDK.currentAccount.
+// It reads the account cache first, when there is one, and asks STS otherwise.
+func (p *Provider) CurrentAccount(ctx context.Context, cfg aws.Config) (Account, error) {
+	return p.currentAccount(ctx, cfg)
+}
+
 // currentAccount returns the account cfg's credentials are for, from the account cache or STS: upstream's SDK.currentAccount.
 func (p *Provider) currentAccount(ctx context.Context, cfg aws.Config) (Account, error) {
 	if cfg.Credentials == nil {

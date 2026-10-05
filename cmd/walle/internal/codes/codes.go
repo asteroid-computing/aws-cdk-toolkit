@@ -59,6 +59,9 @@ var payloads = map[string]string{
 	"SuccessfulDeployStackResult":        "DeployStackResult",
 	"StackRollbackProgress":              "StackRollbackProgress",
 	"cxapi.CloudFormationStackArtifact":  "StackArtifact",
+	"BuildAsset":                         "BuildAsset",
+	"PublishAsset":                       "PublishAsset",
+	"PublishAssetEvent":                  "PublishAssetEvent",
 }
 
 // Entry is one code in upstream's registry.

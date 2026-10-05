@@ -1,0 +1,168 @@
+package assets
+
+import (
+	"archive/zip"
+	"context"
+	"errors"
+	"io"
+	"io/fs"
+	"math/rand/v2"
+	"os"
+	"path"
+	"path/filepath"
+	"strconv"
+	"time"
+)
+
+// dosEpoch is 1980-01-01 as a DOS date, the date every entry gets, as upstream's zip gives every entry 1980-01-01 00:00 in local time, which is the same DOS date and time on every machine.
+const dosEpoch = 1<<5 | 1
+
+// zipDirectory zips the files under dir into out, deterministically, as upstream's zipDirectory does (H.2-D3): written to a temporary file beside out, then renamed into place, so that an interrupted zip never leaves a partial out.
+//
+// Each regular file is an entry, symbolic links followed, with its name relative to dir, its mode from os.Stat of the file, deflated, and dated 1980-01-01 00:00 with no extended timestamp; directories have no entries, so an empty directory gives the 22-byte empty zip.
+// The bytes are the same on every run and machine, but not those of the CDK CLI's zips, whose deflate is zlib's; their entries are the same.
+//
+// ctx is checked before each file; a cancelled zip removes its temporary file (G.10).
+// debug receives the errors of renames that are retried.
+func zipDirectory(ctx context.Context, dir, out string, debug func(string) error) error {
+	tmp := out + "." + strconv.FormatUint(rand.Uint64(), 36) + "._tmp"
+	err := writeZip(ctx, dir, tmp)
+	if err == nil {
+		err = moveIntoPlace(ctx, tmp, out, debug)
+	}
+	if err != nil && !keepTempZip(ctx) {
+		os.Remove(tmp)
+	}
+	return err
+}
+
+// ZipDirectory zips dir into out as a directory asset is zipped, for tools such as `./walle compare assets` that compare the toolkit's zips with the CLI's.
+func ZipDirectory(ctx context.Context, dir, out string) error {
+	return zipDirectory(ctx, dir, out, func(string) error { return nil })
+}
+
+// keepTempZip reports whether a zip that failed, with ctx in its present state, leaves its temporary file.
+//
+// H.2-D3: mirrors upstream pending review: a zip that fails for any reason but cancellation leaves its temporary file beside the target, as upstream's does; cancellation removes it (G.10).
+// The recommendation removes it whatever the failure.
+func keepTempZip(ctx context.Context) bool {
+	return ctx.Err() == nil
+}
+
+// writeZip writes the zip of dir's files to file.
+func writeZip(ctx context.Context, dir, file string) error {
+	names, err := zipEntries(dir)
+	if err != nil {
+		return err
+	}
+	f, err := os.Create(file)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	w := zip.NewWriter(f)
+	for _, name := range names {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if err := addFile(w, filepath.Join(dir, filepath.FromSlash(name)), name); err != nil {
+			return err
+		}
+	}
+	if err := w.Close(); err != nil {
+		return err
+	}
+	return f.Close()
+}
+
+// addFile adds the file at full to w as name.
+func addFile(w *zip.Writer, full, name string) error {
+	info, err := os.Stat(full)
+	if err != nil {
+		return err
+	}
+	// Setting Modified instead would add an extended-timestamp field, which the CLI's zips don't have.
+	//lint:ignore SA1019 the DOS date and time are the only way to date an entry without the extended-timestamp field (H.2-D3).
+	h := &zip.FileHeader{Name: name, Method: zip.Deflate, ModifiedDate: dosEpoch}
+	h.SetMode(info.Mode())
+	dst, err := w.CreateHeader(h)
+	if err != nil {
+		return err
+	}
+	src, err := os.Open(full)
+	if err != nil {
+		return err
+	}
+	defer src.Close()
+	_, err = io.Copy(dst, src)
+	return err
+}
+
+// zipEntries returns the names of the files under dir, relative to it and with forward slashes, in the order upstream's fast-glob lists them for globSync("**", {dot, onlyFiles, followSymbolicLinks}).
+//
+// H.2-D3: mirrors upstream pending review: the order is fast-glob's, as read from @nodelib/fs.walk's synchronous reader and libuv's scandir: directory by directory, breadth first, each directory's entries in byte order of their names, so that a/z comes after b, and the entries are not sorted as a whole.
+// The recommendation sorts them by name.
+//
+// Dotfiles are included, and symbolic links are followed; a link that can't be followed, broken or one link too many in a cycle, is left out, as fast-glob, which doesn't throw on broken links, leaves it out, so a cycle is zipped as deep as the system resolves links (H.2-D3, mirrored pending review, where the recommendation fails, naming the link).
+// A directory that doesn't exist is read as empty, as fast-glob suppresses ENOENT.
+func zipEntries(dir string) ([]string, error) {
+	type queued struct{ path, rel string }
+	var names []string
+	queue := []queued{{dir, ""}}
+	for len(queue) > 0 {
+		d := queue[0]
+		queue = queue[1:]
+		entries, err := os.ReadDir(d.path)
+		if errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		for _, e := range entries {
+			full := filepath.Join(d.path, e.Name())
+			rel := path.Join(d.rel, e.Name())
+			mode := e.Type()
+			if mode&fs.ModeSymlink != 0 {
+				info, err := os.Stat(full)
+				if err != nil {
+					continue
+				}
+				mode = info.Mode().Type()
+			}
+			switch {
+			case mode.IsRegular():
+				names = append(names, rel)
+			case mode.IsDir():
+				queue = append(queue, queued{full, rel})
+			}
+		}
+	}
+	return names, nil
+}
+
+// rename is os.Rename, which tests replace.
+var rename = os.Rename
+
+// moveIntoPlace renames src to dst, retrying up to 5 times on EPERM, which an antivirus scanner holding the file open gives on Windows, after a random wait of up to 100 ms, doubling each time, as upstream's moveIntoPlace does.
+func moveIntoPlace(ctx context.Context, src, dst string, debug func(string) error) error {
+	delay := 100 * time.Millisecond
+	for attempts := 5; ; attempts-- {
+		err := rename(src, dst)
+		if err == nil {
+			return nil
+		}
+		if !isEPERM(err) || attempts <= 0 {
+			return err
+		}
+		if err := debug(err.Error()); err != nil {
+			return err
+		}
+		select {
+		case <-time.After(rand.N(delay)):
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+		delay *= 2
+	}
+}

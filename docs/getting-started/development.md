@@ -173,3 +173,22 @@ It needs the CLI release `mise.toml` pins: the one built from the [upstream base
 - The stacks are deleted at the end, whatever happened; if deleting one fails, walle says so, and it must be deleted by hand.
 - The toolkit's steps run through `internal/tools/deploycheck`, which can also be run on its own.
 - Credentials and the region are found as for `./walle compare lookups`.
+
+`./walle compare assets` needs credentials for a real AWS account whose region is bootstrapped with the default qualifier, and creates and deletes a stack and objects in the staging bucket.
+
+`./walle compare assets` checks that file assets published by either tool deploy with the other (H.2-D9):
+
+```bash
+./walle compare assets --profile <profile> --region eu-west-2
+```
+
+- It writes an assembly with one stack, `walle-compare-assets-<random>`, whose Python Lambda function's code is a zip directory asset holding `index.py` and an executable `run.sh`, behind a custom resource whose handler fails unless `run.sh` is executable, and a plain file asset beside it.
+- The toolkit publishes both assets, and the CLI deploys the stack, which must succeed, so Lambda took the toolkit's zip with `run.sh`'s mode; each object must then have one version, so the CLI found it published.
+- Then the code changes, and the CLI's deployment publishes it; the toolkit must find every asset published, and publishing them must upload nothing.
+- Last, the toolkit zips the changed code, and its zip must hold the same entries as the CLI's `.cache` zip: the same names, CRCs, sizes and modes; a difference in their order is reported, not failed, since the asset's key, not its bytes, decides what is published (H.2-D3).
+- The stack and every version of the test objects are deleted at the end, whatever happened; if deleting fails, walle says so, and they must be deleted by hand.
+- The toolkit's steps run through `internal/tools/assetcheck`, which can also be run on its own.
+- Credentials and the region are found as for `./walle compare lookups`.
+
+The content types file assets are uploaded with come from a table, `internal/assets/mime_gen.go`, generated from the type lists of the mime package upstream's cdk-assets-lib uses, at the version its `yarn.lock` resolves.
+`./walle upstream mime` downloads that package from the npm registry, keeps its lists in `cmd/walle/internal/mimetypes`, and regenerates the table, which `./walle check` verifies against them; until it has run, the table is empty, and every file asset but a zip is uploaded as `application/octet-stream`.
