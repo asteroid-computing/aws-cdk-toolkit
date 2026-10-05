@@ -230,8 +230,13 @@ func (c *ChangeSet) Unexecuted() *Deployed {
 // A change set with no changes is deleted unless opts.NoExecute is set, and the returned change set says so.
 //
 // Termination protection isn't changed until the change set is executed (G.1-D7).
+//
+// A stack that describes assets in its metadata, as CDK v1 apps do, fails with a [cdkerr.KindToolkit] error with Code "LegacyAssetsNotSupported" before anything is sent, because publishing such assets isn't ported; the CDK CLI deploys it (EE-3).
 func Prepare(ctx context.Context, opts PrepareOptions) (*ChangeSet, error) {
 	t := opts.Target
+	if t.Artifact != nil && len(t.Artifact.Assets) > 0 {
+		return nil, &cdkerr.Error{Kind: cdkerr.KindToolkit, Code: "LegacyAssetsNotSupported", Msg: fmt.Sprintf("Stack %s describes its assets in its metadata, as CDK v1 apps do, which this toolkit can't publish; deploy it with the CDK CLI", t.Artifact.DisplayName)}
+	}
 	name := t.Deployed.Name()
 	csName := cmp.Or(opts.ChangeSet.Name, DefaultChangeSetName)
 	status := t.Deployed.Status()

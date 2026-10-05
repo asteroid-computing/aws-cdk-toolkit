@@ -887,6 +887,30 @@ func TestLookup(t *testing.T) {
 	})
 }
 
+func TestLegacyAssets(t *testing.T) {
+	run(t, "a stack with legacy asset metadata is refused before anything is sent", func(t *testing.T, e *env) {
+		// CDK v1 apps describe assets in metadata; publishing them isn't ported (EE-3).
+		dir := t.TempDir()
+		if err := os.WriteFile(filepath.Join(dir, "old.template.json"), []byte(defaultTargetTemplate), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		manifest := `{"version": "54.0.0", "artifacts": {"old": {"type": "aws:cloudformation:stack", "environment": "aws://123456789/bermuda-triangle-1337", "properties": {"templateFile": "old.template.json"},
+			"metadata": {"/old": [{"type": "aws:cdk:asset", "data": {"packaging": "file", "id": "abc", "path": "asset.abc", "sourceHash": "abc", "s3BucketParameter": "B", "s3KeyParameter": "K", "artifactHashParameter": "H"}}]}}}}`
+		if err := os.WriteFile(filepath.Join(dir, "manifest.json"), []byte(manifest), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		a, err := cloudassembly.Load(dir, cloudassembly.LoadOptions{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = e.prepare(t, options{stack: a.Stacks()[0]})
+		if e, ok := errors.AsType[*cdkerr.Error](err); !ok || e.Code != "LegacyAssetsNotSupported" {
+			t.Errorf("prepare() error = %#v, want LegacyAssetsNotSupported", err)
+		}
+		e.wantCalls(t, "CreateChangeSet", 0)
+	})
+}
+
 func TestRollbackEnabled(t *testing.T) {
 	// The diagnoser is told an express deployment with the default doesn't roll back, where upstream tells it it does (G.1-D4).
 	for _, tc := range []struct {

@@ -34,6 +34,8 @@
 //   - a change set left unexecuted, because it failed, because the deployment was cancelled, or because the caller stopped, is deleted, with the stack it created when that holds no other change sets, where upstream cleans up only after a declined approval, and then deletes any REVIEW_IN_PROGRESS stack (G.1-D8); one cancelled while CloudFormation is still computing it can't be deleted, and Prepare warns that it is left;
 //   - a stack being deleted is waited for and then created, where upstream treats it as one to update, which CloudFormation refuses (G.1-D9).
 //
+// A stack that describes assets in its metadata, as CDK v1 apps do, is refused, because publishing those assets isn't ported; the CDK CLI deploys it (EE-3).
+//
 // Deleting a stack whose creation failed still happens before approval, as upstream's does, since no change set can be created on it.
 // A replacement is looked for among the stack's own resources only, as upstream does: one inside a nested stack doesn't ask for a rollback first.
 package deploy
