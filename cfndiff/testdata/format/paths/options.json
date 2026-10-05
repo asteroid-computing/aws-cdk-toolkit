@@ -1,0 +1,9 @@
+{
+  "paths": {
+    "Queue": "/MyStack/Service/Queue/Resource",
+    "Topic": "/MyStack/Topic/Default",
+    "Function": "MyStack/Handler/Resource",
+    "Single": "Single",
+    "Policy": "/MyStack/Policy"
+  }
+}

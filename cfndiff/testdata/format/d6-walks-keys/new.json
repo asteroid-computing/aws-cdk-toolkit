@@ -1,0 +1,20 @@
+{
+  "Resources": {
+    "Locked": {
+      "Type": "AWS::S3::Bucket",
+      "Properties": {
+        "ObjectLockEnabled": false,
+        "VersioningConfiguration": {
+          "Status": "Enabled",
+          "MfaDelete": true
+        },
+        "CorsConfiguration": {
+          "CorsRules": [
+            "y",
+            "z"
+          ]
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,56 @@
+{
+  "Parameters": {
+    "Changed": {
+      "Type": "String",
+      "Default": "b"
+    },
+    "Added": {
+      "Type": "Number"
+    }
+  },
+  "Metadata": {
+    "Info": {
+      "Version": 2
+    }
+  },
+  "Mappings": {
+    "Regions": {
+      "eu-west-1": {
+        "Ami": "ami-2"
+      }
+    }
+  },
+  "Conditions": {
+    "IsDev": {
+      "Fn::Equals": [
+        {
+          "Ref": "Env"
+        },
+        "dev"
+      ]
+    }
+  },
+  "Outputs": {
+    "Url": {
+      "Value": "https://new.example.com"
+    },
+    "New": {
+      "Value": "y"
+    }
+  },
+  "Rules": {
+    "CheckBootstrapVersion": {
+      "Assertions": [
+        {
+          "Assert": true
+        }
+      ]
+    }
+  },
+  "Resources": {
+    "Queue": {
+      "Type": "AWS::SQS::Queue",
+      "Properties": {}
+    }
+  }
+}

@@ -1,0 +1,8 @@
+IAM Statement Changes
+┌───┬──────────┬────────┬─────────────────┬───────────────────────────┬───────────┐
+│   │ Resource │ Effect │ Action          │ Principal                 │ Condition │
+├───┼──────────┼────────┼─────────────────┼───────────────────────────┼───────────┤
+│ + │ ${Queue} │ Allow  │ sqs:SendMessage │ Service:sns.amazonaws.com │           │
+└───┴──────────┴────────┴─────────────────┴───────────────────────────┴───────────┘
+IAM Identity Center Changes
+--- error: permission set ${PermissionSet}: TypeError: att.ssoCustomerManagedPolicyReferences?.map is not a function

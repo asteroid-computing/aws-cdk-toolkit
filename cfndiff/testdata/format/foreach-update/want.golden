@@ -1,0 +1,9 @@
+Resources
+[~] Fn::ForEach::Env (expands to 3 resources at deploy time)
+    Loop variable: Env
+    Collection: ["dev","staging","prod"]
+    └── Bucket${Env} AWS::S3::Bucket
+        [~] BucketName: old-${Env} → new-${Env}
+        [-] Removed: 1
+        [+] Added: {"a":true}
+

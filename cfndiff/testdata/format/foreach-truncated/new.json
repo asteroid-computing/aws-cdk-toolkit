@@ -1,0 +1,35 @@
+{
+  "Resources": {
+    "Fn::ForEach::Item": [
+      [
+        {
+          "Name": "item-0"
+        },
+        {
+          "Name": "item-1"
+        },
+        {
+          "Name": "item-2"
+        },
+        {
+          "Name": "item-3"
+        },
+        {
+          "Name": "item-4"
+        },
+        {
+          "Name": "item-5"
+        },
+        {
+          "Name": "item-6"
+        }
+      ],
+      {
+        "Bucket${Name}": {
+          "Type": "AWS::S3::Bucket",
+          "Properties": {}
+        }
+      }
+    ]
+  }
+}

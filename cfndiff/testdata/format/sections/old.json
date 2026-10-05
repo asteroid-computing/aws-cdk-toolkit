@@ -1,0 +1,47 @@
+{
+  "Parameters": {
+    "Removed": {
+      "Type": "String"
+    },
+    "Changed": {
+      "Type": "String",
+      "Default": "a"
+    }
+  },
+  "Metadata": {
+    "Info": {
+      "Version": 1
+    }
+  },
+  "Mappings": {
+    "Regions": {
+      "eu-west-1": {
+        "Ami": "ami-1"
+      }
+    }
+  },
+  "Conditions": {
+    "IsProd": {
+      "Fn::Equals": [
+        {
+          "Ref": "Env"
+        },
+        "prod"
+      ]
+    }
+  },
+  "Outputs": {
+    "Url": {
+      "Value": "https://old.example.com"
+    },
+    "Gone": {
+      "Value": "x"
+    }
+  },
+  "Rules": {
+    "CheckBootstrapVersion": {
+      "Assertions": []
+    }
+  },
+  "Resources": {}
+}

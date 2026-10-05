@@ -1,0 +1,11 @@
+Resources
+[~] AWS::S3::Bucket Locked replace
+ ├─ [~] CorsConfiguration
+ │   └─ [~] .CorsRules:
+ │       ├─ [+] Added: .0
+ │       ├─ [+] Added: .1
+ │       └─ [-] Removed: .a
+ ├─ [~] ObjectLockEnabled (requires replacement)
+ └─ [~] VersioningConfiguration
+     └─ [~] .MfaDelete:
+

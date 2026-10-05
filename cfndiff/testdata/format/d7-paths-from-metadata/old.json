@@ -1,0 +1,20 @@
+{
+  "Resources": {
+    "Queue": {
+      "Type": "AWS::SQS::Queue",
+      "Properties": {},
+      "Metadata": {
+        "aws:cdk:path": "MyStack/Queue/Resource"
+      }
+    },
+    "Topic": {
+      "Type": "AWS::SNS::Topic",
+      "Properties": {
+        "DisplayName": "old"
+      },
+      "Metadata": {
+        "aws:cdk:path": "MyStack/Topic/Resource"
+      }
+    }
+  }
+}

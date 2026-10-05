@@ -1,0 +1,14 @@
+{
+  "moves": {
+    "Leaving": {
+      "Direction": "to",
+      "StackName": "OtherStack",
+      "LogicalID": "Queue"
+    },
+    "Arriving": {
+      "Direction": "from",
+      "StackName": "OtherStack",
+      "LogicalID": "Topic"
+    }
+  }
+}

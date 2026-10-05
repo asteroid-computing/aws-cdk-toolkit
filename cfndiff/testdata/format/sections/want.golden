@@ -1,0 +1,26 @@
+Parameters
+[-] Parameter Removed: {"Type":"String"}
+[+] Parameter Added: {"Type":"Number"}
+[~] Parameter Changed: {"Type":"String","Default":"a"} to {"Type":"String","Default":"b"}
+
+Metadata
+[~] Metadata Info: {"Version":1} to {"Version":2}
+
+Mappings
+[~] Mapping Regions: {"eu-west-1":{"Ami":"ami-1"}} to {"eu-west-1":{"Ami":"ami-2"}}
+
+Conditions
+[-] Condition IsProd: {"Fn::Equals":[{"Ref":"Env"},"prod"]}
+[+] Condition IsDev: {"Fn::Equals":[{"Ref":"Env"},"dev"]}
+
+Resources
+[+] AWS::SQS::Queue Queue
+
+Outputs
+[-] Output Gone: {"Value":"x"}
+[+] Output New: {"Value":"y"}
+[~] Output Url: {"Value":"https://old.example.com"} to {"Value":"https://new.example.com"}
+
+Other Changes
+[~] Unknown Rules: {"CheckBootstrapVersion":{"Assertions":[]}} to {"CheckBootstrapVersion":{"Assertions":[{"Assert":true}]}}
+

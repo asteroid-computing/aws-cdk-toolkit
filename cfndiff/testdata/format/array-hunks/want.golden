@@ -1,0 +1,31 @@
+Resources
+[~] AWS::S3::Bucket Tagged
+ └─ [~] Tags
+     └─ @@ -9,7 +9,7 @@
+        [ ] },
+        [ ] {
+        [ ]   "Key": "key-2",
+        [-]   "Value": "value-2"
+        [+]   "Value": "changed-2"
+        [ ] },
+        [ ] {
+        [ ]   "Key": "key-3",
+        @@ -17,7 +17,7 @@
+        [ ] },
+        [ ] {
+        [ ]   "Key": "key-4",
+        [-]   "Value": "value-4"
+        [+]   "Value": "changed-4"
+        [ ] },
+        [ ] {
+        [ ]   "Key": "key-5",
+        @@ -41,7 +41,7 @@
+        [ ] },
+        [ ] {
+        [ ]   "Key": "key-10",
+        [-]   "Value": "value-10"
+        [+]   "Value": "changed-10"
+        [ ] },
+        [ ] {
+        [ ]   "Key": "key-11",
+

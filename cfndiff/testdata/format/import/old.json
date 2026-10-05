@@ -1,0 +1,10 @@
+{
+  "Resources": {
+    "Existing": {
+      "Type": "AWS::S3::Bucket",
+      "Properties": {
+        "BucketName": "b"
+      }
+    }
+  }
+}

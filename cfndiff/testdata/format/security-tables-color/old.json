@@ -1,0 +1,58 @@
+{
+  "Resources": {
+    "PolicyB": {
+      "Type": "AWS::SQS::QueuePolicy",
+      "Properties": {
+        "Queues": [
+          {
+            "Ref": "QueueB"
+          }
+        ],
+        "PolicyDocument": {
+          "Version": "2012-10-17",
+          "Statement": [
+            {
+              "Effect": "Allow",
+              "Action": "sqs:Old",
+              "Resource": "*",
+              "Principal": {
+                "Service": "sns.amazonaws.com"
+              }
+            }
+          ]
+        }
+      }
+    },
+    "PolicyD": {
+      "Type": "AWS::SQS::QueuePolicy",
+      "Properties": {
+        "Queues": [
+          {
+            "Ref": "QueueD"
+          }
+        ],
+        "PolicyDocument": {
+          "Version": "2012-10-17",
+          "Statement": [
+            {
+              "Effect": "Allow",
+              "Action": "sqs:Old",
+              "Resource": "*",
+              "Principal": {
+                "Service": "sns.amazonaws.com"
+              }
+            }
+          ]
+        }
+      }
+    },
+    "Role": {
+      "Type": "AWS::IAM::Role",
+      "Properties": {
+        "ManagedPolicyArns": [
+          "arn:aws:iam::aws:policy/Old"
+        ]
+      }
+    }
+  }
+}

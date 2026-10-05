@@ -1,0 +1,5 @@
+Resources
+[-] AWS::SQS::Queue Gone destroy
+[~] AWS::S3::Bucket Site
+ └─ [~] WebsiteConfiguration
+--- error: TypeError: Cannot convert undefined or null to object

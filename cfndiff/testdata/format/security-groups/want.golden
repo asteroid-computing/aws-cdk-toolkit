@@ -1,0 +1,47 @@
+Security Group Changes
+┌───┬───────────────┬─────┬────────────┬──────────────────┐
+│   │ Group         │ Dir │ Protocol   │ Peer             │
+├───┼───────────────┼─────┼────────────┼──────────────────┤
+│ + │ ${SG.GroupId} │ In  │ TCP 22     │ 10.0.0.0/8       │
+│ + │ ${SG.GroupId} │ Out │ UDP 53     │ ${Other.GroupId} │
+│ - │ ${SG.GroupId} │ Out │ TCP 443    │ Everyone (IPv4)  │
+├───┼───────────────┼─────┼────────────┼──────────────────┤
+│ + │ sg-other      │ In  │ All ICMP   │ pl-1             │
+│ - │ sg-other      │ In  │ Everything │ Everyone (IPv6)  │
+└───┴───────────────┴─────┴────────────┴──────────────────┘
+(NOTE: There may be security-related changes not in this list. See https://github.com/aws/aws-cdk/issues/1299)
+
+Resources
+[~] AWS::EC2::SecurityGroup SG
+ ├─ [~] SecurityGroupEgress
+ │   └─ @@ -1,8 +1,13 @@
+ │      [ ] [
+ │      [ ]   {
+ │      [-]     "IpProtocol": "tcp",
+ │      [-]     "FromPort": 443,
+ │      [-]     "ToPort": 443,
+ │      [-]     "CidrIp": "0.0.0.0/0"
+ │      [+]     "IpProtocol": "udp",
+ │      [+]     "FromPort": 53,
+ │      [+]     "ToPort": 53,
+ │      [+]     "DestinationSecurityGroupId": {
+ │      [+]       "Fn::GetAtt": [
+ │      [+]         "Other",
+ │      [+]         "GroupId"
+ │      [+]       ]
+ │      [+]     }
+ │      [ ]   }
+ │      [ ] ]
+ └─ [+] SecurityGroupIngress
+     └─ [{"IpProtocol":"tcp","FromPort":22,"ToPort":22,"CidrIp":"10.0.0.0/8"}]
+[~] AWS::EC2::SecurityGroupIngress Other replace
+ ├─ [-] CidrIpv6 (requires replacement)
+ │   └─ ::/0
+ ├─ [+] FromPort (requires replacement)
+ │   └─ -1
+ ├─ [~] IpProtocol (requires replacement)
+ │   ├─ [-] -1
+ │   └─ [+] icmp
+ └─ [+] SourcePrefixListId (requires replacement)
+     └─ pl-1
+

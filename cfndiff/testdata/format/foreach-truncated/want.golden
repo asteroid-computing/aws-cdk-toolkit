@@ -1,0 +1,6 @@
+Resources
+[+] Fn::ForEach::Item (expands to 7 resources at deploy time)
+    Loop variable: Item
+    Collection: [{"Name":"item-0"}, {"Name":"item-1"}, {"Name":"item-2"}, ... +4 more]
+    └── Bucket${Name} AWS::S3::Bucket
+

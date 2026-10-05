@@ -1,0 +1,30 @@
+{
+  "Resources": {
+    "Site": {
+      "Type": "AWS::S3::Bucket",
+      "Properties": {
+        "WebsiteConfiguration": {
+          "IndexDocument": "index.html",
+          "ErrorDocument": "error.html",
+          "Port": "80",
+          "Nested": {
+            "Deep": {
+              "A": 1,
+              "B": "same"
+            }
+          },
+          "RoutingRules": "none",
+          "Legacy": {
+            "Kept": true
+          }
+        },
+        "Tags": [
+          {
+            "Key": "k",
+            "Value": "v"
+          }
+        ]
+      }
+    }
+  }
+}

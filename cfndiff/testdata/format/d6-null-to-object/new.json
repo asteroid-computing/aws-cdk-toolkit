@@ -1,0 +1,19 @@
+{
+  "Resources": {
+    "Site": {
+      "Type": "AWS::S3::Bucket",
+      "Properties": {
+        "WebsiteConfiguration": {
+          "IndexDocument": "index.html"
+        },
+        "BucketName": "b"
+      }
+    },
+    "Later": {
+      "Type": "AWS::SNS::Topic",
+      "Properties": {
+        "DisplayName": "new"
+      }
+    }
+  }
+}

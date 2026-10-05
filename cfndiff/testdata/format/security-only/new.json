@@ -1,0 +1,33 @@
+{
+  "Resources": {
+    "Topic": {
+      "Type": "AWS::SNS::Topic",
+      "Properties": {
+        "DisplayName": "new"
+      }
+    },
+    "Policy": {
+      "Type": "AWS::SQS::QueuePolicy",
+      "Properties": {
+        "Queues": [
+          {
+            "Ref": "Queue"
+          }
+        ],
+        "PolicyDocument": {
+          "Version": "2012-10-17",
+          "Statement": [
+            {
+              "Effect": "Allow",
+              "Action": "sqs:SendMessage",
+              "Resource": "*",
+              "Principal": {
+                "Service": "sns.amazonaws.com"
+              }
+            }
+          ]
+        }
+      }
+    }
+  }
+}

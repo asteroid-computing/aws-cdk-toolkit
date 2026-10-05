@@ -1,0 +1,8 @@
+{
+  "Resources": {
+    "Arriving": {
+      "Type": "AWS::SNS::Topic",
+      "Properties": {}
+    }
+  }
+}
