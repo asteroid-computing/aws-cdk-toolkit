@@ -9,6 +9,7 @@
 - **Amended:** 2026-10-05, the library reads process globals in one more documented place: the notices' default HTTP client, which reads the proxy environment ([M.7](https://github.com/asteroid-computing/aws-cdk-toolkit/issues/99), M.7-D5)
 - **Amended:** 2026-10-05, the library also reads `CDK_S3_FORCE_PATH_STYLE`, and `AWS_ENDPOINT_URL_S3` or `AWS_ENDPOINT_URL` for a loopback host, to choose S3's addressing, as upstream does ([H.2-D7](https://github.com/asteroid-computing/aws-cdk-toolkit/issues/63))
 - **Amended:** 2026-10-05, the docker CLI and container image executables inherit the process's environment, and `CDK_DOCKER` names the CLI, as upstream reads it ([Epic H, EH-2](https://github.com/asteroid-computing/aws-cdk-toolkit/issues/61), [H.3-D2](https://github.com/asteroid-computing/aws-cdk-toolkit/issues/64))
+- **Amended:** 2026-10-06, the CDK CLI's own commands and executables that toolkit-lib doesn't contain are outside the port: `cdk migrate` and its `cdk-from-cfn` generator, and the `docker-credential-cdk-assets` helper ([M.8](https://github.com/asteroid-computing/aws-cdk-toolkit/issues/100), [H.4](https://github.com/asteroid-computing/aws-cdk-toolkit/issues/65))
 - **Upstream baseline:** `@aws-cdk/toolkit-lib` 1.42.0, [aws/aws-cdk-cli@00fb6f6](https://github.com/aws/aws-cdk-cli/tree/00fb6f633ebd6f4693afd4bc2e1519d6b53e0091)
 - **Tracking:** [Epic 0: Decide and set up](https://github.com/asteroid-computing/aws-cdk-toolkit/issues/1), [0.1](https://github.com/asteroid-computing/aws-cdk-toolkit/issues/2)
 
@@ -43,6 +44,10 @@ A faithful port also brings in five sibling packages.
 
 About 3k lines disappear in Go (SDK client wrappers and hand-copied SDK types).
 Every AWS API toolkit-lib calls exists in aws-sdk-go-v2.
+
+The scope is toolkit-lib and what it calls, not the CDK CLI's own commands and executables.
+`cdk migrate` is the CLI's, and toolkit-lib exports no migrate API, so it isn't ported; users run it from the pinned CLI, and toolkit-lib's `migrate.json` reader is ported (G.13).
+The `docker-credential-cdk-assets` helper ships in the separate `cdk-assets` npm package, not in toolkit-lib, which only writes a docker config that names it; users of the Docker credentials file install that package, as CLI users do.
 
 ### Upstream activity
 
