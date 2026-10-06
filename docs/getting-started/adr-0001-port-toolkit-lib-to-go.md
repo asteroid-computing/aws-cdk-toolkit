@@ -165,8 +165,6 @@ Decided so far:
   - The security tables sort on their cells' text, whether or not colour is on; upstream sorts the coloured cells, so with colour every removal comes before every addition (J.4-D6, #74).
   - A policy statement whose effect is unknown, such as one inside an Fn::If, counts as broadening, added or removed; upstream doesn't count an added one as broadening, so the default approval level doesn't stop for it (J.4-D7, #74).
   - The diff's table rows are coloured after they are sorted, so their order is the same with colour on or off; upstream sorts the coloured rows (J.5-D9, #75).
-  - The docker credential helper decodes an ECR token as strict base64, so a token that isn't valid base64 fails; upstream decodes what it can and ignores the rest (H.4 part 1, #65).
-  - The docker credential helper falls back to $HOME when the user isn't in the user database, as in a container run under an arbitrary user ID; upstream throws before it reads the credentials file (H.4 part 1, #65).
 - **To fix, decided and not yet built:**
   - Import's stripped template is a copy, so the deploy that follows it, and its approval's diff, see the synthesized template with its Outputs and metadata; upstream strips the artifact's cached template, so a stack whose template isn't published as an asset never gets them (G.13-D5, #59).
   - The resource migration message, CDK_TOOLKIT_I5002, has no stray quotes; upstream's text wraps its quoted string in single quotes (G.13-D6, #59).
