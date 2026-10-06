@@ -88,7 +88,7 @@ GITHUB_TOKEN=$(gh auth token) ./walle upstream report
 - It never moves the baseline.
 
 The [Upstream Report](../../.github/workflows/upstream-report.yaml) workflow runs it with `--open-issues` and the workflow's `GITHUB_TOKEN`, which has `issues: write`.
-It runs by hand for now, with an optional release; its weekly schedule is commented out until the owner turns it on.
+It runs every Friday at 06:00 UTC, and by hand with an optional release.
 
 ## Comparing with the CDK CLI
 

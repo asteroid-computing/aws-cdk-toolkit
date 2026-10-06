@@ -6,9 +6,9 @@ name: Upstream Report
 # Nothing here touches AWS.
 
 on:
-  # The owner enables the weekly run (L.7-D7): Fridays at 06:00 UTC, after upstream's usual mid-week release.
-  # schedule:
-  #   - cron: "0 6 * * 5"
+  # Weekly, Fridays at 06:00 UTC, after upstream's usual mid-week release; enabled by the owner on 2026-10-06 (L.7-D7).
+  schedule:
+    - cron: "0 6 * * 5"
   workflow_dispatch:
     inputs:
       release:
