@@ -27,7 +27,7 @@ const (
 	cfnStageNotice       = `{"title": "Regression on module foobar", "issueNumber": 1234, "overview": "Some bug description", "components": [{"name": "aws-cdk-lib.aws_apigatewayv2.CfnStage", "version": "<= 2.13.0-alpha.0"}], "schemaVersion": "1"}`
 )
 
-// nodeVersion stands in for upstream's process.version in the tests that match node (M.7-D4).
+// nodeVersion stands in for upstream's process.version in the tests that match node, since an empty NodeVersion adds no node component (M.7-D4).
 const nodeVersion = "v24.21.0"
 
 func notice(t *testing.T, raw string) Notice {
@@ -292,21 +292,33 @@ func TestFilterNodeVersion(t *testing.T) {
 	}
 }
 
-// M.7-D4: the node component is always present, with the caller's version in place of process.version.
+// M.7-D4: an empty NodeVersion adds no node component.
+// A given version adds one, as upstream always does at process.version, with the leading "v" removed.
 func TestNodeComponent(t *testing.T) {
 	for _, c := range []struct {
 		in   string
-		want actual
+		want []actual
 	}{
-		{"v24.21.0", actual{name: "node", version: "24.21.0", dynamicName: "node", dynamicValue: "24.21.0"}},
-		{"22.0.0", actual{name: "node", version: "22.0.0", dynamicName: "node", dynamicValue: "22.0.0"}},
-		{"", actual{name: "node", dynamicName: "node"}},
+		{"v24.21.0", []actual{{name: "node", version: "24.21.0", dynamicName: "node", dynamicValue: "24.21.0"}}},
+		{"22.0.0", []actual{{name: "node", version: "22.0.0", dynamicName: "node", dynamicValue: "22.0.0"}}},
+		{"", nil},
 	} {
-		if got := nodeComponent(c.in); got != c.want {
-			t.Errorf("nodeComponent(%q) = %+v, want %+v", c.in, got, c.want)
+		io, _ := testIO()
+		components, err := otherComponents(t.Context(), io, FilterOptions{CLIVersion: "1.0.0", NodeVersion: c.in})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got []actual
+		for _, a := range components {
+			if a.name == "node" {
+				got = append(got, a)
+			}
+		}
+		if !reflect.DeepEqual(got, c.want) {
+			t.Errorf("NodeVersion %q: node components = %+v, want %+v", c.in, got, c.want)
 		}
 	}
-	// Without a version, the component is there but matches no range, not even "*".
+	// Without a version, no notice about Node matches, not even one for "*".
 	data := notices(t, `{"title": "any node", "overview": "o", "issueNumber": 1, "schemaVersion": "1", "components": [{"name": "node", "version": "*"}]}`)
 	if got := filter(t, FilterOptions{Notices: data}); len(got) != 0 {
 		t.Errorf("no Node version: matched %v, want none", titles(got))

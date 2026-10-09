@@ -67,7 +67,7 @@
 //
 //   - the constructs in the tree.json of [NoticesOptions].AssemblyDirectory, by class, such as aws-cdk-lib.aws_s3.Bucket, or by module, as in aws-cdk-lib.;
 //   - "cli", at CLIVersion;
-//   - "node", at NodeVersion;
+//   - "node", at NodeVersion, when it is set;
 //   - "language:<Language>", when Language is set;
 //   - "bootstrap", once for each environment recorded, at its bootstrap version.
 //
@@ -78,7 +78,7 @@
 //     Empty matches no range, so no notice about the CLI matches.
 //   - NodeVersion stands in for process.version, the Node that upstream runs in; a Go program has none, though a Go CDK app synthesizes with one through jsii (M.7-D4).
 //     A leading "v", as node --version prints, is removed, as upstream removes it from process.version.
-//     Empty matches no range, so no notice about Node matches.
+//     Empty means no node component at all, so no notice about Node matches, where upstream always has one, at the version of the Node it runs in; the owner approved this divergence (M.7-D4, #99).
 //   - AssemblyDirectory stands in for cdk.out under the working directory; empty reads no tree.
 //   - CacheDirectory stands in for $CDK_HOME/cache or ~/.cdk/cache; empty caches nothing, so every Refresh asks the website.
 //   - Timeout stands in for CDK_NOTICES_TIMEOUT, and its default, 3 seconds, is upstream's outside its own integration tests.

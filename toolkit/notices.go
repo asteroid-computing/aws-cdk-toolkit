@@ -39,7 +39,7 @@ type NoticesOptions struct {
 	// The notices' cli ranges describe releases of the TypeScript CLI: this module follows the TypeScript CLI 2.1143.0.
 	CLIVersion string
 
-	// NodeVersion is the version of the node component, such as the output of node --version, which notices about Node releases match; empty matches none (M.7-D4).
+	// NodeVersion is the version of the node component, such as the output of node --version, which notices about Node releases match; empty means no node component at all, so none matches (M.7-D4).
 	NodeVersion string
 
 	// Language is the CDK app's language, such as "go", which adds the component language:<Language>; empty adds none.

@@ -28,7 +28,7 @@ type FilterOptions struct {
 	// CLIVersion is the version of the cli component; empty matches no range, as node-semver's satisfies matches nothing for an empty version.
 	CLIVersion string
 
-	// NodeVersion is the version of the node component, with or without a leading "v".
+	// NodeVersion is the version of the node component, with or without a leading "v"; empty adds no node component (M.7-D4).
 	NodeVersion string
 
 	// Language, such as "go", adds the component language:<Language>; empty adds none.
@@ -97,9 +97,13 @@ func treeComponents(ctx context.Context, io *iohelper.Helper, dir string) ([]act
 	return out, nil
 }
 
-// otherComponents returns the components that don't come from the tree: cli, node, one bootstrap per environment, and the language.
+// otherComponents returns the components that don't come from the tree: cli, node when its version is given, one bootstrap per environment, and the language.
 func otherComponents(ctx context.Context, io *iohelper.Helper, opts FilterOptions) ([]actual, error) {
-	out := []actual{{name: "cli", version: opts.CLIVersion}, nodeComponent(opts.NodeVersion)}
+	out := []actual{{name: "cli", version: opts.CLIVersion}}
+	// M.7-D4: an empty NodeVersion adds no node component, a divergence the owner approved (#99): upstream always adds one, at process.version, the Node it runs in, which a Go toolkit doesn't have, so the caller's version stands in for it.
+	if opts.NodeVersion != "" {
+		out = append(out, nodeComponent(opts.NodeVersion))
+	}
 	for _, env := range opts.Environments {
 		v, ok := semver.Coerce(env.Version)
 		if !ok {
@@ -117,8 +121,7 @@ func otherComponents(ctx context.Context, io *iohelper.Helper, opts FilterOption
 	return out, nil
 }
 
-// M.7-D4: mirrors upstream pending review: upstream always adds the node component, from process.version with its leading "v" removed, and resolves {resolve:node} to it.
-// A Go toolkit has no Node process, so the caller's version stands in for process.version, and the component is still always present; an empty version matches no range, as node-semver's satisfies matches nothing for an empty version, so a caller that gives none sees no Node notices.
+// nodeComponent returns the node component at version, with its leading "v" removed, as upstream removes it from process.version, and resolving {resolve:node} to it.
 func nodeComponent(version string) actual {
 	version = strings.TrimPrefix(version, "v")
 	return actual{name: "node", version: version, dynamicName: "node", dynamicValue: version}

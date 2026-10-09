@@ -365,7 +365,7 @@ func (c *countingContext) Read(ctx context.Context) (map[string]jsontext.Value, 
 	return c.ContextStore.Read(ctx)
 }
 
-// M.7-D4: the caller's Node version stands in for process.version.
+// M.7-D4: the caller's Node version stands in for process.version, and an empty one adds no node component, so no notice about Node matches.
 func TestNoticesNodeVersion(t *testing.T) {
 	node := `{"title": "node", "overview": "You are running {resolve:node}", "issueNumber": 1, "schemaVersion": "1", "components": [{"name": "node", "version": ">= 14.x"}]}`
 	s := newNoticesServer(t, node)
