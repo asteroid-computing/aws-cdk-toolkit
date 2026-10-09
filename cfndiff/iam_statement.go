@@ -56,15 +56,13 @@ type RenderedStatement struct {
 }
 
 // newStatement reads a rendered statement, as upstream's Statement constructor does: text becomes an unparsed statement, and anything else is read as an object, which a list is with no members.
-// A null statement, a number or a boolean returns an error, where upstream's constructor throws a TypeError (J.4-D10).
-func newStatement(v any) (*Statement, error) {
+// A null statement, a number or a boolean is no statement, and it returns nil (J.4-D10, see parseStatements).
+func newStatement(v any) *Statement {
 	switch v := v.(type) {
 	case string:
-		return &Statement{Effect: EffectUnknown, Unparsed: v, unparsed: true}, nil
-	case nil:
-		return nil, typeError("Cannot read properties of null (reading 'Sid')")
-	case bool, float64:
-		return nil, typeError("Cannot use 'in' operator to search for 'NotResource' in %s", cfntemplate.ToString(v))
+		return &Statement{Effect: EffectUnknown, Unparsed: v, unparsed: true}
+	case nil, bool, float64:
+		return nil
 	}
 	s := &Statement{Effect: EffectUnknown}
 	if sid, ok := jsMember(v, "Sid").(string); ok {
@@ -79,7 +77,7 @@ func newStatement(v any) (*Statement, error) {
 	if o, ok := v.(*Object); ok {
 		s.Condition, s.hasCondition = o.Get("Condition")
 	}
-	return s, nil
+	return s
 }
 
 // jsMember returns v's named member, or nil if v isn't an object or has no such member.
@@ -187,11 +185,14 @@ func (s *Statement) Equal(o *Statement) bool {
 		conditionsEqual(s, o)
 }
 
-// conditionsEqual compares two statements' conditions, as upstream's deepEqual(this.condition, other.condition) does.
+// conditionsEqual compares two statements' conditions, as upstream's deepEqual(this.condition, other.condition) does, but with a null Condition equal to a missing one.
 //
-// J.4-D10: this mirrors upstream pending review, so a null Condition differs from a missing one, as fast-deep-equal tells null from undefined.
-// The proposed fix reads both as nil, so that they are equal; it changes only this function.
+// J.4-D10 fixes an upstream defect (#74): fast-deep-equal tells null from undefined, so upstream reads a statement whose Condition is null as different from the same statement without one, and a change between the two adds one statement and removes the other.
+// CloudFormation rejects a null condition, so the two mean the same.
 func conditionsEqual(a, b *Statement) bool {
+	if a.Condition == nil && b.Condition == nil {
+		return true
+	}
 	return a.hasCondition == b.hasCondition && fastDeepEqual(a.Condition, b.Condition)
 }
 
@@ -253,9 +254,12 @@ func renderCondition(c any) string {
 }
 
 // parseStatements reads a rendered statement or list of statements, as upstream's parseStatements does: a missing value is none.
-func parseStatements(v any, has bool) ([]*Statement, error) {
+// A statement that is null, a number or a boolean is skipped.
+//
+// J.4-D10 fixes an upstream defect (#74): upstream's Statement constructor throws a TypeError reading a member of null, or using the in operator on a number or a boolean, so the diff of a template holding such a statement fails.
+func parseStatements(v any, has bool) []*Statement {
 	if !has {
-		return nil, nil
+		return nil
 	}
 	l, ok := v.([]any)
 	if !ok {
@@ -263,13 +267,11 @@ func parseStatements(v any, has bool) ([]*Statement, error) {
 	}
 	r := make([]*Statement, 0, len(l))
 	for _, e := range l {
-		s, err := newStatement(e)
-		if err != nil {
-			return nil, err
+		if s := newStatement(e); s != nil {
+			r = append(r, s)
 		}
-		r = append(r, s)
 	}
-	return r, nil
+	return r
 }
 
 // accountNumber matches what upstream's parseLambdaPermission reads as an account number.
@@ -277,7 +279,7 @@ var accountNumber = regexp.MustCompile(`^[0-9]{12}$`)
 
 // parseLambdaPermission builds the statement an AWS::Lambda::Permission's rendered properties stand for, as upstream's parseLambdaPermission does: what Lambda adds to the function's policy when AddPermission is called.
 // The principal is "*", an account's root for twelve digits, or else a service; SourceArn becomes an ArnLike condition, and SourceAccount a StringEquals condition, which EventSourceToken's replaces.
-func parseLambdaPermission(x any) (*Statement, error) {
+func parseLambdaPermission(x any) *Statement {
 	member := func(name string) (any, bool) {
 		if o, ok := x.(*Object); ok {
 			return o.Get(name)

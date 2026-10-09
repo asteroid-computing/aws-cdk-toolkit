@@ -88,11 +88,8 @@ var rulePeers = []struct{ kind, key string }{
 }
 
 // newSecurityGroupRule reads a rendered rule, as upstream's SecurityGroupRule constructor does; groupRef is the group of an inline rule, empty for a rule resource.
-// A rule that isn't an object has no members, and a null one returns an error, where upstream's constructor throws a TypeError (J.4-D10).
-func newSecurityGroupRule(v any, groupRef string) (*SecurityGroupRule, error) {
-	if v == nil {
-		return nil, typeError("Cannot read properties of null (reading 'IpProtocol')")
-	}
+// A rule that isn't an object has no members; the readers never pass null, which is no rule (J.4-D10).
+func newSecurityGroupRule(v any, groupRef string) *SecurityGroupRule {
 	o, _ := v.(*Object)
 	if o == nil {
 		o = &Object{}
@@ -117,7 +114,7 @@ func newSecurityGroupRule(v any, groupRef string) (*SecurityGroupRule, error) {
 			break
 		}
 	}
-	return r, nil
+	return r
 }
 
 // Equal reports whether two rules are equal, as upstream's equal does: the same group, protocol, ports and peer, each compared as JavaScript's === compares them.
@@ -173,72 +170,47 @@ func (r *SecurityGroupRule) DescribePeer() string {
 	return r.Peer.Value
 }
 
-// readInlineRules reads a group's inline rules, as upstream's readInlineRules does: nothing unless the value is a list, and a rule that doesn't render to an object or null, such as one inside an Fn::If, is skipped.
-// A null rule returns an error, as upstream throws (J.4-D10).
-func readInlineRules(rules any, _ bool, logicalID string) ([]*SecurityGroupRule, error) {
+// readInlineRules reads a group's inline rules, as upstream's readInlineRules does: nothing unless the value is a list, and a rule that doesn't render to a list or an object, such as one inside an Fn::If, is skipped.
+//
+// J.4-D10 fixes an upstream defect (#74): upstream skips only a rule whose typeof isn't "object", so it reads a null rule's members and throws a TypeError, and the diff of a template holding one fails; here a null rule is skipped too.
+func readInlineRules(rules any, _ bool, logicalID string) []*SecurityGroupRule {
 	// Anything but a list, a missing value included, has no rules.
 	l, _ := rules.([]any)
 	ref := "${" + logicalID + ".GroupId}"
 	var r []*SecurityGroupRule
 	for _, e := range l {
-		rendered, has, err := renderIntrinsics(e)
-		if err != nil {
-			return nil, err
+		switch rendered, _ := renderIntrinsics(e); rendered.(type) {
+		case []any, *Object:
+			r = append(r, newSecurityGroupRule(rendered, ref))
 		}
-		if !has || !isJSObject(rendered) {
-			continue
-		}
-		rule, err := newSecurityGroupRule(rendered, ref)
-		if err != nil {
-			return nil, err
-		}
-		r = append(r, rule)
 	}
-	return r, nil
-}
-
-// isJSObject reports whether JavaScript's typeof is "object" for v: for null, a list or an object.
-func isJSObject(v any) bool {
-	switch v.(type) {
-	case nil, []any, *Object:
-		return true
-	}
-	return false
+	return r
 }
 
 // readRuleResource reads an AWS::EC2::SecurityGroupIngress or SecurityGroupEgress resource's properties, as upstream's readRuleResource does: nothing when they are missing or false-like.
-func readRuleResource(properties any, has bool) ([]*SecurityGroupRule, error) {
+// Properties of {"Ref": "AWS::NoValue"}, which render to nothing, are no rule either, where upstream reads their members and throws (J.4-D10).
+func readRuleResource(properties any, has bool) []*SecurityGroupRule {
 	if !has || !truthy(properties) {
-		return nil, nil
+		return nil
 	}
-	rendered, has, err := renderIntrinsics(properties)
-	if err != nil {
-		return nil, err
-	}
+	rendered, has := renderIntrinsics(properties)
 	if !has {
-		// Properties of {"Ref": "AWS::NoValue"} render to undefined, whose members the rule reads.
-		return nil, typeError("Cannot read properties of undefined (reading 'IpProtocol')")
+		return nil
 	}
-	r, err := newSecurityGroupRule(rendered, "")
-	if err != nil {
-		return nil, err
-	}
-	return []*SecurityGroupRule{r}, nil
+	return []*SecurityGroupRule{newSecurityGroupRule(rendered, "")}
 }
 
 // newSecurityGroupChanges reads the rule changes from the scrutinized property and resource changes, as upstream's SecurityGroupChanges constructor does: inline rules first, ingress then egress, then rule resources, each change's old value before its new.
-func newSecurityGroupChanges(ingressProps, egressProps []scrutinizedPropertyChange, ingressResources, egressResources []scrutinizedResourceChange) (SecurityGroupChanges, error) {
+func newSecurityGroupChanges(ingressProps, egressProps []scrutinizedPropertyChange, ingressResources, egressResources []scrutinizedResourceChange) SecurityGroupChanges {
 	var ingress, egress elements[*SecurityGroupRule]
 	for _, c := range []struct {
 		dst   *elements[*SecurityGroupRule]
 		props []scrutinizedPropertyChange
 	}{{&ingress, ingressProps}, {&egress, egressProps}} {
 		for _, p := range c.props {
-			if err := c.dst.add(func(v any, has bool) ([]*SecurityGroupRule, error) {
+			c.dst.add(func(v any, has bool) []*SecurityGroupRule {
 				return readInlineRules(v, has, p.logicalID)
-			}, p.old, p.hasOld, p.new, p.hasNew); err != nil {
-				return SecurityGroupChanges{}, p.failed(err)
-			}
+			}, p.old, p.hasOld, p.new, p.hasNew)
 		}
 	}
 	for _, c := range []struct {
@@ -246,10 +218,8 @@ func newSecurityGroupChanges(ingressProps, egressProps []scrutinizedPropertyChan
 		resources []scrutinizedResourceChange
 	}{{&ingress, ingressResources}, {&egress, egressResources}} {
 		for _, r := range c.resources {
-			if err := c.dst.add(readRuleResource, r.old, r.hasOld, r.new, r.hasNew); err != nil {
-				return SecurityGroupChanges{}, r.failed(err)
-			}
+			c.dst.add(readRuleResource, r.old, r.hasOld, r.new, r.hasNew)
 		}
 	}
-	return SecurityGroupChanges{Ingress: ingress.changes(), Egress: egress.changes()}, nil
+	return SecurityGroupChanges{Ingress: ingress.changes(), Egress: egress.changes()}
 }

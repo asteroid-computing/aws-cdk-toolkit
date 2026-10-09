@@ -1,6 +1,6 @@
 package cfndiff
 
-// The tests in this file are J.4's own, each pinning a behaviour of the extraction J.4's recommendation (#74) confirmed by running upstream, or a decision it mirrors pending review.
+// The tests in this file are J.4's own, each pinning a behaviour of the extraction J.4's recommendation (#74) confirmed by running upstream, or an upstream defect it fixes.
 
 import (
 	"math"
@@ -13,8 +13,8 @@ import (
 
 const allowS3 = `{"Effect": "Allow", "Action": "s3:*", "Resource": "*"}`
 
-func userWithPolicy(statement string) string {
-	return templateOf("U", cfnResource("AWS::IAM::User", `{"Policies": [{"PolicyName": "P", "PolicyDocument": `+poldoc(statement)+`}]}`))
+func userWithPolicy(statements ...string) string {
+	return templateOf("U", cfnResource("AWS::IAM::User", `{"Policies": [{"PolicyName": "P", "PolicyDocument": `+poldoc(statements...)+`}]}`))
 }
 
 func checkPermissions(t *testing.T, d *TemplateDiff, broadened, anyChanges bool) {
@@ -52,7 +52,7 @@ func TestPermissionChange(t *testing.T) {
 // The changes are computed when the templates are diffed, by DiffTemplate as well as FullDiff, and filtering Resources afterwards, as toolkit-lib does, leaves them as they are (J.4-D2).
 func TestPermissionChangesComputedWhenDiffed(t *testing.T) {
 	current, new := template(t, `{}`), template(t, userWithPolicy(allowS3))
-	if d := templateDiff(t, current, new); !d.PermissionsBroadened() {
+	if d := DiffTemplate(current, new); !d.PermissionsBroadened() {
 		t.Error("DiffTemplate: PermissionsBroadened() = false, want true")
 	}
 	d := diffTemplates(t, current, new, Options{})
@@ -98,7 +98,7 @@ func TestSummaryRowsSortWithoutColour(t *testing.T) {
 		return templateOf(members...)
 	}
 	// Additions to a, b and c, and removals from b and d.
-	d := diffOK(t, policy("b=s3:GetObject", "d=s3:GetObject"), policy("a=s3:GetObject", "b=s3:PutObject", "c=s3:GetObject"))
+	d := fullDiff(t, policy("b=s3:GetObject", "d=s3:GetObject"), policy("a=s3:GetObject", "b=s3:PutObject", "c=s3:GetObject"))
 	var got []string
 	for _, row := range d.IAM.SummarizeStatements()[1:] {
 		got = append(got, row[0]+row[1])
@@ -130,7 +130,7 @@ func TestSecurityGroupRowsSort(t *testing.T) {
 	tcp := func(port string) string {
 		return `{"IpProtocol": "tcp", "FromPort": ` + port + `, "ToPort": ` + port + `, "CidrIp": "0.0.0.0/0"}`
 	}
-	d := diffOK(t,
+	d := fullDiff(t,
 		templateOf("A", group(tcp("1"), tcp("2")), "B", group(tcp("3"), "")),
 		templateOf("A", group(tcp("4"), tcp("5")), "B", group("", tcp("6"))),
 	)
@@ -195,33 +195,47 @@ func TestMirroredLimitations(t *testing.T) {
 	}
 }
 
-// AWS::IAM::RolePolicy, UserPolicy and GroupPolicy name no principal, so they yield no statements, where AWS::IAM::Policy with Roles does (J.4-D8, mirrored pending review).
-// An AWS::IAM::ManagedPolicy that names no identity yields nothing either, rightly, since it grants nothing until it is attached.
+// AWS::IAM::RolePolicy, UserPolicy and GroupPolicy name their principal in RoleName, UserName and GroupName, so they yield statements and can broaden permissions, as AWS::IAM::Policy with Roles does (J.4-D8).
+// Upstream reads only Groups, Users and Roles, so the three yield no statements and never broaden.
+// An AWS::IAM::ManagedPolicy that names no identity yields nothing, rightly, since it grants nothing until it is attached.
 func TestIdentityPolicyResourcePrincipals(t *testing.T) {
 	doc := poldoc(`{"Effect": "Allow", "Action": "*", "Resource": "*"}`)
 	for _, tt := range []struct {
 		typ, props string
-		broadened  bool
+		principals string // the principals of the statements added, or none
 	}{
-		{"AWS::IAM::Policy", `{"PolicyName": "P", "Roles": [{"Ref": "R"}], "PolicyDocument": ` + doc + `}`, true},
-		// The rows the proposed fix changes, to statements with principals AWS:${R}, AWS:u and AWS:g.
-		{"AWS::IAM::RolePolicy", `{"PolicyName": "P", "RoleName": {"Ref": "R"}, "PolicyDocument": ` + doc + `}`, false},
-		{"AWS::IAM::UserPolicy", `{"PolicyName": "P", "UserName": "u", "PolicyDocument": ` + doc + `}`, false},
-		{"AWS::IAM::GroupPolicy", `{"PolicyName": "P", "GroupName": "g", "PolicyDocument": ` + doc + `}`, false},
-		{"AWS::IAM::ManagedPolicy", `{"PolicyDocument": ` + doc + `}`, false},
+		{"AWS::IAM::Policy", `{"PolicyName": "P", "Roles": [{"Ref": "R"}], "PolicyDocument": ` + doc + `}`, "AWS:${R}"},
+		// Upstream yields no statements for the next three.
+		{"AWS::IAM::RolePolicy", `{"PolicyName": "P", "RoleName": {"Ref": "R"}, "PolicyDocument": ` + doc + `}`, "AWS:${R}"},
+		{"AWS::IAM::UserPolicy", `{"PolicyName": "P", "UserName": "u", "PolicyDocument": ` + doc + `}`, "AWS:u"},
+		{"AWS::IAM::GroupPolicy", `{"PolicyName": "P", "GroupName": "g", "PolicyDocument": ` + doc + `}`, "AWS:g"},
+		{"AWS::IAM::ManagedPolicy", `{"PolicyDocument": ` + doc + `}`, ""},
 	} {
 		d := fullDiff(t, `{}`, templateOf("X", cfnResource(tt.typ, tt.props)))
-		checkPermissions(t, d, tt.broadened, tt.broadened)
+		checkPermissions(t, d, tt.principals != "", tt.principals != "")
+		var got []string
+		for _, s := range d.IAM.Statements.Additions {
+			got = append(got, strings.Join(s.Principals.Values, ","))
+		}
+		if strings.Join(got, " ") != tt.principals {
+			t.Errorf("%s: principals = %q, want %q", tt.typ, got, tt.principals)
+		}
 	}
-	principals, err := identityPolicyPrincipals(parse(t, `{"Groups": ["g"], "Users": ["u"], "Roles": ["r"], "GroupName": "gn", "UserName": "un", "RoleName": "rn"}`))
-	if err != nil || format(t, principals) != `["g","u","r"]` {
-		t.Errorf("identityPolicyPrincipals = %s, %v, want [g u r]", format(t, principals), err)
+	// The names are read after Groups, Users and Roles, and only when JavaScript judges them true.
+	for _, tt := range []struct{ props, want string }{
+		{`{"Groups": ["g"], "Users": ["u"], "Roles": ["r"], "GroupName": "gn", "UserName": "un", "RoleName": "rn"}`, `["g","u","r","gn","un","rn"]`},
+		{`{"RoleName": "", "UserName": null, "GroupName": "gn"}`, `["gn"]`},
+		{`{"Groups": "ab", "RoleName": "rn"}`, `["a","b","rn"]`},
+	} {
+		if got := format(t, identityPolicyPrincipals(parse(t, tt.props))); got != tt.want {
+			t.Errorf("identityPolicyPrincipals(%s) = %s, want %s", tt.props, got, tt.want)
+		}
 	}
 }
 
 // A Groups that renders to a string, as a Ref to a list parameter does, string-concatenates with Users and Roles in JavaScript, and its characters are each a principal; upstream does this today, for a template CloudFormation accepts.
 func TestIdentityPolicyGroupsString(t *testing.T) {
-	d := diffOK(t, `{}`, templateOf("X", cfnResource("AWS::IAM::Policy", `{"PolicyName": "P", "Groups": {"Ref": "G"}, "Roles": ["r"], "PolicyDocument": `+poldoc(allowS3)+`}`)))
+	d := fullDiff(t, `{}`, templateOf("X", cfnResource("AWS::IAM::Policy", `{"PolicyName": "P", "Groups": {"Ref": "G"}, "Roles": ["r"], "PolicyDocument": `+poldoc(allowS3)+`}`)))
 	var got []string
 	for _, s := range d.IAM.Statements.Additions {
 		got = append(got, strings.Join(s.Principals.Values, ","))
@@ -233,7 +247,7 @@ func TestIdentityPolicyGroupsString(t *testing.T) {
 
 // A role's AssumeRolePolicyDocument is read before its Policies, in internal/spec's order, sorted by name (J.4-D9).
 func TestScrutinizedPropertyOrder(t *testing.T) {
-	d := diffOK(t, `{}`, templateOf("R", cfnResource("AWS::IAM::Role", `{"Policies": [{"PolicyName": "P", "PolicyDocument": `+poldoc(allowS3)+`}], "AssumeRolePolicyDocument": `+poldoc(assumeLambda)+`}`)))
+	d := fullDiff(t, `{}`, templateOf("R", cfnResource("AWS::IAM::Role", `{"Policies": [{"PolicyName": "P", "PolicyDocument": `+poldoc(allowS3)+`}], "AssumeRolePolicyDocument": `+poldoc(assumeLambda)+`}`)))
 	var got []string
 	for _, s := range d.IAM.Statements.Additions {
 		got = append(got, strings.Join(s.Actions.Values, ","))
@@ -243,89 +257,117 @@ func TestScrutinizedPropertyOrder(t *testing.T) {
 	}
 }
 
-// Each input that makes upstream's extraction throw a TypeError fails the diff, as upstream's does, with upstream's message and the resource and property it was reading (J.4-D10, mirrored pending review).
-// The first four are the cases #74 confirmed by running; the rest are the other places upstream throws, which the extraction oracle confirms with Node's messages.
-func TestExtractionFailsTheDiff(t *testing.T) {
+// Each input that makes upstream's extraction throw a TypeError, failing its whole diff, is read here as holding nothing, so the diff succeeds and the value yields no statement, rule or record (J.4-D10).
+// The first four are the cases #74 confirmed by running; the rest are the other places upstream throws, which the extraction oracle confirms with Node's messages, given here as upstream's.
+// Fn::GetAtt of null is read as Fn::GetAtt of a value without elements, so its statement is kept, its resource "${undefined.undefined}".
+func TestExtractionReadsWhatUpstreamThrowsOn(t *testing.T) {
 	policy := cfnResource("AWS::IAM::Policy", `{"PolicyName": "P", "Roles": ["r"], "PolicyDocument": `+poldoc(allowS3)+`}`)
 	for _, tt := range []struct {
-		name, current, new, want string
+		name, current, new string
+		statements         string // the resources of the statements added, or none
+		upstream           string // what upstream's diff throws
 	}{
-		{"policy without document", `{}`, templateOf("X", cfnResource("AWS::IAM::Policy", `{"PolicyName": "P", "Roles": ["r"]}`)), "resource X (AWS::IAM::Policy): TypeError: Cannot read properties of undefined (reading 'Statement')"},
-		{"resource policy NoValue", `{}`, templateOf("X", cfnResource("AWS::S3::BucketPolicy", `{"Bucket": "b", "PolicyDocument": {"Ref": "AWS::NoValue"}}`)), "resource X (AWS::S3::BucketPolicy): TypeError: Cannot read properties of undefined (reading 'Statement')"},
-		{"null statement", `{}`, userWithPolicy(`null`), "resource U (AWS::IAM::User), property Policies: TypeError: Cannot read properties of null (reading 'Sid')"},
-		{"null inline rule", `{}`, templateOf("SG", cfnResource("AWS::EC2::SecurityGroup", `{"SecurityGroupIngress": [null]}`)), "reading the security-group changes: resource SG (AWS::EC2::SecurityGroup), property SecurityGroupIngress: TypeError: Cannot read properties of null (reading 'IpProtocol')"},
-		{"null policy", `{}`, templateOf("U", cfnResource("AWS::IAM::User", `{"Policies": [null]}`)), "property Policies: TypeError: Cannot read properties of null (reading 'PolicyDocument')"},
-		{"null trust policy", `{}`, templateOf("R", cfnResource("AWS::IAM::Role", `{"AssumeRolePolicyDocument": null}`)), "property AssumeRolePolicyDocument: TypeError: Cannot read properties of null (reading 'Statement')"},
-		{"number statement", `{}`, userWithPolicy(`5`), "TypeError: Cannot use 'in' operator to search for 'NotResource' in 5"},
-		{"managed policies NoValue", `{}`, templateOf("R", cfnResource("AWS::IAM::Role", `{"ManagedPolicyArns": {"Ref": "AWS::NoValue"}}`)), "property ManagedPolicyArns: TypeError: Cannot read properties of undefined (reading 'map')"},
-		{"managed policies number", `{}`, templateOf("R", cfnResource("AWS::IAM::Role", `{"ManagedPolicyArns": 5}`)), "TypeError: arns.map is not a function"},
-		{"Fn::GetAtt of null", `{}`, userWithPolicy(`{"Effect": "Allow", "Action": "s3:*", "Resource": {"Fn::GetAtt": null}}`), "TypeError: Cannot read properties of null (reading '0')"},
-		{"Groups number", `{}`, templateOf("X", cfnResource("AWS::IAM::Policy", `{"PolicyName": "P", "Groups": 5, "PolicyDocument": `+poldoc(allowS3)+`}`)), "TypeError: (properties.Groups || []).concat is not a function"},
-		{"Lambda properties NoValue", `{}`, templateOf("X", `{"Type": "AWS::Lambda::Permission", "Properties": {"Ref": "AWS::NoValue"}}`), "resource X (AWS::Lambda::Permission): TypeError: Cannot read properties of undefined (reading 'Action')"},
-		{"SSO properties NoValue", `{}`, templateOf("X", `{"Type": "AWS::SSO::Assignment", "Properties": {"Ref": "AWS::NoValue"}}`), "TypeError: Cannot read properties of undefined (reading 'InstanceArn')"},
-		{"rule resource NoValue", `{}`, templateOf("X", `{"Type": "AWS::EC2::SecurityGroupIngress", "Properties": {"Ref": "AWS::NoValue"}}`), "resource X (AWS::EC2::SecurityGroupIngress): TypeError: Cannot read properties of undefined (reading 'IpProtocol')"},
-		{"identity policy null props", `{}`, templateOf("X", `{"Type": "AWS::IAM::Policy", "Properties": null}`), "TypeError: Cannot read properties of null (reading 'Groups')"},
-		{"resource policy null props", `{}`, templateOf("X", `{"Type": "AWS::SQS::QueuePolicy", "Properties": null}`), "TypeError: Cannot convert undefined or null to object"},
-		// A resource that is null on one side and has a type on the other reaches the reader as null properties.
-		{"identity policy null object", `{"Resources": {"X": null}}`, templateOf("X", policy), "resource X (AWS::IAM::Policy): TypeError: Cannot read properties of null (reading 'Groups')"},
+		{"policy without document", `{}`, templateOf("X", cfnResource("AWS::IAM::Policy", `{"PolicyName": "P", "Roles": ["r"]}`)), "", "TypeError: Cannot read properties of undefined (reading 'Statement')"},
+		{"resource policy NoValue", `{}`, templateOf("X", cfnResource("AWS::S3::BucketPolicy", `{"Bucket": "b", "PolicyDocument": {"Ref": "AWS::NoValue"}}`)), "", "TypeError: Cannot read properties of undefined (reading 'Statement')"},
+		{"null statement", `{}`, userWithPolicy(`null`), "", "TypeError: Cannot read properties of null (reading 'Sid')"},
+		{"null inline rule", `{}`, templateOf("SG", cfnResource("AWS::EC2::SecurityGroup", `{"SecurityGroupIngress": [null]}`)), "", "TypeError: Cannot read properties of null (reading 'IpProtocol')"},
+		{"null policy", `{}`, templateOf("U", cfnResource("AWS::IAM::User", `{"Policies": [null]}`)), "", "TypeError: Cannot read properties of null (reading 'PolicyDocument')"},
+		{"null trust policy", `{}`, templateOf("R", cfnResource("AWS::IAM::Role", `{"AssumeRolePolicyDocument": null}`)), "", "TypeError: Cannot read properties of null (reading 'Statement')"},
+		{"number statement", `{}`, userWithPolicy(`5`), "", "TypeError: Cannot use 'in' operator to search for 'NotResource' in 5"},
+		{"managed policies NoValue", `{}`, templateOf("R", cfnResource("AWS::IAM::Role", `{"ManagedPolicyArns": {"Ref": "AWS::NoValue"}}`)), "", "TypeError: Cannot read properties of undefined (reading 'map')"},
+		{"managed policies number", `{}`, templateOf("R", cfnResource("AWS::IAM::Role", `{"ManagedPolicyArns": 5}`)), "", "TypeError: arns.map is not a function"},
+		{"Fn::GetAtt of null", `{}`, userWithPolicy(`{"Effect": "Allow", "Action": "s3:*", "Resource": {"Fn::GetAtt": null}}`), "${undefined.undefined}", "TypeError: Cannot read properties of null (reading '0')"},
+		{"Groups number", `{}`, templateOf("X", cfnResource("AWS::IAM::Policy", `{"PolicyName": "P", "Groups": 5, "PolicyDocument": `+poldoc(allowS3)+`}`)), "", "TypeError: (properties.Groups || []).concat is not a function"},
+		{"Lambda properties NoValue", `{}`, templateOf("X", `{"Type": "AWS::Lambda::Permission", "Properties": {"Ref": "AWS::NoValue"}}`), "", "TypeError: Cannot read properties of undefined (reading 'Action')"},
+		{"SSO properties NoValue", `{}`, templateOf("X", `{"Type": "AWS::SSO::Assignment", "Properties": {"Ref": "AWS::NoValue"}}`), "", "TypeError: Cannot read properties of undefined (reading 'InstanceArn')"},
+		{"SSO properties null", `{}`, templateOf("X", `{"Type": "AWS::SSO::Assignment", "Properties": null}`), "", "TypeError: Cannot read properties of null (reading 'InstanceArn')"},
+		{"rule resource NoValue", `{}`, templateOf("X", `{"Type": "AWS::EC2::SecurityGroupIngress", "Properties": {"Ref": "AWS::NoValue"}}`), "", "TypeError: Cannot read properties of undefined (reading 'IpProtocol')"},
+		{"identity policy null props", `{}`, templateOf("X", `{"Type": "AWS::IAM::Policy", "Properties": null}`), "", "TypeError: Cannot read properties of null (reading 'Groups')"},
+		{"resource policy null props", `{}`, templateOf("X", `{"Type": "AWS::SQS::QueuePolicy", "Properties": null}`), "", "TypeError: Cannot convert undefined or null to object"},
+		// A resource that is null on one side and has a type on the other reaches the reader as null properties; the other side is read as usual.
+		{"identity policy null object", `{"Resources": {"X": null}}`, templateOf("X", policy), "*", "TypeError: Cannot read properties of null (reading 'Groups')"},
+		// The value that throws yields nothing, and the values beside it are read as usual.
+		{"null statement among others", `{}`, userWithPolicy(`null`, allowS3), "*", "TypeError: Cannot read properties of null (reading 'Sid')"},
+		{"null policy among others", `{}`, templateOf("U", cfnResource("AWS::IAM::User", `{"Policies": [null, {"PolicyName": "P", "PolicyDocument": `+poldoc(allowS3)+`}]}`)), "*", "TypeError: Cannot read properties of null (reading 'PolicyDocument')"},
+		{"Groups number with Roles", `{}`, templateOf("X", cfnResource("AWS::IAM::Policy", `{"PolicyName": "P", "Groups": 5, "Roles": ["r"], "PolicyDocument": `+poldoc(allowS3)+`}`)), "*", "TypeError: (properties.Groups || []).concat is not a function"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			current, new := template(t, tt.current), template(t, tt.new)
-			d, err := FullDiff(current, new, Options{})
-			if err == nil || d != nil {
-				t.Fatalf("FullDiff = %v, %v, want no diff and an error", d, err)
-			}
-			if !strings.HasPrefix(err.Error(), "reading the ") || !strings.HasSuffix(err.Error(), tt.want) {
-				t.Errorf("FullDiff error = %q, want one ending %q", err, tt.want)
-			}
-			if d, err2 := DiffTemplate(current, new); d != nil || err2 == nil || err2.Error() != err.Error() {
-				t.Errorf("DiffTemplate = %v, %v, want no diff and %v", d, err2, err)
+			for name, d := range map[string]*TemplateDiff{"FullDiff": FullDiff(current, new, Options{}), "DiffTemplate": DiffTemplate(current, new)} {
+				var got []string
+				for _, s := range d.IAM.Statements.Additions {
+					got = append(got, strings.Join(s.Resources.Values, ","))
+				}
+				if strings.Join(got, " ") != tt.statements {
+					t.Errorf("%s: statements added on %q, want %q", name, got, tt.statements)
+				}
+				if anyChanges := tt.statements != ""; d.PermissionsAnyChanges() != anyChanges {
+					t.Errorf("%s: PermissionsAnyChanges() = %t, want %t", name, d.PermissionsAnyChanges(), anyChanges)
+				}
 			}
 		})
 	}
 }
 
-// A managed-policy ARN that is an object is compared with ===, so it is both added and removed, broadening, whenever its resource changes; a number differs from its string (J.4-D10, mirrored pending review).
+// A managed-policy ARN that isn't a string is compared as JSON text, so an object equal to the one on the other side is no change; a number still differs from its string (J.4-D10).
+// Upstream compares with ===, so an object ARN is both added and removed, broadening, whenever its resource changes.
 func TestManagedPolicyARNIdentity(t *testing.T) {
 	role := func(arns, description string) string {
 		return templateOf("R", cfnResource("AWS::IAM::Role", `{"ManagedPolicyArns": `+arns+`, "Description": "`+description+`"}`))
 	}
-	d := diffOK(t, role(`[{"a": 1}]`, "one"), role(`[{"a": 1}]`, "two"))
+	// Upstream adds and removes [object Object] here, broadening.
+	checkPermissions(t, fullDiff(t, role(`[{"a": 1}]`, "one"), role(`[{"a": 1}]`, "two")), false, false)
+	checkPermissions(t, fullDiff(t, role(`[["x"]]`, "one"), role(`[["x"]]`, "two")), false, false)
+	d := fullDiff(t, role(`[{"a": 1}]`, "one"), role(`[{"a": 2}]`, "two"))
 	checkPermissions(t, d, true, true)
 	checkRows(t, "managed policies", d.IAM.SummarizeManagedPolicies(), [][]string{
 		{"", "Resource", "Managed Policy ARN"},
 		{"+", "${R}", "[object Object]"},
 		{"-", "${R}", "[object Object]"},
 	})
-	d = diffOK(t, role(`[5]`, "one"), role(`["5"]`, "two"))
-	checkPermissions(t, d, true, true)
-	d = diffOK(t, role(`["arn", 5]`, "one"), role(`["arn", 5]`, "two"))
-	checkPermissions(t, d, false, false)
+	checkPermissions(t, fullDiff(t, role(`[5]`, "one"), role(`["5"]`, "two")), true, true)
+	checkPermissions(t, fullDiff(t, role(`["arn", 5]`, "one"), role(`["arn", 5]`, "two")), false, false)
+	a := newManagedPolicyAttachment("${R}", parse(t, `{"a": 1}`))
+	for _, tt := range []struct {
+		arn  string
+		want bool
+	}{
+		{`{"a": 1}`, true},
+		{`{"a": 2}`, false},
+		{`"[object Object]"`, false},
+	} {
+		if got := managedPolicyARNsEqual(a, newManagedPolicyAttachment("${R}", parse(t, tt.arn))); got != tt.want {
+			t.Errorf("managedPolicyARNsEqual({\"a\": 1}, %s) = %t, want %t", tt.arn, got, tt.want)
+		}
+	}
 }
 
-// A null Condition differs from a missing one, as fast-deep-equal tells null from undefined (J.4-D10, mirrored pending review).
-func TestNullConditionDiffersFromMissing(t *testing.T) {
-	d := diffOK(t, userWithPolicy(`{"Effect": "Allow", "Action": "s3:*", "Resource": "*", "Condition": null}`), userWithPolicy(allowS3))
-	if len(d.IAM.Statements.Additions) != 1 || len(d.IAM.Statements.Removals) != 1 {
-		t.Errorf("additions %d, removals %d, want 1, 1", len(d.IAM.Statements.Additions), len(d.IAM.Statements.Removals))
+// A null Condition equals a missing one, since CloudFormation rejects a null condition (J.4-D10); upstream tells them apart, as fast-deep-equal tells null from undefined, adding one statement and removing the other.
+func TestNullConditionEqualsMissing(t *testing.T) {
+	d := fullDiff(t, userWithPolicy(`{"Effect": "Allow", "Action": "s3:*", "Resource": "*", "Condition": null}`), userWithPolicy(allowS3))
+	if d.PermissionsAnyChanges() {
+		t.Errorf("additions %d, removals %d, want none", len(d.IAM.Statements.Additions), len(d.IAM.Statements.Removals))
 	}
-	a, b := statement(t, `{"Condition": null}`), statement(t, `{}`)
-	if conditionsEqual(a, b) || !conditionsEqual(a, a) || !conditionsEqual(b, b) {
-		t.Error("conditionsEqual doesn't tell a null condition from a missing one")
+	a, b, c := statement(t, `{"Condition": null}`), statement(t, `{}`), statement(t, `{"Condition": {}}`)
+	if !conditionsEqual(a, b) || !conditionsEqual(b, a) || !conditionsEqual(a, a) || !conditionsEqual(b, b) {
+		t.Error("conditionsEqual tells a null condition from a missing one")
+	}
+	if conditionsEqual(a, c) || conditionsEqual(c, b) {
+		t.Error("conditionsEqual calls an empty condition equal to a null or missing one")
 	}
 }
 
 // The language's conversions to text are mirrored, since the tables show them: an object inside Fn::Join, a Ref to a non-string, and a rule without ports (J.4-D10).
 func TestStringConversionsMirrorUpstream(t *testing.T) {
-	d := diffOK(t, `{}`, templateOf("B", bucketPolicyOnResource(`{"Fn::Join": ["", ["arn:", {"a": 1}, ["x", "y"]]]}`)))
+	d := fullDiff(t, `{}`, templateOf("B", bucketPolicyOnResource(`{"Fn::Join": ["", ["arn:", {"a": 1}, ["x", "y"]]]}`)))
 	if got := d.IAM.SummarizeStatements()[1][1]; got != "arn:[object Object]x,y" {
 		t.Errorf("Fn::Join resource = %q", got)
 	}
-	d = diffOK(t, `{}`, templateOf("B", bucketPolicyOnResource(`{"Ref": ["a", "b"]}`)))
+	d = fullDiff(t, `{}`, templateOf("B", bucketPolicyOnResource(`{"Ref": ["a", "b"]}`)))
 	if got := d.IAM.SummarizeStatements()[1][1]; got != "${a,b}" {
 		t.Errorf("Ref resource = %q", got)
 	}
-	d = diffOK(t, `{}`, templateOf("SG", cfnResource("AWS::EC2::SecurityGroup", `{"SecurityGroupIngress": [{"IpProtocol": "icmp", "CidrIp": "10.0.0.0/8"}]}`)))
+	d = fullDiff(t, `{}`, templateOf("SG", cfnResource("AWS::EC2::SecurityGroup", `{"SecurityGroupIngress": [{"IpProtocol": "icmp", "CidrIp": "10.0.0.0/8"}]}`)))
 	if got := d.SecurityGroups.Summarize()[1][3]; got != "ICMP undefined" {
 		t.Errorf("protocol = %q", got)
 	}
@@ -337,60 +379,56 @@ func bucketPolicyOnResource(bucket string) string {
 
 // The SSO tables write each element of a list cell, and a missing or null list as nothing.
 func TestSSOSummaryCells(t *testing.T) {
-	d := diffOK(t, `{}`, templateOf(
+	d := fullDiff(t, `{}`, templateOf(
 		"PS", cfnResource("AWS::SSO::PermissionSet", `{"Name": "n", "InstanceArn": "i", "CustomerManagedPolicyReferences": null}`),
 		"ACA", cfnResource("AWS::SSO::InstanceAccessControlAttributeConfiguration", `{"InstanceArn": "i", "AccessControlAttributes": [{"Key": "k", "Value": {"Source": []}}, {"Key": null}, null, {"Value": null}, {"Key": "m", "Value": {"Source": ["a", null, "b"]}}]}`),
 		"A", cfnResource("AWS::SSO::Assignment", `{"InstanceArn": "", "PermissionSetArn": 0, "PrincipalId": false, "PrincipalType": 5, "TargetId": ["t"], "TargetType": {"a": 1}}`),
 	))
 	checkRows(t, "assignments", d.IAM.SummarizeSSOAssignments()[1:], [][]string{{"+", "${A}", "", "", "", "5", "t", "[object Object]"}})
-	if got := rowsOK(t)(d.IAM.SummarizeSSOPermissionSets())[1][5]; got != "" {
+	if got := d.IAM.SummarizeSSOPermissionSets()[1][5]; got != "" {
 		t.Errorf("references = %q", got)
 	}
-	if got, want := rowsOK(t)(d.IAM.SummarizeSSOInstanceACAConfigs())[1][3], "Key: k, Values: []\nKey: null, Values: [undefined]\nKey: undefined, Values: [undefined]\nKey: undefined, Values: [undefined]\nKey: m, Values: [a, , b]"; got != want {
+	if got, want := d.IAM.SummarizeSSOInstanceACAConfigs()[1][3], "Key: k, Values: []\nKey: null, Values: [undefined]\nKey: undefined, Values: [undefined]\nKey: undefined, Values: [undefined]\nKey: m, Values: [a, , b]"; got != want {
 		t.Errorf("attributes = %q\nwant %q", got, want)
 	}
 }
 
-// Summarizing an SSO table fails where upstream's throws when it prints the table: a list cell that is neither a list nor missing or null, as an Fn::If around the list makes it, and an attribute whose Value has a Source that isn't a list; the error names the resource, and the diff itself succeeds, as upstream's does (J.4-D10, mirrored pending review).
-func TestSSOSummaryFailsAsUpstream(t *testing.T) {
+// Summarizing an SSO table writes a list cell that is neither a list nor missing or null as its text, as an Fn::If around the list makes it, and an attribute's Value.Source that isn't a list as its text, "undefined" when it is missing (J.4-D10).
+// Upstream throws when it prints the table, with the message given, though its diff succeeds.
+func TestSSOSummaryWritesNonListsAsText(t *testing.T) {
 	for _, tt := range []struct {
 		name, resource, want string
-		summarize            func(*IAMChanges) ([][]string, error)
+		cell                 int
+		summarize            func(*IAMChanges) [][]string
+		upstream             string // what upstream's printing throws
 	}{
-		{"conditional references", cfnResource("AWS::SSO::PermissionSet", `{"Name": "n", "CustomerManagedPolicyReferences": {"Fn::If": ["C", [], []]}}`), "permission set ${X}: TypeError: att.ssoCustomerManagedPolicyReferences?.map is not a function", (*IAMChanges).SummarizeSSOPermissionSets},
-		{"false references", cfnResource("AWS::SSO::PermissionSet", `{"CustomerManagedPolicyReferences": false}`), "permission set ${X}: TypeError: att.ssoCustomerManagedPolicyReferences?.map is not a function", (*IAMChanges).SummarizeSSOPermissionSets},
-		{"conditional attributes", cfnResource("AWS::SSO::InstanceAccessControlAttributeConfiguration", `{"AccessControlAttributes": {"Fn::If": ["C", [], []]}}`), "access-control attribute configuration ${X}: TypeError: att.accessControlAttributes?.map is not a function", (*IAMChanges).SummarizeSSOInstanceACAConfigs},
-		{"Value without Source", cfnResource("AWS::SSO::InstanceAccessControlAttributeConfiguration", `{"AccessControlAttributes": [{"Key": "k", "Value": {}}]}`), "TypeError: Cannot read properties of undefined (reading 'join')", (*IAMChanges).SummarizeSSOInstanceACAConfigs},
-		{"null Source", cfnResource("AWS::SSO::InstanceAccessControlAttributeConfiguration", `{"AccessControlAttributes": [{"Key": "k", "Value": {"Source": null}}]}`), "TypeError: Cannot read properties of null (reading 'join')", (*IAMChanges).SummarizeSSOInstanceACAConfigs},
-		{"string Source", cfnResource("AWS::SSO::InstanceAccessControlAttributeConfiguration", `{"AccessControlAttributes": [{"Key": "k", "Value": {"Source": "s"}}]}`), "TypeError: aca?.Value?.Source.join is not a function", (*IAMChanges).SummarizeSSOInstanceACAConfigs},
+		{"conditional references", cfnResource("AWS::SSO::PermissionSet", `{"Name": "n", "CustomerManagedPolicyReferences": {"Fn::If": ["C", [], []]}}`), `{"Fn::If":["C",[],[]]}`, 5, (*IAMChanges).SummarizeSSOPermissionSets, "TypeError: att.ssoCustomerManagedPolicyReferences?.map is not a function"},
+		{"false references", cfnResource("AWS::SSO::PermissionSet", `{"CustomerManagedPolicyReferences": false}`), "", 5, (*IAMChanges).SummarizeSSOPermissionSets, "TypeError: att.ssoCustomerManagedPolicyReferences?.map is not a function"},
+		{"object references", cfnResource("AWS::SSO::PermissionSet", `{"CustomerManagedPolicyReferences": {"Name": "x"}}`), "[object Object]", 5, (*IAMChanges).SummarizeSSOPermissionSets, "TypeError: att.ssoCustomerManagedPolicyReferences?.map is not a function"},
+		{"conditional attributes", cfnResource("AWS::SSO::InstanceAccessControlAttributeConfiguration", `{"AccessControlAttributes": {"Fn::If": ["C", [], []]}}`), `{"Fn::If":["C",[],[]]}`, 3, (*IAMChanges).SummarizeSSOInstanceACAConfigs, "TypeError: att.accessControlAttributes?.map is not a function"},
+		{"Value without Source", cfnResource("AWS::SSO::InstanceAccessControlAttributeConfiguration", `{"AccessControlAttributes": [{"Key": "k", "Value": {}}]}`), "Key: k, Values: [undefined]", 3, (*IAMChanges).SummarizeSSOInstanceACAConfigs, "TypeError: Cannot read properties of undefined (reading 'join')"},
+		{"null Source", cfnResource("AWS::SSO::InstanceAccessControlAttributeConfiguration", `{"AccessControlAttributes": [{"Key": "k", "Value": {"Source": null}}]}`), "Key: k, Values: [null]", 3, (*IAMChanges).SummarizeSSOInstanceACAConfigs, "TypeError: Cannot read properties of null (reading 'join')"},
+		{"string Source", cfnResource("AWS::SSO::InstanceAccessControlAttributeConfiguration", `{"AccessControlAttributes": [{"Key": "k", "Value": {"Source": "s"}}]}`), "Key: k, Values: [s]", 3, (*IAMChanges).SummarizeSSOInstanceACAConfigs, "TypeError: aca?.Value?.Source.join is not a function"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			d := diffOK(t, `{}`, templateOf("X", tt.resource))
+			d := fullDiff(t, `{}`, templateOf("X", tt.resource))
 			checkPermissions(t, d, true, true)
-			rows, err := tt.summarize(&d.IAM)
-			if err == nil || rows != nil || !strings.HasSuffix(err.Error(), tt.want) {
-				t.Errorf("summary = %q, %v, want no rows and an error ending %q", rows, err, tt.want)
+			rows := tt.summarize(&d.IAM)
+			if len(rows) != 2 || rows[1][tt.cell] != tt.want {
+				t.Errorf("summary = %q, want cell %d of the row %q", rows, tt.cell, tt.want)
 			}
 		})
-	}
-	// The first record to fail, in the order rows are built, additions before removals, names the error.
-	d := diffOK(t,
-		templateOf("Old", cfnResource("AWS::SSO::PermissionSet", `{"CustomerManagedPolicyReferences": 1}`)),
-		templateOf("New", cfnResource("AWS::SSO::PermissionSet", `{"CustomerManagedPolicyReferences": 2}`)),
-	)
-	if _, err := d.IAM.SummarizeSSOPermissionSets(); err == nil || !strings.HasPrefix(err.Error(), "permission set ${New}: ") {
-		t.Errorf("error = %v, want it to name ${New}", err)
 	}
 }
 
 // An IAM Identity Center record differs when a property goes from missing to null, as deepEqual tells undefined from null, and is equal when only an unscrutinized property changes.
 func TestSSORecordEquality(t *testing.T) {
 	assignment := func(props string) string { return templateOf("A", cfnResource("AWS::SSO::Assignment", props)) }
-	d := diffOK(t, assignment(`{"InstanceArn": "i"}`), assignment(`{"InstanceArn": "i", "TargetId": null}`))
+	d := fullDiff(t, assignment(`{"InstanceArn": "i"}`), assignment(`{"InstanceArn": "i", "TargetId": null}`))
 	if !d.IAM.SSOAssignments.HasAdditions() || !d.IAM.SSOAssignments.HasRemovals() {
 		t.Error("a null property doesn't differ from a missing one")
 	}
-	d = diffOK(t, assignment(`{"InstanceArn": "i", "Other": 1}`), assignment(`{"InstanceArn": "i", "Other": 2}`))
+	d = fullDiff(t, assignment(`{"InstanceArn": "i", "Other": 1}`), assignment(`{"InstanceArn": "i", "Other": 2}`))
 	if d.PermissionsAnyChanges() {
 		t.Error("an unscrutinized property changes the record")
 	}
@@ -400,30 +438,30 @@ func TestSSORecordEquality(t *testing.T) {
 func TestScrutinyOfResourceTypes(t *testing.T) {
 	policyProps := `{"PolicyName": "P", "Roles": ["r"], "PolicyDocument": ` + poldoc(allowS3) + `}`
 	// Without PolicyName, the old properties would also read as a resource policy on r, were they read for the new type.
-	d := diffOK(t, templateOf("X", cfnResource("AWS::IAM::Policy", `{"Roles": ["r"], "PolicyDocument": `+poldoc(allowS3)+`}`)), templateOf("X", cfnResource("AWS::S3::BucketPolicy", `{"Bucket": "b", "PolicyDocument": `+poldoc(allowS3)+`}`)))
+	d := fullDiff(t, templateOf("X", cfnResource("AWS::IAM::Policy", `{"Roles": ["r"], "PolicyDocument": `+poldoc(allowS3)+`}`)), templateOf("X", cfnResource("AWS::S3::BucketPolicy", `{"Bucket": "b", "PolicyDocument": `+poldoc(allowS3)+`}`)))
 	checkJSON(t, "type change", iamJSON(d.IAM), `{
 		"statementAdditions": [{"effect": "Allow", "resources": {"not": false, "values": ["b"]}, "principals": {"not": false, "values": []}, "actions": {"not": false, "values": ["s3:*"]}}],
 		"statementRemovals": [{"effect": "Allow", "resources": {"not": false, "values": ["*"]}, "principals": {"not": false, "values": ["AWS:r"]}, "actions": {"not": false, "values": ["s3:*"]}}]
 	}`)
 	// A role's Policies aren't read when it becomes a user, so removing them is no change.
-	d = diffOK(t, templateOf("X", cfnResource("AWS::IAM::Role", `{"Policies": [{"PolicyName": "P", "PolicyDocument": `+poldoc(allowS3)+`}]}`)), templateOf("X", cfnResource("AWS::IAM::User", `{}`)))
+	d = fullDiff(t, templateOf("X", cfnResource("AWS::IAM::Role", `{"Policies": [{"PolicyName": "P", "PolicyDocument": `+poldoc(allowS3)+`}]}`)), templateOf("X", cfnResource("AWS::IAM::User", `{}`)))
 	checkPermissions(t, d, false, false)
-	d = diffOK(t, `{}`, `{"Resources": {"Fn::ForEach::Policies": ["X", ["a"], {"P${X}": `+cfnResource("AWS::IAM::Policy", policyProps)+`}], "C": `+cfnResource("Custom::Thing", policyProps)+`}}`)
+	d = fullDiff(t, `{}`, `{"Resources": {"Fn::ForEach::Policies": ["X", ["a"], {"P${X}": `+cfnResource("AWS::IAM::Policy", policyProps)+`}], "C": `+cfnResource("Custom::Thing", policyProps)+`}}`)
 	checkPermissions(t, d, false, false)
 }
 
 // Only changed resources are read, and an element on both sides cancels however often it appears; statements compare without the diff's coercions (J.4-D4).
 func TestOnlyChangesAreRead(t *testing.T) {
-	checkPermissions(t, diffOK(t, userWithPolicy(allowS3), userWithPolicy(allowS3)), false, false)
+	checkPermissions(t, fullDiff(t, userWithPolicy(allowS3), userWithPolicy(allowS3)), false, false)
 	twice := templateOf("U", cfnResource("AWS::IAM::User", `{"Policies": [{"PolicyName": "P", "PolicyDocument": `+poldoc(allowS3, allowS3)+`}]}`))
-	checkPermissions(t, diffOK(t, twice, userWithPolicy(allowS3)), false, false)
+	checkPermissions(t, fullDiff(t, twice, userWithPolicy(allowS3)), false, false)
 	condition := func(port string) string {
 		return userWithPolicy(`{"Effect": "Allow", "Action": "s3:*", "Resource": "*", "Condition": {"NumericEquals": {"p": ` + port + `}}}`)
 	}
 	// "80" and 80 are equal to the diff, so the resource is unchanged and not read; with another change, the statements differ.
-	checkPermissions(t, diffOK(t, condition(`"80"`), condition(`80`)), false, false)
+	checkPermissions(t, fullDiff(t, condition(`"80"`), condition(`80`)), false, false)
 	withPath := strings.Replace(condition(`80`), `"Policies"`, `"Path": "/p/", "Policies"`, 1)
-	checkPermissions(t, diffOK(t, condition(`"80"`), withPath), true, true)
+	checkPermissions(t, fullDiff(t, condition(`"80"`), withPath), true, true)
 }
 
 // The fixture corpus's templates with roles broaden permissions when deployed afresh, change nothing against themselves, and change without broadening when removed.
@@ -458,8 +496,8 @@ func TestSSOBroadening(t *testing.T) {
 		cfnResource("AWS::SSO::Assignment", `{"InstanceArn": "i"}`),
 		cfnResource("AWS::SSO::InstanceAccessControlAttributeConfiguration", `{"InstanceArn": "i"}`),
 	} {
-		checkPermissions(t, diffOK(t, `{}`, templateOf("X", r)), true, true)
-		checkPermissions(t, diffOK(t, templateOf("X", r), `{}`), false, true)
+		checkPermissions(t, fullDiff(t, `{}`, templateOf("X", r)), true, true)
+		checkPermissions(t, fullDiff(t, templateOf("X", r), `{}`), false, true)
 	}
 }
 
@@ -467,7 +505,7 @@ func TestSSOBroadening(t *testing.T) {
 func TestSecurityGroupRemoval(t *testing.T) {
 	rule := `[{"IpProtocol": "tcp", "FromPort": 22, "ToPort": 22, "CidrIp": "10.0.0.0/8"}]`
 	for _, key := range []string{"SecurityGroupIngress", "SecurityGroupEgress"} {
-		checkPermissions(t, diffOK(t, templateOf("SG", cfnResource("AWS::EC2::SecurityGroup", `{"`+key+`": `+rule+`}`)), templateOf("SG", cfnResource("AWS::EC2::SecurityGroup", `{}`))), false, true)
+		checkPermissions(t, fullDiff(t, templateOf("SG", cfnResource("AWS::EC2::SecurityGroup", `{"`+key+`": `+rule+`}`)), templateOf("SG", cfnResource("AWS::EC2::SecurityGroup", `{}`))), false, true)
 	}
 }
 

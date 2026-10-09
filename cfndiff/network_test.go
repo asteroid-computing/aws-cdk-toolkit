@@ -10,11 +10,7 @@ import (
 // rule reads a rule resource's properties written as JSON.
 func rule(t testing.TB, s string) *SecurityGroupRule {
 	t.Helper()
-	r, err := newSecurityGroupRule(parse(t, s), "")
-	if err != nil {
-		t.Fatalf("newSecurityGroupRule(%s): %v", s, err)
-	}
-	return r
+	return newSecurityGroupRule(parse(t, s), "")
 }
 
 func checkPeer(t *testing.T, r *SecurityGroupRule, kind, value string) {
@@ -90,17 +86,11 @@ func FuzzRuleEqual(f *testing.F) {
 		if !ok {
 			return
 		}
-		ra, err := newSecurityGroupRule(va, "")
-		if err != nil {
-			return
-		}
+		ra := newSecurityGroupRule(va, "")
 		if !ra.Equal(ra) {
 			t.Errorf("%s: not equal to itself", a)
 		}
-		rb, err := newSecurityGroupRule(vb, "")
-		if err != nil {
-			return
-		}
+		rb := newSecurityGroupRule(vb, "")
 		if ra.Equal(rb) != rb.Equal(ra) {
 			t.Errorf("%s and %s: equality isn't symmetric", a, b)
 		}
@@ -109,7 +99,7 @@ func FuzzRuleEqual(f *testing.F) {
 
 // network/detect-changes.test.ts: "detect addition of all types of rules".
 func TestDetectAdditionOfAllRuleTypes(t *testing.T) {
-	d := diffOK(t, `{}`, templateOf(
+	d := fullDiff(t, `{}`, templateOf(
 		"SG", cfnResource("AWS::EC2::SecurityGroup", `{
 			"SecurityGroupIngress": [{"CidrIp": "1.2.3.4/8", "FromPort": 80, "ToPort": 80, "IpProtocol": "tcp"}],
 			"SecurityGroupEgress": [{"DestinationSecurityGroupId": {"Fn::GetAtt": ["ThatOtherGroup", "GroupId"]}, "FromPort": 80, "ToPort": 80, "IpProtocol": "tcp"}]
@@ -133,7 +123,7 @@ func TestDetectAdditionOfAllRuleTypes(t *testing.T) {
 func TestDetectRuleMovingBetweenGroups(t *testing.T) {
 	// A rule with the same protocol, port and peer moves from WebSG to DbSG: it is a removal from WebSG and an addition to DbSG, not unchanged because its shape matches.
 	sshRule := `{"SecurityGroupIngress": [{"CidrIp": "10.0.0.0/24", "FromPort": 22, "ToPort": 22, "IpProtocol": "tcp"}]}`
-	d := diffOK(t,
+	d := fullDiff(t,
 		templateOf("WebSG", cfnResource("AWS::EC2::SecurityGroup", sshRule), "DbSG", cfnResource("AWS::EC2::SecurityGroup", `{}`)),
 		templateOf("WebSG", cfnResource("AWS::EC2::SecurityGroup", `{}`), "DbSG", cfnResource("AWS::EC2::SecurityGroup", sshRule)),
 	)

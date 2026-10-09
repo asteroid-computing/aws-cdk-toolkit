@@ -138,23 +138,6 @@ func checkJSON(t *testing.T, what string, got any, want string) {
 	}
 }
 
-// diffOK returns FullDiff of two templates written as JSON, failing the test if it fails.
-func diffOK(t *testing.T, current, new string) *TemplateDiff {
-	t.Helper()
-	return fullDiff(t, current, new)
-}
-
-// rowsOK returns a function that returns a summary table, failing the test if summarizing it failed, so that rowsOK(t)(c.SummarizeSSOPermissionSets()) reads as one call.
-func rowsOK(t *testing.T) func([][]string, error) [][]string {
-	return func(rows [][]string, err error) [][]string {
-		t.Helper()
-		if err != nil {
-			t.Fatalf("summarizing: %v", err)
-		}
-		return rows
-	}
-}
-
 // checkRows compares a summary table with the rows upstream's test expects.
 func checkRows(t *testing.T, what string, got, want [][]string) {
 	t.Helper()

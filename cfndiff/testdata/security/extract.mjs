@@ -1,4 +1,5 @@
 // Writes extract.golden.json: what upstream's IAM and security-group readers return for each value below, for the Go test of the extraction to compare against (J.4-D11).
+// The table is upstream's answer, unfixed: the Go test expects the fixed answer on the rows J.4-D10's fix changes, where upstream throws, which it lists as d10Extracts, and on those J.4-D8's changes, which it lists as d8Extracts.
 //
 // Run it from the repository root with `node cfndiff/testdata/security/extract.mjs`.
 //

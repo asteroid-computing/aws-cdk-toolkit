@@ -1,4 +1,5 @@
 // Writes render.golden.json: what upstream's renderIntrinsics returns for each template value below, for the Go test of renderIntrinsics to compare against (J.4-D11).
+// The table is upstream's answer, unfixed: the Go test expects the fixed answer on the rows J.4-D10's fix changes, where upstream throws, which it lists as d10Renders.
 //
 // Run it from the repository root with `node cfndiff/testdata/security/render.mjs`.
 //

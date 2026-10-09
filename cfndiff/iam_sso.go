@@ -1,7 +1,6 @@
 package cfndiff
 
 import (
-	"fmt"
 	"strings"
 
 	"github.com/asteroid-computing/aws-cdk-toolkit/internal/cfntemplate"
@@ -57,17 +56,14 @@ func (s *SSOInstanceACAConfig) Equal(o *SSOInstanceACAConfig) bool {
 }
 
 // ssoProperties renders an IAM Identity Center resource's properties and returns those of the named ones that are present, with a getter for them.
-// Properties that are missing yield no record; properties that render to undefined or null return an error, as upstream throws (J.4-D10).
-func ssoProperties(properties any, has bool, first string, names ...string) (*Object, func(string) any, error) {
+// Properties that are missing, or render to nothing or null, yield no record, where upstream throws for the last two (J.4-D10).
+func ssoProperties(properties any, has bool, first string, names ...string) (*Object, func(string) any) {
 	if !has {
-		return nil, nil, nil
+		return nil, nil
 	}
-	p, has, err := renderIntrinsics(properties)
-	if err != nil {
-		return nil, nil, err
-	}
+	p, has := renderIntrinsics(properties)
 	if !has || p == nil {
-		return nil, nil, typeError("Cannot read properties of %s (reading '%s')", undefinedOrNull(has), first)
+		return nil, nil
 	}
 	props := &Object{}
 	for _, n := range append([]string{first}, names...) {
@@ -79,14 +75,14 @@ func ssoProperties(properties any, has bool, first string, names ...string) (*Ob
 		v, _ := props.Get(n)
 		return v
 	}
-	return props, get, nil
+	return props, get
 }
 
 // readSSOPermissionSet reads an AWS::SSO::PermissionSet's properties, as upstream's readSsoPermissionSet does.
-func readSSOPermissionSet(properties any, has bool, logicalID string) ([]*SSOPermissionSet, error) {
-	props, get, err := ssoProperties(properties, has, "Name", "InstanceArn", "CustomerManagedPolicyReferences", "PermissionsBoundary")
+func readSSOPermissionSet(properties any, has bool, logicalID string) []*SSOPermissionSet {
+	props, get := ssoProperties(properties, has, "Name", "InstanceArn", "CustomerManagedPolicyReferences", "PermissionsBoundary")
 	if props == nil {
-		return nil, err
+		return nil
 	}
 	return []*SSOPermissionSet{{
 		LogicalID:                 "${" + logicalID + "}",
@@ -95,14 +91,14 @@ func readSSOPermissionSet(properties any, has bool, logicalID string) ([]*SSOPer
 		PermissionsBoundary:       get("PermissionsBoundary"),
 		CustomerManagedPolicyRefs: get("CustomerManagedPolicyReferences"),
 		props:                     props,
-	}}, nil
+	}}
 }
 
 // readSSOAssignment reads an AWS::SSO::Assignment's properties, as upstream's readSsoAssignments does.
-func readSSOAssignment(properties any, has bool, logicalID string) ([]*SSOAssignment, error) {
-	props, get, err := ssoProperties(properties, has, "InstanceArn", "PermissionSetArn", "PrincipalId", "PrincipalType", "TargetId", "TargetType")
+func readSSOAssignment(properties any, has bool, logicalID string) []*SSOAssignment {
+	props, get := ssoProperties(properties, has, "InstanceArn", "PermissionSetArn", "PrincipalId", "PrincipalType", "TargetId", "TargetType")
 	if props == nil {
-		return nil, err
+		return nil
 	}
 	return []*SSOAssignment{{
 		LogicalID:        "${" + logicalID + "}",
@@ -113,38 +109,29 @@ func readSSOAssignment(properties any, has bool, logicalID string) ([]*SSOAssign
 		TargetID:         get("TargetId"),
 		TargetType:       get("TargetType"),
 		props:            props,
-	}}, nil
+	}}
 }
 
 // readSSOInstanceACAConfig reads an AWS::SSO::InstanceAccessControlAttributeConfiguration's properties, as upstream's readSsoInstanceACAConfigs does.
-func readSSOInstanceACAConfig(properties any, has bool, logicalID string) ([]*SSOInstanceACAConfig, error) {
-	props, get, err := ssoProperties(properties, has, "InstanceArn", "AccessControlAttributes")
+func readSSOInstanceACAConfig(properties any, has bool, logicalID string) []*SSOInstanceACAConfig {
+	props, get := ssoProperties(properties, has, "InstanceArn", "AccessControlAttributes")
 	if props == nil {
-		return nil, err
+		return nil
 	}
 	return []*SSOInstanceACAConfig{{
 		LogicalID:               "${" + logicalID + "}",
 		InstanceARN:             get("InstanceArn"),
 		AccessControlAttributes: get("AccessControlAttributes"),
 		props:                   props,
-	}}, nil
+	}}
 }
 
 // SummarizeSSOPermissionSets returns the table of permission-set changes, as upstream's summarizeSsoPermissionSets does, without colour.
-// It fails where upstream's throws, when a permission set's CustomerManagedPolicyReferences is neither a list nor missing or null, as an Fn::If around the list makes it (see summaryList, J.4-D10).
-func (c *IAMChanges) SummarizeSSOPermissionSets() ([][]string, error) {
-	var err error
-	rows := summarize([]string{"", "Resource", "InstanceArn", "PermissionSet name", "PermissionsBoundary", "CustomerManagedPolicyReferences"}, c.SSOPermissionSets, func(s *SSOPermissionSet) []string {
-		refs, e := summaryList(s.CustomerManagedPolicyRefs, "ssoCustomerManagedPolicyReferences", func(ref any) (string, error) { return formatManagedPolicyRef(ref), nil })
-		if e != nil && err == nil {
-			err = fmt.Errorf("permission set %s: %w", s.LogicalID, e)
-		}
-		return []string{s.LogicalID, orEmpty(s.InstanceARN), orEmpty(s.Name), formatPermissionsBoundary(s.PermissionsBoundary), refs}
+// A CustomerManagedPolicyReferences that isn't a list, as an Fn::If around the list makes it, is written as its text (see summaryList, J.4-D10).
+func (c *IAMChanges) SummarizeSSOPermissionSets() [][]string {
+	return summarize([]string{"", "Resource", "InstanceArn", "PermissionSet name", "PermissionsBoundary", "CustomerManagedPolicyReferences"}, c.SSOPermissionSets, func(s *SSOPermissionSet) []string {
+		return []string{s.LogicalID, orEmpty(s.InstanceARN), orEmpty(s.Name), formatPermissionsBoundary(s.PermissionsBoundary), summaryList(s.CustomerManagedPolicyRefs, formatManagedPolicyRef)}
 	})
-	if err != nil {
-		return nil, err
-	}
-	return rows, nil
 }
 
 // SummarizeSSOAssignments returns the table of assignment changes, as upstream's summarizeSsoAssignments does, without colour.
@@ -155,20 +142,11 @@ func (c *IAMChanges) SummarizeSSOAssignments() [][]string {
 }
 
 // SummarizeSSOInstanceACAConfigs returns the table of access-control-attribute configuration changes, as upstream's summarizeSsoInstanceACAConfigs does, without colour.
-// It fails where upstream's throws, when a configuration's AccessControlAttributes is neither a list nor missing or null, as an Fn::If around the list makes it, or an attribute has a Value whose Source isn't a list (see summaryList and formatAccessControlAttribute, J.4-D10).
-func (c *IAMChanges) SummarizeSSOInstanceACAConfigs() ([][]string, error) {
-	var err error
-	rows := summarize([]string{"", "Resource", "InstanceArn", "AccessControlAttributes"}, c.SSOInstanceACAConfigs, func(s *SSOInstanceACAConfig) []string {
-		attributes, e := summaryList(s.AccessControlAttributes, "accessControlAttributes", formatAccessControlAttribute)
-		if e != nil && err == nil {
-			err = fmt.Errorf("access-control attribute configuration %s: %w", s.LogicalID, e)
-		}
-		return []string{s.LogicalID, orEmpty(s.InstanceARN), attributes}
+// An AccessControlAttributes that isn't a list, as an Fn::If around the list makes it, is written as its text, and so is an attribute's Value.Source that isn't a list (see summaryList and formatAccessControlAttribute, J.4-D10).
+func (c *IAMChanges) SummarizeSSOInstanceACAConfigs() [][]string {
+	return summarize([]string{"", "Resource", "InstanceArn", "AccessControlAttributes"}, c.SSOInstanceACAConfigs, func(s *SSOInstanceACAConfig) []string {
+		return []string{s.LogicalID, orEmpty(s.InstanceARN), summaryList(s.AccessControlAttributes, formatAccessControlAttribute)}
 	})
-	if err != nil {
-		return nil, err
-	}
-	return rows, nil
 }
 
 // orEmpty writes a cell as upstream's value || ” does: the value as String writes it, or nothing when JavaScript judges it false.
@@ -179,25 +157,23 @@ func orEmpty(v any) string {
 	return cfntemplate.ToString(v)
 }
 
-// summaryList writes a list cell as upstream's att.field?.map(format).join('\n') || ” does: each element formatted, one to a line, and nothing for a missing or null value; field is upstream's name for it, which its message gives.
-// Upstream calls map on any other value, even a false one, which throws a TypeError when the table is printed; this returns that error (J.4-D10, through typeError).
-func summaryList(v any, field string, format func(any) (string, error)) (string, error) {
+// summaryList writes a list cell as upstream's att.field?.map(format).join('\n') || ” does: each element formatted, one to a line, and nothing for a missing or null value.
+// Any other value is written as its text, as orEmpty writes the other cells.
+//
+// J.4-D10 fixes an upstream defect (#74): upstream calls map on any other value, even a false one, which throws a TypeError when the table is printed, so the diff's IAM Identity Center table can't be printed when an Fn::If wraps the list.
+func summaryList(v any, format func(any) string) string {
 	if v == nil {
-		return "", nil
+		return ""
 	}
 	l, ok := v.([]any)
 	if !ok {
-		return "", typeError("att.%s?.map is not a function", field)
+		return orEmpty(v)
 	}
 	s := make([]string, len(l))
 	for i, e := range l {
-		f, err := format(e)
-		if err != nil {
-			return "", err
-		}
-		s[i] = f
+		s[i] = format(e)
 	}
-	return strings.Join(s, "\n"), nil
+	return strings.Join(s, "\n")
 }
 
 // formatManagedPolicyRef writes a customer-managed policy reference, as upstream's formatManagedPolicyRef does.
@@ -219,29 +195,27 @@ func formatPermissionsBoundary(pb any) string {
 }
 
 // formatAccessControlAttribute writes an access-control attribute, as upstream's formatAccessControlAttribute does: "Key: k, Values: [a, b]", with whatever is missing written as "undefined".
-// Upstream calls join on the attribute's Value.Source whenever Value is present and not null, which throws a TypeError when the table is printed if Source isn't a list; this returns that error (J.4-D10, through typeError).
-func formatAccessControlAttribute(aca any) (string, error) {
+// A Value.Source that isn't a list is written as its text, as Key is, "undefined" when it is missing.
+//
+// J.4-D10 fixes an upstream defect (#74): upstream calls join on the attribute's Value.Source whenever Value is present and not null, which throws a TypeError when the table is printed if Source isn't a list.
+func formatAccessControlAttribute(aca any) string {
 	key, hasKey := jsGetNonNull(aca, "Key")
 	values := "undefined"
 	if value, ok := jsGetNonNull(aca, "Value"); ok && value != nil {
 		source, hasSource := jsGetNonNull(value, "Source")
-		l, ok := source.([]any)
-		switch {
-		case ok:
-		case !hasSource || source == nil:
-			return "", typeError("Cannot read properties of %s (reading 'join')", undefinedOrNull(hasSource))
-		default:
-			return "", typeError("aca?.Value?.Source.join is not a function")
-		}
-		s := make([]string, len(l))
-		for i, e := range l {
-			if e != nil {
-				s[i] = cfntemplate.ToString(e)
+		if l, ok := source.([]any); ok {
+			s := make([]string, len(l))
+			for i, e := range l {
+				if e != nil {
+					s[i] = cfntemplate.ToString(e)
+				}
 			}
+			values = strings.Join(s, ", ")
+		} else {
+			values = concatString(source, hasSource)
 		}
-		values = strings.Join(s, ", ")
 	}
-	return "Key: " + concatString(key, hasKey) + ", Values: [" + values + "]", nil
+	return "Key: " + concatString(key, hasKey) + ", Values: [" + values + "]"
 }
 
 // jsGetNonNull returns v?.[key] as JavaScript reads it: missing when v is null.

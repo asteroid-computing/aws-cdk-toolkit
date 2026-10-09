@@ -130,9 +130,8 @@ func TestLastDetailDecidesMode(t *testing.T) {
 }
 
 // policyTemplate is a template with a policy whose Roles and Tags are as given and whose PolicyName changes the template, written as JSON.
-// It has a PolicyDocument, without which upstream's reading of IAM changes throws, as J.4 mirrors (J.4-D10).
 func policyTemplate(name string) string {
-	return `{"Resources": {"Policy": {"Type": "AWS::IAM::Policy", "Properties": {"PolicyName": "` + name + `", "Roles": [{"Ref": "Role"}], "PolicyDocument": {"Statement": []}, "Tags": [{"Key": "a", "Value": {"Ref": "A"}}, {"Key": "b", "Value": {"Ref": "B"}}]}}}}`
+	return `{"Resources": {"Policy": {"Type": "AWS::IAM::Policy", "Properties": {"PolicyName": "` + name + `", "Roles": [{"Ref": "Role"}], "Tags": [{"Key": "a", "Value": {"Ref": "A"}}, {"Key": "b", "Value": {"Ref": "B"}}]}}}}`
 }
 
 // J.3-D5: a property only the change set knows takes a detail's values only when the detail is for the whole property, and otherwise the contexts', where upstream takes the values of a detail for an element below it.

@@ -3,7 +3,6 @@ package cfndiff
 import (
 	"maps"
 	"slices"
-	"strings"
 	"testing"
 
 	"github.com/asteroid-computing/aws-cdk-toolkit/internal/cfntemplate"
@@ -62,14 +61,7 @@ func FuzzFullDiff(f *testing.F) {
 			return
 		}
 		beforeA, beforeB := format(t, ta), format(t, tb)
-		d, err := FullDiff(ta, tb, Options{})
-		if err != nil {
-			// The diff fails only where upstream's reading of IAM and security-group changes throws (J.4-D10).
-			if !strings.Contains(err.Error(), ": TypeError: ") {
-				t.Fatalf("FullDiff: %v", err)
-			}
-			return
-		}
+		d := diffTemplates(t, ta, tb, Options{})
 		d.DifferenceCount()
 		for _, r := range d.Resources.All() {
 			r.ChangeImpact()

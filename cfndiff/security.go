@@ -2,7 +2,6 @@ package cfndiff
 
 import (
 	"cmp"
-	"fmt"
 	"maps"
 	"slices"
 
@@ -70,18 +69,9 @@ type elements[T interface{ Equal(T) bool }] struct {
 }
 
 // add reads a change's old value, then its new one, adding what read returns for each.
-func (e *elements[T]) add(read func(v any, has bool) ([]T, error), old any, hasOld bool, new any, hasNew bool) error {
-	o, err := read(old, hasOld)
-	if err != nil {
-		return err
-	}
-	e.old = append(e.old, o...)
-	n, err := read(new, hasNew)
-	if err != nil {
-		return err
-	}
-	e.new = append(e.new, n...)
-	return nil
+func (e *elements[T]) add(read func(v any, has bool) []T, old any, hasOld bool, new any, hasNew bool) {
+	e.old = append(e.old, read(old, hasOld)...)
+	e.new = append(e.new, read(new, hasNew)...)
 }
 
 // changes calculates what was added and removed, as upstream's calculateDiff does: the new elements equal to no old one, and the old elements equal to no new one, each in the order gathered, so an element that appears on both sides cancels however many times it appears.
@@ -114,18 +104,18 @@ func sortRows(rows [][]string, then func(a, b []string) int) {
 
 // scrutinizedPropertyChange is a scrutinized property's old and new values on a changed resource: upstream's PropertyChange.
 type scrutinizedPropertyChange struct {
-	logicalID, resourceType, property string
-	scrutiny                          spec.PropertyScrutiny
-	old, new                          any
-	hasOld, hasNew                    bool
+	logicalID, resourceType string
+	scrutiny                spec.PropertyScrutiny
+	old, new                any
+	hasOld, hasNew          bool
 }
 
 // scrutinizedResourceChange is a scrutinized resource's old and new properties: upstream's ResourceChange.
 type scrutinizedResourceChange struct {
-	logicalID, resourceType string
-	scrutiny                spec.ResourceScrutiny
-	old, new                any
-	hasOld, hasNew          bool
+	logicalID      string
+	scrutiny       spec.ResourceScrutiny
+	old, new       any
+	hasOld, hasNew bool
 }
 
 // scrutinizedProperties returns the changes to every property with one of the given scrutinies on each changed resource, as upstream's scrutinizablePropertyChanges does: resources in the collection's order, and each type's properties in internal/spec's order, sorted by name (J.4-D9).
@@ -148,7 +138,7 @@ func scrutinizedProperties(resources *Collection[*ResourceDifference], wanted ..
 			if !slices.Contains(wanted, s) {
 				continue
 			}
-			c := scrutinizedPropertyChange{logicalID: id, resourceType: typ, property: name, scrutiny: s}
+			c := scrutinizedPropertyChange{logicalID: id, resourceType: typ, scrutiny: s}
 			c.old, c.hasOld = propertyValue(oldProps, hasOldProps, name)
 			c.new, c.hasNew = propertyValue(newProps, hasNewProps, name)
 			r = append(r, c)
@@ -169,7 +159,7 @@ func scrutinizedResources(resources *Collection[*ResourceDifference], wanted ...
 			if !ok || !slices.Contains(wanted, model.Scrutiny) {
 				return
 			}
-			c := scrutinizedResourceChange{logicalID: id, resourceType: typ, scrutiny: model.Scrutiny}
+			c := scrutinizedResourceChange{logicalID: id, scrutiny: model.Scrutiny}
 			if hasOld {
 				c.old, c.hasOld = oldProps, hasOldProps
 			}
@@ -210,35 +200,17 @@ func propertyValue(properties any, has bool, name string) (any, bool) {
 	return nil, false
 }
 
-// failed names the property whose reading failed in err.
-func (c scrutinizedPropertyChange) failed(err error) error {
-	return fmt.Errorf("resource %s (%s), property %s: %w", c.logicalID, c.resourceType, c.property, err)
-}
-
-// failed names the resource whose reading failed in err.
-func (c scrutinizedResourceChange) failed(err error) error {
-	return fmt.Errorf("resource %s (%s): %w", c.logicalID, c.resourceType, err)
-}
-
 // setPermissionChanges computes the IAM and security-group changes from the diff's resources, as upstream's TemplateDiff constructor does (J.4-D2).
-// Where upstream's extraction throws, it returns the error, naming the resource, and the diff fails, as upstream's does (J.4-D10).
-func (d *TemplateDiff) setPermissionChanges() error {
-	iam, err := newIAMChanges(
+// Where upstream's extraction throws a TypeError, failing its whole diff, the value it was reading yields nothing here (J.4-D10).
+func (d *TemplateDiff) setPermissionChanges() {
+	d.IAM = newIAMChanges(
 		scrutinizedProperties(d.Resources, iamPropertyScrutinies...),
 		scrutinizedResources(d.Resources, iamResourceScrutinies...),
 	)
-	if err != nil {
-		return fmt.Errorf("reading the IAM changes: %w", err)
-	}
-	sg, err := newSecurityGroupChanges(
+	d.SecurityGroups = newSecurityGroupChanges(
 		scrutinizedProperties(d.Resources, spec.PropertyIngressRules),
 		scrutinizedProperties(d.Resources, spec.PropertyEgressRules),
 		scrutinizedResources(d.Resources, spec.ResourceIngressRuleResource),
 		scrutinizedResources(d.Resources, spec.ResourceEgressRuleResource),
 	)
-	if err != nil {
-		return fmt.Errorf("reading the security-group changes: %w", err)
-	}
-	d.IAM, d.SecurityGroups = iam, sg
-	return nil
 }

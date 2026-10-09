@@ -14,9 +14,9 @@ import (
 // statement reads a statement written as JSON.
 func statement(t testing.TB, s string) *Statement {
 	t.Helper()
-	st, err := newStatement(parse(t, s))
-	if err != nil {
-		t.Fatalf("newStatement(%s): %v", s, err)
+	st := newStatement(parse(t, s))
+	if st == nil {
+		t.Fatalf("newStatement(%s) is no statement", s)
 	}
 	return st
 }
@@ -55,11 +55,7 @@ func TestStatementParsesNotFields(t *testing.T) {
 
 func lambdaStatement(t *testing.T, s string) *Statement {
 	t.Helper()
-	st, err := parseLambdaPermission(parse(t, s))
-	if err != nil {
-		t.Fatal(err)
-	}
-	return st
+	return parseLambdaPermission(parse(t, s))
 }
 
 // statement.test.ts: "parse all LambdaPermission fields".
@@ -131,16 +127,16 @@ func FuzzStatementEqual(f *testing.F) {
 		if !ok {
 			return
 		}
-		sa, err := newStatement(va)
-		if err != nil {
+		sa := newStatement(va)
+		if sa == nil {
 			return
 		}
-		again, _ := newStatement(va)
+		again := newStatement(va)
 		if !sa.Equal(again) {
 			t.Errorf("%s: not equal to itself", a)
 		}
-		sb, err := newStatement(vb)
-		if err != nil {
+		sb := newStatement(vb)
+		if sb == nil {
 			return
 		}
 		if sa.Equal(sb) != sb.Equal(sa) {

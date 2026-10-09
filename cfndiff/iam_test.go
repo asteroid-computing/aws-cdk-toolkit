@@ -73,7 +73,7 @@ func TestBroadeningIsNotRemovalOfPositiveStatements(t *testing.T) {
 
 // detect-changes.test.ts: "shows new AssumeRolePolicyDocument".
 func TestShowsNewAssumeRolePolicyDocument(t *testing.T) {
-	d := diffOK(t, `{}`, templateOf("MyRole", cfnResource("AWS::IAM::Role", `{"AssumeRolePolicyDocument": `+poldoc(`{"Action": "sts:AssumeRole", "Effect": "Allow", "Principal": {"Service": "lambda.amazonaws.com"}}`)+`}`)))
+	d := fullDiff(t, `{}`, templateOf("MyRole", cfnResource("AWS::IAM::Role", `{"AssumeRolePolicyDocument": `+poldoc(`{"Action": "sts:AssumeRole", "Effect": "Allow", "Principal": {"Service": "lambda.amazonaws.com"}}`)+`}`)))
 	checkJSON(t, "iam", iamJSON(d.IAM), `{"statementAdditions": [{
 		"effect": "Allow",
 		"resources": {"not": false, "values": ["${MyRole.Arn}"]},
@@ -85,7 +85,7 @@ func TestShowsNewAssumeRolePolicyDocument(t *testing.T) {
 // detect-changes.test.ts: "implicitly knows principal of identity policy for all resource types".
 func TestImplicitPrincipalOfIdentityPolicy(t *testing.T) {
 	for _, attr := range []string{"Roles", "Users", "Groups"} {
-		d := diffOK(t, `{}`, templateOf("MyPolicy", cfnResource("AWS::IAM::Policy", `{"`+attr+`": [{"Ref": "MyRole"}], "PolicyDocument": `+poldoc(`{"Effect": "Allow", "Action": "s3:DoThatThing", "Resource": "*"}`)+`}`)))
+		d := fullDiff(t, `{}`, templateOf("MyPolicy", cfnResource("AWS::IAM::Policy", `{"`+attr+`": [{"Ref": "MyRole"}], "PolicyDocument": `+poldoc(`{"Effect": "Allow", "Action": "s3:DoThatThing", "Resource": "*"}`)+`}`)))
 		checkJSON(t, attr, iamJSON(d.IAM), `{"statementAdditions": [{
 			"effect": "Allow",
 			"resources": {"not": false, "values": ["*"]},
@@ -98,7 +98,7 @@ func TestImplicitPrincipalOfIdentityPolicy(t *testing.T) {
 // detect-changes.test.ts: "policies on an identity object".
 func TestPoliciesOnIdentityObject(t *testing.T) {
 	for _, typ := range []string{"Role", "User", "Group"} {
-		d := diffOK(t, `{}`, templateOf("MyIdentity", cfnResource("AWS::IAM::"+typ, `{"Policies": [{"PolicyName": "Polly", "PolicyDocument": `+poldoc(`{"Effect": "Allow", "Action": "s3:DoThatThing", "Resource": "*"}`)+`}]}`)))
+		d := fullDiff(t, `{}`, templateOf("MyIdentity", cfnResource("AWS::IAM::"+typ, `{"Policies": [{"PolicyName": "Polly", "PolicyDocument": `+poldoc(`{"Effect": "Allow", "Action": "s3:DoThatThing", "Resource": "*"}`)+`}]}`)))
 		checkJSON(t, typ, iamJSON(d.IAM), `{"statementAdditions": [{
 			"effect": "Allow",
 			"resources": {"not": false, "values": ["*"]},
@@ -110,7 +110,7 @@ func TestPoliciesOnIdentityObject(t *testing.T) {
 
 // detect-changes.test.ts: "statement is an intrinsic".
 func TestStatementIsAnIntrinsic(t *testing.T) {
-	d := diffOK(t, `{}`, templateOf("MyIdentity", cfnResource("AWS::IAM::User", `{"Policies": [{"PolicyName": "Polly", "PolicyDocument": `+poldoc(`{"Fn::If": ["SomeCondition", {"Effect": "Allow", "Action": "s3:DoThatThing", "Resource": "*"}, {"Ref": "AWS::NoValue"}]}`)+`}]}`)))
+	d := fullDiff(t, `{}`, templateOf("MyIdentity", cfnResource("AWS::IAM::User", `{"Policies": [{"PolicyName": "Polly", "PolicyDocument": `+poldoc(`{"Fn::If": ["SomeCondition", {"Effect": "Allow", "Action": "s3:DoThatThing", "Resource": "*"}, {"Ref": "AWS::NoValue"}]}`)+`}]}`)))
 	checkJSON(t, "iam", iamJSON(d.IAM), `{"statementAdditions": [{
 		"type": "unparseable",
 		"repr": "{\"Fn::If\":[\"SomeCondition\",{\"Effect\":\"Allow\",\"Action\":\"s3:DoThatThing\",\"Resource\":\"*\"}]}"
@@ -119,7 +119,7 @@ func TestStatementIsAnIntrinsic(t *testing.T) {
 
 // detect-changes.test.ts: "if policy is attached to multiple roles all are shown".
 func TestPolicyAttachedToMultipleRoles(t *testing.T) {
-	d := diffOK(t, `{}`, templateOf("MyPolicy", cfnResource("AWS::IAM::Policy", `{"Roles": [{"Ref": "MyRole"}, {"Ref": "ThyRole"}], "PolicyDocument": `+poldoc(`{"Effect": "Allow", "Action": "s3:DoThatThing", "Resource": "*"}`)+`}`)))
+	d := fullDiff(t, `{}`, templateOf("MyPolicy", cfnResource("AWS::IAM::Policy", `{"Roles": [{"Ref": "MyRole"}, {"Ref": "ThyRole"}], "PolicyDocument": `+poldoc(`{"Effect": "Allow", "Action": "s3:DoThatThing", "Resource": "*"}`)+`}`)))
 	checkJSON(t, "iam", iamJSON(d.IAM), `{"statementAdditions": [
 		{"effect": "Allow", "resources": {"not": false, "values": ["*"]}, "principals": {"not": false, "values": ["AWS:${MyRole}"]}, "actions": {"not": false, "values": ["s3:DoThatThing"]}},
 		{"effect": "Allow", "resources": {"not": false, "values": ["*"]}, "principals": {"not": false, "values": ["AWS:${ThyRole}"]}, "actions": {"not": false, "values": ["s3:DoThatThing"]}}
@@ -128,7 +128,7 @@ func TestPolicyAttachedToMultipleRoles(t *testing.T) {
 
 // detect-changes.test.ts: "correctly parses Lambda permissions".
 func TestParsesLambdaPermissions(t *testing.T) {
-	d := diffOK(t, `{}`, templateOf("MyPermission", cfnResource("AWS::Lambda::Permission", `{"Action": "lambda:InvokeFunction", "FunctionName": {"Ref": "MyFunction"}, "Principal": "s3.amazonaws.com", "SourceAccount": {"Ref": "AWS::AccountId"}, "SourceArn": {"Fn::GetAtt": ["MyBucketF68F3FF0", "Arn"]}}`)))
+	d := fullDiff(t, `{}`, templateOf("MyPermission", cfnResource("AWS::Lambda::Permission", `{"Action": "lambda:InvokeFunction", "FunctionName": {"Ref": "MyFunction"}, "Principal": "s3.amazonaws.com", "SourceAccount": {"Ref": "AWS::AccountId"}, "SourceArn": {"Fn::GetAtt": ["MyBucketF68F3FF0", "Arn"]}}`)))
 	checkJSON(t, "iam", iamJSON(d.IAM), `{"statementAdditions": [{
 		"effect": "Allow",
 		"resources": {"not": false, "values": ["${MyFunction}"]},
@@ -140,7 +140,7 @@ func TestParsesLambdaPermissions(t *testing.T) {
 
 // detect-changes.test.ts: "implicitly knows resource of (queue) resource policy even if * given".
 func TestImplicitResourceOfQueuePolicy(t *testing.T) {
-	d := diffOK(t, `{}`, templateOf("QueuePolicy", queuePolicy("MyQueue", queuePolicySendMessage)))
+	d := fullDiff(t, `{}`, templateOf("QueuePolicy", queuePolicy("MyQueue", queuePolicySendMessage)))
 	checkJSON(t, "iam", iamJSON(d.IAM), `{"statementAdditions": [{
 		"effect": "Allow",
 		"resources": {"not": false, "values": ["${MyQueue}"]},
@@ -155,7 +155,7 @@ func bucketPolicy(statements ...string) string {
 
 // detect-changes.test.ts: "finds sole statement removals".
 func TestFindsSoleStatementRemovals(t *testing.T) {
-	d := diffOK(t, templateOf("BucketPolicy", bucketPolicy(`{"Effect": "Allow", "Action": "s3:PutObject", "Resource": "*", "Principal": {"AWS": "me"}}`)), `{}`)
+	d := fullDiff(t, templateOf("BucketPolicy", bucketPolicy(`{"Effect": "Allow", "Action": "s3:PutObject", "Resource": "*", "Principal": {"AWS": "me"}}`)), `{}`)
 	checkJSON(t, "iam", iamJSON(d.IAM), `{"statementRemovals": [{
 		"effect": "Allow",
 		"resources": {"not": false, "values": ["${MyBucket}"]},
@@ -168,7 +168,7 @@ func TestFindsSoleStatementRemovals(t *testing.T) {
 func TestFindsOneOfManyStatementRemovals(t *testing.T) {
 	put := `{"Effect": "Allow", "Action": "s3:PutObject", "Resource": "*", "Principal": {"AWS": "me"}}`
 	look := `{"Effect": "Allow", "Action": "s3:LookAtObject", "Resource": "*", "Principal": {"AWS": "me"}}`
-	d := diffOK(t, templateOf("BucketPolicy", bucketPolicy(put, look)), templateOf("BucketPolicy", bucketPolicy(look)))
+	d := fullDiff(t, templateOf("BucketPolicy", bucketPolicy(put, look)), templateOf("BucketPolicy", bucketPolicy(look)))
 	checkJSON(t, "iam", iamJSON(d.IAM), `{"statementRemovals": [{
 		"effect": "Allow",
 		"resources": {"not": false, "values": ["${MyBucket}"]},
@@ -179,13 +179,13 @@ func TestFindsOneOfManyStatementRemovals(t *testing.T) {
 
 // detect-changes.test.ts: "finds policy attachments".
 func TestFindsPolicyAttachments(t *testing.T) {
-	d := diffOK(t, `{}`, templateOf("SomeRole", cfnResource("AWS::IAM::Role", `{"ManagedPolicyArns": ["arn:policy"]}`)))
+	d := fullDiff(t, `{}`, templateOf("SomeRole", cfnResource("AWS::IAM::Role", `{"ManagedPolicyArns": ["arn:policy"]}`)))
 	checkJSON(t, "iam", iamJSON(d.IAM), `{"managedPolicyAdditions": [{"identityArn": "${SomeRole}", "managedPolicyArn": "arn:policy"}]}`)
 }
 
 // detect-changes.test.ts: "finds policy removals".
 func TestFindsPolicyRemovals(t *testing.T) {
-	d := diffOK(t,
+	d := fullDiff(t,
 		templateOf("SomeRole", cfnResource("AWS::IAM::Role", `{"ManagedPolicyArns": ["arn:policy", "arn:policy2"]}`)),
 		templateOf("SomeRole", cfnResource("AWS::IAM::Role", `{"ManagedPolicyArns": ["arn:policy2"]}`)),
 	)
@@ -194,7 +194,7 @@ func TestFindsPolicyRemovals(t *testing.T) {
 
 // detect-changes.test.ts: "queuepolicy queue change counts as removal+addition".
 func TestQueuePolicyQueueChange(t *testing.T) {
-	d := diffOK(t, templateOf("QueuePolicy", queuePolicy("MyQueue1", queuePolicySendMessage)), templateOf("QueuePolicy", queuePolicy("MyQueue2", queuePolicySendMessage)))
+	d := fullDiff(t, templateOf("QueuePolicy", queuePolicy("MyQueue1", queuePolicySendMessage)), templateOf("QueuePolicy", queuePolicy("MyQueue2", queuePolicySendMessage)))
 	checkJSON(t, "iam", iamJSON(d.IAM), `{
 		"statementAdditions": [{"effect": "Allow", "resources": {"not": false, "values": ["${MyQueue2}"]}, "principals": {"not": false, "values": ["Service:sns.amazonaws.com"]}, "actions": {"not": false, "values": ["sqs:SendMessage"]}}],
 		"statementRemovals": [{"effect": "Allow", "resources": {"not": false, "values": ["${MyQueue1}"]}, "principals": {"not": false, "values": ["Service:sns.amazonaws.com"]}, "actions": {"not": false, "values": ["sqs:SendMessage"]}}]
@@ -205,7 +205,7 @@ const assumeLambda = `{"Action": "sts:AssumeRole", "Effect": "Allow", "Principal
 
 // detect-changes.test.ts: "supports Fn::If in the top-level property value of Role".
 func TestFnIfInTopLevelPropertyOfRole(t *testing.T) {
-	d := diffOK(t, `{}`, templateOf("MyRole", cfnResource("AWS::IAM::Role", `{"AssumeRolePolicyDocument": `+poldoc(assumeLambda)+`, "ManagedPolicyArns": {"Fn::If": ["SomeCondition", ["then-managed-policy-arn"], ["else-managed-policy-arn"]]}}`)))
+	d := fullDiff(t, `{}`, templateOf("MyRole", cfnResource("AWS::IAM::Role", `{"AssumeRolePolicyDocument": `+poldoc(assumeLambda)+`, "ManagedPolicyArns": {"Fn::If": ["SomeCondition", ["then-managed-policy-arn"], ["else-managed-policy-arn"]]}}`)))
 	checkJSON(t, "iam", iamJSON(d.IAM), `{
 		"managedPolicyAdditions": [{"identityArn": "${MyRole}", "managedPolicyArn": "{\"Fn::If\":[\"SomeCondition\",[\"then-managed-policy-arn\"],[\"else-managed-policy-arn\"]]}"}],
 		"statementAdditions": [{"effect": "Allow", "principals": {"not": false, "values": ["Service:lambda.amazonaws.com"]}, "actions": {"not": false, "values": ["sts:AssumeRole"]}, "resources": {"not": false, "values": ["${MyRole.Arn}"]}}]
@@ -214,7 +214,7 @@ func TestFnIfInTopLevelPropertyOfRole(t *testing.T) {
 
 // detect-changes.test.ts: "supports Fn::If in the elements of an array-typed property of Role".
 func TestFnIfInElementsOfRoleProperty(t *testing.T) {
-	d := diffOK(t, `{}`, templateOf("MyRole", cfnResource("AWS::IAM::Role", `{"AssumeRolePolicyDocument": `+poldoc(assumeLambda)+`, "Policies": [{"Fn::If": ["SomeCondition", {"PolicyName": "S3", "PolicyDocument": `+poldoc(`{"Effect": "Allow", "Action": "s3:GetObject", "Resource": "*"}`)+`}, {"Ref": "AWS::NoValue"}]}]}`)))
+	d := fullDiff(t, `{}`, templateOf("MyRole", cfnResource("AWS::IAM::Role", `{"AssumeRolePolicyDocument": `+poldoc(assumeLambda)+`, "Policies": [{"Fn::If": ["SomeCondition", {"PolicyName": "S3", "PolicyDocument": `+poldoc(`{"Effect": "Allow", "Action": "s3:GetObject", "Resource": "*"}`)+`}, {"Ref": "AWS::NoValue"}]}]}`)))
 	rows := d.IAM.SummarizeStatements()
 	// There are two rows of changes, one for the AssumeRolePolicyDocument and one for the Policies, and a row of headers.
 	if len(rows) != 3 {
@@ -231,7 +231,7 @@ func TestFnIfInElementsOfRoleProperty(t *testing.T) {
 
 // detect-changes.test.ts: "removal of managedPolicies is detected".
 func TestRemovalOfManagedPoliciesDetected(t *testing.T) {
-	d := diffOK(t, templateOf("SomeRole", cfnResource("AWS::IAM::Role", `{"ManagedPolicyArns": ["arn:policy"]}`)), `{}`)
+	d := fullDiff(t, templateOf("SomeRole", cfnResource("AWS::IAM::Role", `{"ManagedPolicyArns": ["arn:policy"]}`)), `{}`)
 	checkRows(t, "managed policies", d.IAM.SummarizeManagedPolicies(), [][]string{
 		{"", "Resource", "Managed Policy ARN"},
 		{"-", "${SomeRole}", "arn:policy"},
@@ -240,7 +240,7 @@ func TestRemovalOfManagedPoliciesDetected(t *testing.T) {
 
 // detect-changes.test.ts: "can summarize ssoPermissionSet changes with PermissionsBoundary.ManagedPolicyArn".
 func TestSummarizeSSOPermissionSetManagedPolicyArn(t *testing.T) {
-	d := diffOK(t, `{}`, templateOf("MySsoPermissionSet", cfnResource("AWS::SSO::PermissionSet", `{
+	d := fullDiff(t, `{}`, templateOf("MySsoPermissionSet", cfnResource("AWS::SSO::PermissionSet", `{
 		"Name": "BestName",
 		"InstanceArn": "arn:aws:sso:::instance/ssoins-1111111111111111",
 		"ManagedPolicies": ["arn:aws:iam::aws:policy/AlwaysBeManaging"],
@@ -248,7 +248,7 @@ func TestSummarizeSSOPermissionSetManagedPolicyArn(t *testing.T) {
 		"CustomerManagedPolicyReferences": [],
 		"InlinePolicy": {}
 	}`)))
-	checkRows(t, "permission sets", rowsOK(t)(d.IAM.SummarizeSSOPermissionSets()), [][]string{
+	checkRows(t, "permission sets", d.IAM.SummarizeSSOPermissionSets(), [][]string{
 		{"", "Resource", "InstanceArn", "PermissionSet name", "PermissionsBoundary", "CustomerManagedPolicyReferences"},
 		{"+", "${MySsoPermissionSet}", "arn:aws:sso:::instance/ssoins-1111111111111111", "BestName", "ManagedPolicyArn: arn:aws:iam::aws:policy/GreatAtManaging", ""},
 	})
@@ -271,7 +271,7 @@ var largeSSOPermissionSet = templateOf("MySsoPermissionSet", cfnResource("AWS::S
 // checkLargeSSOPermissionSet checks the three tables of largeSSOPermissionSet's addition or removal.
 func checkLargeSSOPermissionSet(t *testing.T, d *TemplateDiff, sign string) {
 	t.Helper()
-	checkRows(t, "permission sets", rowsOK(t)(d.IAM.SummarizeSSOPermissionSets()), [][]string{
+	checkRows(t, "permission sets", d.IAM.SummarizeSSOPermissionSets(), [][]string{
 		{"", "Resource", "InstanceArn", "PermissionSet name", "PermissionsBoundary", "CustomerManagedPolicyReferences"},
 		{sign, "${MySsoPermissionSet}", "arn:aws:sso:::instance/ssoins-1111111111111111", "PleaseWork", "CustomerManagedPolicyReference: {\n  Name: why, Path: {\"Fn::If\":[\"SomeCondition\",\"/how\",\"/work\"]}\n}", "Name: arn:aws:iam::aws:role/Silly, Path: /my\nName: LIFE, Path: "},
 	})
@@ -287,12 +287,12 @@ func checkLargeSSOPermissionSet(t *testing.T, d *TemplateDiff, sign string) {
 
 // detect-changes.test.ts: "can summarize negative ssoPermissionSet changes with PermissionsBoundary.CustomerManagedPolicyReference".
 func TestSummarizeSSOPermissionSetRemoval(t *testing.T) {
-	checkLargeSSOPermissionSet(t, diffOK(t, largeSSOPermissionSet, `{}`), "-")
+	checkLargeSSOPermissionSet(t, fullDiff(t, largeSSOPermissionSet, `{}`), "-")
 }
 
 // detect-changes.test.ts: "can summarize ssoPermissionSet changes with PermissionsBoundary.CustomerManagedPolicyReference".
 func TestSummarizeSSOPermissionSetAddition(t *testing.T) {
-	checkLargeSSOPermissionSet(t, diffOK(t, `{}`, largeSSOPermissionSet), "+")
+	checkLargeSSOPermissionSet(t, fullDiff(t, `{}`, largeSSOPermissionSet), "+")
 }
 
 // emptyResourceTemplate is upstream's template(resource(”, {})): a Resources section whose members are Type and Properties.
@@ -338,7 +338,7 @@ func checkSSOAssignment(t *testing.T, d *TemplateDiff, sign string) {
 func checkACAConfig(t *testing.T, d *TemplateDiff, sign string) {
 	t.Helper()
 	checkNoStatementsOrPolicies(t, d)
-	checkRows(t, "configurations", rowsOK(t)(d.IAM.SummarizeSSOInstanceACAConfigs()), [][]string{
+	checkRows(t, "configurations", d.IAM.SummarizeSSOInstanceACAConfigs(), [][]string{
 		{"", "Resource", "InstanceArn", "AccessControlAttributes"},
 		{sign, "${MyIACAConfiguration}", "arn:aws:sso:::instance/ssoins-72234e1d20e1e68d", "Key: first, Values: [a]\nKey: second, Values: [b]\nKey: third, Values: [c]\nKey: fourth, Values: [d]\nKey: fifth, Values: [e]\nKey: sixth, Values: [f]"},
 	})
@@ -346,20 +346,20 @@ func checkACAConfig(t *testing.T, d *TemplateDiff, sign string) {
 
 // detect-changes.test.ts: "can summarize addition of ssoAssignment".
 func TestSummarizeAdditionOfSSOAssignment(t *testing.T) {
-	checkSSOAssignment(t, diffOK(t, emptyResourceTemplate, ssoAssignment), "+")
+	checkSSOAssignment(t, fullDiff(t, emptyResourceTemplate, ssoAssignment), "+")
 }
 
 // detect-changes.test.ts: "can summarize addition of SsoInstanceACAConfigs".
 func TestSummarizeAdditionOfACAConfig(t *testing.T) {
-	checkACAConfig(t, diffOK(t, emptyResourceTemplate, acaConfig), "+")
+	checkACAConfig(t, fullDiff(t, emptyResourceTemplate, acaConfig), "+")
 }
 
 // detect-changes.test.ts: "can summarize negation of SsoInstanceACAConfigs".
 func TestSummarizeNegationOfACAConfig(t *testing.T) {
-	checkACAConfig(t, diffOK(t, acaConfig, emptyResourceTemplate), "-")
+	checkACAConfig(t, fullDiff(t, acaConfig, emptyResourceTemplate), "-")
 }
 
 // detect-changes.test.ts: "can summarize negation of ssoAssignment".
 func TestSummarizeNegationOfSSOAssignment(t *testing.T) {
-	checkSSOAssignment(t, diffOK(t, ssoAssignment, emptyResourceTemplate), "-")
+	checkSSOAssignment(t, fullDiff(t, ssoAssignment, emptyResourceTemplate), "-")
 }

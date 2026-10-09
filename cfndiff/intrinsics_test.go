@@ -4,16 +4,14 @@ package cfndiff
 
 import (
 	"os"
+	"strings"
 	"testing"
 )
 
 // render renders a value written as JSON, writing the result as JSON, or "undefined" where upstream returns undefined.
 func render(t *testing.T, s string) string {
 	t.Helper()
-	v, has, err := renderIntrinsics(parse(t, s))
-	if err != nil {
-		t.Fatalf("renderIntrinsics(%s): %v", s, err)
-	}
+	v, has := renderIntrinsics(parse(t, s))
 	if !has {
 		return "undefined"
 	}
@@ -72,8 +70,17 @@ func TestRenderRemovesNoValueFromArray(t *testing.T) {
 	checkRender(t, `[{"Ref": "SomeLogicalId"}, {"Ref": "AWS::NoValue"}]`, `["${SomeLogicalId}"]`)
 }
 
+// d10Renders are the oracle's rows on which upstream's renderIntrinsics throws a TypeError, reading an element of null, and the fixed answer, which reads null as holding nothing (see jsIndex, J.4-D10).
+var d10Renders = map[string]string{
+	`{"Fn::GetAtt": null}`:      `"${undefined.undefined}"`,
+	`{"Fn::Join": null}`:        `"{\"Fn::Join\":[null,null]}"`,
+	`[{"Fn::GetAtt": null}]`:    `["${undefined.undefined}"]`,
+	`{"a": {"Fn::Join": null}}`: `{"a":"{\"Fn::Join\":[null,null]}"}`,
+}
+
 // renderIntrinsics agrees with upstream's on every value in the oracle's table, which runs upstream's own code under Node; regenerate it with render.mjs.
 // The table holds the language's conversions J.4-D10 mirrors: String of a non-string Ref, an object inside Fn::Join, a missing Fn::GetAtt attribute, a string indexed as Fn::GetAtt's list.
+// The table is upstream's answer, unfixed: on the rows in d10Renders, where upstream throws, the fixed answer is expected instead.
 func TestRenderMatchesUpstream(t *testing.T) {
 	b, err := os.ReadFile("testdata/security/render.golden.json")
 	if err != nil {
@@ -86,12 +93,15 @@ func TestRenderMatchesUpstream(t *testing.T) {
 	for _, row := range rows {
 		r := row.([]any)
 		in, want := r[0].(string), r[1].(string)
-		v, has, err := renderIntrinsics(parse(t, in))
+		if fixed, ok := d10Renders[in]; ok {
+			if !strings.HasPrefix(want, "TypeError: ") {
+				t.Errorf("upstream renders %s as %s, not a TypeError; remove it from d10Renders", in, want)
+			}
+			want = fixed
+		}
+		v, has := renderIntrinsics(parse(t, in))
 		got := "undefined"
-		switch {
-		case err != nil:
-			got = err.Error()
-		case has:
+		if has {
 			got = format(t, v)
 		}
 		if got != want {
