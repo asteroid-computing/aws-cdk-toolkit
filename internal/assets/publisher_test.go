@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/asteroid-computing/aws-cdk-toolkit/cdkerr"
 	"github.com/asteroid-computing/aws-cdk-toolkit/cloudassembly"
@@ -216,21 +217,37 @@ func TestIsPublishedRoleFailureIsNotPublished(t *testing.T) {
 	}
 }
 
-// TestIsPublishedCancelled pins the mirrored behaviour H.2-D9 documents: a cancelled context counts as not published, after a debug message, as any failure to check does.
+// TestIsPublishedCancelled pins H.2-D9's fix: a cancelled context is IsPublished's error, after the debug message any failure to check gets, where upstream's catch counts it as not published, as it counts the failure in TestIsPublishedRoleFailureIsNotPublished.
 func TestIsPublishedCancelled(t *testing.T) {
-	e := newEnv(t)
-	en := e.simple(t)
-	// Warm the access, so that the cancellation reaches the S3 call.
-	if _, err := e.p.access.ForDestination(t.Context(), en.Env, dest().AWSDestination); err != nil {
-		t.Fatal(err)
+	expired := func(t *testing.T) context.Context {
+		ctx, cancel := context.WithDeadline(t.Context(), time.Unix(0, 0))
+		t.Cleanup(cancel)
+		return ctx
 	}
-	e.f.On("ListObjectsV2", awsfake.ListObjectsV2Response(awsfake.S3Object{Key: "some_key"}))
-	ok, err := e.p.IsPublished(cancelled(t), en, true)
-	if err != nil || ok {
-		t.Fatalf("IsPublished = %v, %v, want false and no error, as upstream's catch reports (H.2-D9)", ok, err)
-	}
-	if got := e.texts(); len(got) != 2 || !strings.Contains(got[1], "context canceled") {
-		t.Errorf("messages = %q, want a check and a debug message with the cancellation", got)
+	for _, tc := range []struct {
+		name string
+		ctx  func(*testing.T) context.Context
+		want error
+	}{
+		{"cancelled", cancelled, context.Canceled},
+		{"past its deadline", expired, context.DeadlineExceeded},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := newEnv(t)
+			en := e.simple(t)
+			// Warm the access, so that the cancellation reaches the S3 call.
+			if _, err := e.p.access.ForDestination(t.Context(), en.Env, dest().AWSDestination); err != nil {
+				t.Fatal(err)
+			}
+			e.f.On("ListObjectsV2", awsfake.ListObjectsV2Response(awsfake.S3Object{Key: "some_key"}))
+			ok, err := e.p.IsPublished(tc.ctx(t), en, true)
+			if !errors.Is(err, tc.want) || ok {
+				t.Fatalf("IsPublished = %v, %v, want false and %v (H.2-D9)", ok, err, tc.want)
+			}
+			if got := e.texts(); len(got) != 2 || !strings.HasPrefix(got[1], "debug: ") {
+				t.Errorf("messages = %q, want a check and a debug message with the context's error", got)
+			}
+		})
 	}
 }
 

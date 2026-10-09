@@ -24,7 +24,7 @@
 // They are sent with the host's Notify, whose error fails the action, where upstream doesn't wait for them.
 // An executable's command line and each line of its output are sent too, where upstream discards them, and a failure carries its standard error (Epic H's EH-2).
 //
-// Every S3 call and command takes ctx; a cancelled zip removes its temporary file, a cancelled command's process group is killed, and a failed multipart upload is aborted under context.WithoutCancel, as cleanup (G.10).
+// Every S3 call and command takes ctx; a zip that fails or is cancelled removes its temporary file, a cancelled command's process group is killed, and a failed multipart upload is aborted under context.WithoutCancel, as cleanup (G.10).
 // No upload starts anything the next run can't see: an object exists only once a PutObject or CompleteMultipartUpload completes, and the existence check finds one whose outcome cancellation hid.
 //
 // Upstream's defects that are fixed:
@@ -33,15 +33,15 @@
 //   - an asset is packaged once for the action, whatever its destinations, where upstream packages it once per destination, concurrently, racing to rename into one .cache file and running its command each time (H.2-D4, packageOnce);
 //   - where cross-account publishing is forbidden, IsPublished checks the bucket's owner first, as Publish does, and an object in another account's bucket isn't published, so that Publish refuses the bucket, where upstream's check reports it published and the stack is deployed from it (H.2-D5, ownedForSkipping);
 //   - a bucket whose default encryption is aws:kms:dsse gets aws:kms:dsse and its key ID, where upstream sends no encryption header, which an SCP requiring one denies (H.2-D6, encryptionFor);
-//   - each event's payload carries its entry as the asset, which upstream never sets; the entry's own progress, 0 until it finishes and 100 once it has, where upstream counts builds and publishes over the manifest's entries, passing 100; and the stack name of the call's own entry, where upstream's is the first caller's for the whole manifest (H.2-D8, publishEvent).
+//   - each event's payload carries its entry as the asset, which upstream never sets; the entry's own progress, 0 until it finishes and 100 once it has, where upstream counts builds and publishes over the manifest's entries, passing 100; and the stack name of the call's own entry, where upstream's is the first caller's for the whole manifest (H.2-D8, publishEvent);
+//   - the zip's entries are sorted by name, where upstream's are in fast-glob's order, breadth first, though its comment says they are sorted; and a symbolic link that makes a cycle fails the zip, naming the link, where upstream follows the cycle as deep as the system resolves links (H.2-D3, zipEntries);
+//   - a zip that fails, for any reason, removes its temporary file, where upstream's leaves it beside the target (H.2-D3, zipDirectory);
+//   - a cancelled context is IsPublished's error, where upstream, which has no cancellation, counts any failure to check as not published (H.2-D9, notPublishedAfter).
 //
 // The existence check's 22-byte rule is upstream's, approved as a mirror: an object of 22 bytes or less counts as missing, whatever the asset's packaging (H.2-D5).
 //
 // Upstream behaviours that are mirrored while their fixes wait for review, each in one function that names its decision:
 //
-//   - the zip's entries are in fast-glob's order, breadth first, and a symbolic link that can't be followed, a cycle's included, is left out (H.2-D3, zipEntries);
-//   - a zip that fails for any reason but cancellation leaves its temporary file (H.2-D3, keepTempZip);
-//   - a cancelled context counts as not published, as any failure to check does (H.2-D9, notPublishedAfter);
 //   - the S3 endpoint path-style addressing tests is read from AWS_ENDPOINT_URL_S3 or AWS_ENDPOINT_URL (H.2-D7, in awsauth).
 //
 // The legacy publishAssets for CDK v1 metadata assets isn't ported, as such stacks are refused (Epic E's EE-3).

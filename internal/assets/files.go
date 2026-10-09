@@ -73,10 +73,13 @@ func (p *Publisher) checkFile(ctx context.Context, e Entry, dest cloudassembly.F
 	return true, p.notify(ctx, e, iohost.AssetEventFound, "Found "+url)
 }
 
-// notPublishedAfter returns what IsPublished reports when checking failed with err, after its debug message: not published, as upstream's catch reports every failure.
+// notPublishedAfter returns what IsPublished reports when checking failed with err, after its debug message: not published, as upstream's catch reports every failure, unless err is the context's.
 //
-// H.2-D9: mirrors upstream pending review: a cancelled context counts as not published too, as any other failure does; the recommendation returns the context's error instead.
-func notPublishedAfter(error) (bool, error) {
+// A cancelled or expired context is returned as the error, which errors.Is finds, so that a cancelled pruning stops rather than reporting as unpublished what it never checked (H.2-D9, #63, G.10); upstream has no cancellation, and its catch counts every failure as not published.
+func notPublishedAfter(err error) (bool, error) {
+	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		return false, err
+	}
 	return false, nil
 }
 

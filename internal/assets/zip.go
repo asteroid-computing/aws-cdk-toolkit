@@ -4,13 +4,16 @@ import (
 	"archive/zip"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"io/fs"
 	"math/rand/v2"
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"strconv"
+	"syscall"
 	"time"
 )
 
@@ -22,7 +25,8 @@ const dosEpoch = 1<<5 | 1
 // Each regular file is an entry, symbolic links followed, with its name relative to dir, its mode from os.Stat of the file, deflated, and dated 1980-01-01 00:00 with no extended timestamp; directories have no entries, so an empty directory gives the 22-byte empty zip.
 // The bytes are the same on every run and machine, but not those of the CDK CLI's zips, whose deflate is zlib's; their entries are the same.
 //
-// ctx is checked before each file; a cancelled zip removes its temporary file (G.10).
+// ctx is checked before each file (G.10).
+// A zip that fails, whatever the reason, removes its temporary file, which fixes an upstream defect (H.2-D3, #63): upstream's leaves it beside the target, where only cancellation removed it here.
 // debug receives the errors of renames that are retried.
 func zipDirectory(ctx context.Context, dir, out string, debug func(string) error) error {
 	tmp := out + "." + strconv.FormatUint(rand.Uint64(), 36) + "._tmp"
@@ -30,7 +34,7 @@ func zipDirectory(ctx context.Context, dir, out string, debug func(string) error
 	if err == nil {
 		err = moveIntoPlace(ctx, tmp, out, debug)
 	}
-	if err != nil && !keepTempZip(ctx) {
+	if err != nil {
 		os.Remove(tmp)
 	}
 	return err
@@ -39,14 +43,6 @@ func zipDirectory(ctx context.Context, dir, out string, debug func(string) error
 // ZipDirectory zips dir into out as a directory asset is zipped, for tools such as `./walle compare assets` that compare the toolkit's zips with the CLI's.
 func ZipDirectory(ctx context.Context, dir, out string) error {
 	return zipDirectory(ctx, dir, out, func(string) error { return nil })
-}
-
-// keepTempZip reports whether a zip that failed, with ctx in its present state, leaves its temporary file.
-//
-// H.2-D3: mirrors upstream pending review: a zip that fails for any reason but cancellation leaves its temporary file beside the target, as upstream's does; cancellation removes it (G.10).
-// The recommendation removes it whatever the failure.
-func keepTempZip(ctx context.Context) bool {
-	return ctx.Err() == nil
 }
 
 // writeZip writes the zip of dir's files to file.
@@ -98,17 +94,26 @@ func addFile(w *zip.Writer, full, name string) error {
 	return err
 }
 
-// zipEntries returns the names of the files under dir, relative to it and with forward slashes, in the order upstream's fast-glob lists them for globSync("**", {dot, onlyFiles, followSymbolicLinks}).
-//
-// H.2-D3: mirrors upstream pending review: the order is fast-glob's, as read from @nodelib/fs.walk's synchronous reader and libuv's scandir: directory by directory, breadth first, each directory's entries in byte order of their names, so that a/z comes after b, and the entries are not sorted as a whole.
-// The recommendation sorts them by name.
-//
-// Dotfiles are included, and symbolic links are followed; a link that can't be followed, broken or one link too many in a cycle, is left out, as fast-glob, which doesn't throw on broken links, leaves it out, so a cycle is zipped as deep as the system resolves links (H.2-D3, mirrored pending review, where the recommendation fails, naming the link).
+// zipEntries returns the names of the files under dir, relative to it and with forward slashes, sorted by name, byte by byte, the entries of upstream's fast-glob for globSync("**", {dot, onlyFiles, followSymbolicLinks}).
+// Dotfiles are included, and symbolic links are followed; a link that can't be followed, such as a broken one, is left out, as fast-glob, which doesn't throw on broken links, leaves it out, unless it makes a cycle.
 // A directory that doesn't exist is read as empty, as fast-glob suppresses ENOENT.
+//
+// The entries are sorted, and a symbolic-link cycle fails, naming the link, which departs from upstream (H.2-D3, #63): upstream's zip takes fast-glob's order, as read from @nodelib/fs.walk's synchronous reader and libuv's scandir, directory by directory, breadth first, so that a/z comes after b, though its comment says the order is sorted; and it follows a cycle as deep as the system resolves links, zipping the files again at every level, and leaves out the link it then can't follow.
+// A link makes a cycle when it leads to a directory that holds it, or to a chain of links the system refuses to resolve.
 func zipEntries(dir string) ([]string, error) {
-	type queued struct{ path, rel string }
+	type queued struct {
+		path, rel string
+		ancestors []fs.FileInfo // the directory and those that hold it, up to dir
+	}
+	root, err := os.Stat(dir)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
 	var names []string
-	queue := []queued{{dir, ""}}
+	queue := []queued{{dir, "", []fs.FileInfo{root}}}
 	for len(queue) > 0 {
 		d := queue[0]
 		queue = queue[1:]
@@ -123,10 +128,17 @@ func zipEntries(dir string) ([]string, error) {
 			full := filepath.Join(d.path, e.Name())
 			rel := path.Join(d.rel, e.Name())
 			mode := e.Type()
+			var info fs.FileInfo
 			if mode&fs.ModeSymlink != 0 {
-				info, err := os.Stat(full)
+				info, err = os.Stat(full)
+				if errors.Is(err, syscall.ELOOP) {
+					return nil, fmt.Errorf("symbolic link %s makes a cycle: %w", full, err)
+				}
 				if err != nil {
 					continue
+				}
+				if info.IsDir() && slices.ContainsFunc(d.ancestors, func(a fs.FileInfo) bool { return os.SameFile(a, info) }) {
+					return nil, fmt.Errorf("symbolic link %s makes a cycle: it leads to a directory that holds it", full)
 				}
 				mode = info.Mode().Type()
 			}
@@ -134,10 +146,16 @@ func zipEntries(dir string) ([]string, error) {
 			case mode.IsRegular():
 				names = append(names, rel)
 			case mode.IsDir():
-				queue = append(queue, queued{full, rel})
+				if info == nil {
+					if info, err = e.Info(); err != nil {
+						return nil, err
+					}
+				}
+				queue = append(queue, queued{full, rel, append(slices.Clip(d.ancestors), info)})
 			}
 		}
 	}
+	slices.Sort(names)
 	return names, nil
 }
 

@@ -17,7 +17,7 @@ import (
 	"time"
 )
 
-// The tests of upstream's zip.test.ts and archive.test.ts, and of the behaviours H.2-D3 mirrors.
+// The tests of upstream's zip.test.ts and archive.test.ts, and of H.2-D3's rules and fixes.
 
 var update = flag.Bool("update", false, "rewrite the golden zip")
 
@@ -148,7 +148,7 @@ func TestZipFollowsSymlinks(t *testing.T) {
 	symlink(t, filepath.Join(outside, "target.txt"), filepath.Join(dir, "data", "link.txt"))
 	symlink(t, filepath.Join(outside, "linked"), filepath.Join(dir, "data", "linked"))
 	_, files := zipOf(t, filepath.Join(dir, "data"))
-	if got, want := names(files), []string{"link.txt", "one.txt", "linked/two.txt"}; !slices.Equal(got, want) {
+	if got, want := names(files), []string{"link.txt", "linked/two.txt", "one.txt"}; !slices.Equal(got, want) {
 		t.Fatalf("entries = %q, want %q", got, want)
 	}
 	if got := content(t, files[0]); got != "target-content" {
@@ -164,23 +164,50 @@ func TestZipSkipsBrokenSymlinks(t *testing.T) {
 	}
 }
 
-// TestZipOrder pins H.2-D3's mirrored order: fast-glob's, breadth first, each directory's entries in byte order.
+// TestZipOrder pins H.2-D3's fix: the entries are sorted by name, byte by byte, where upstream's are in fast-glob's order, breadth first, each directory's entries in byte order: ".dot", "Z", "b", "c", "a/z", "a/b/y".
 func TestZipOrder(t *testing.T) {
 	dir := tree(t, map[string]string{"b": "b", "a/z": "z", "c": "c", "a/b/y": "y", "Z": "Z", ".dot": "dot"})
 	_, files := zipOf(t, dir)
-	if got, want := names(files), []string{".dot", "Z", "b", "c", "a/z", "a/b/y"}; !slices.Equal(got, want) {
-		t.Errorf("entries = %q, want %q, fast-glob's order (H.2-D3)", got, want)
+	if got, want := names(files), []string{".dot", "Z", "a/b/y", "a/z", "b", "c"}; !slices.Equal(got, want) {
+		t.Errorf("entries = %q, want %q, sorted (H.2-D3)", got, want)
 	}
 }
 
-// TestZipSymlinkCycle pins H.2-D3's mirrored handling of a cycle: followed until the system refuses to resolve the path, then left out, as fast-glob does, rather than failing.
+// TestZipSymlinkCycle pins H.2-D3's fix: a symbolic link that makes a cycle fails the zip, naming the link, and leaves no temporary file, where upstream follows the cycle until the system refuses to resolve the path, zipping a.txt, loop/a.txt, loop/loop/a.txt and so on, then leaves the link out.
 func TestZipSymlinkCycle(t *testing.T) {
-	dir := tree(t, map[string]string{"a.txt": "a"})
-	symlink(t, ".", filepath.Join(dir, "loop"))
-	_, files := zipOf(t, dir)
-	got := names(files)
-	if len(got) < 3 || got[0] != "a.txt" || got[1] != "loop/a.txt" || got[2] != "loop/loop/a.txt" {
-		t.Errorf("entries = %q, want a.txt, loop/a.txt, loop/loop/a.txt and so on (H.2-D3)", got)
+	for name, link := range map[string]func(t *testing.T, dir string){
+		"a link to the directory that holds it": func(t *testing.T, dir string) {
+			symlink(t, ".", filepath.Join(dir, "sub", "loop"))
+		},
+		"a link to a directory further up": func(t *testing.T, dir string) {
+			symlink(t, "..", filepath.Join(dir, "sub", "loop"))
+		},
+		"a chain of links that never ends": func(t *testing.T, dir string) {
+			symlink(t, "loop2", filepath.Join(dir, "sub", "loop"))
+			symlink(t, "loop", filepath.Join(dir, "sub", "loop2"))
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir := tree(t, map[string]string{"a.txt": "a", "sub/b.txt": "b"})
+			link(t, dir)
+			outDir := t.TempDir()
+			err := zipDirectory(t.Context(), dir, filepath.Join(outDir, "out.zip"), noDebug)
+			if err == nil || !strings.HasPrefix(err.Error(), "symbolic link "+filepath.Join(dir, "sub", "loop")+" makes a cycle") {
+				t.Errorf("error = %v, want the cycle, naming the link", err)
+			}
+			if left := tmpFiles(t, outDir); len(left) != 0 {
+				t.Errorf("files left = %q, want none", left)
+			}
+		})
+	}
+}
+
+// A link to a directory beside it, not one that holds it, is no cycle, and is zipped under each name, as upstream's is.
+func TestZipSymlinkToSibling(t *testing.T) {
+	dir := tree(t, map[string]string{"a/x.txt": "x"})
+	symlink(t, "a", filepath.Join(dir, "b"))
+	if _, files := zipOf(t, dir); !slices.Equal(names(files), []string{"a/x.txt", "b/x.txt"}) {
+		t.Errorf("entries = %q, want a/x.txt and b/x.txt", names(files))
 	}
 }
 
@@ -249,8 +276,8 @@ func TestZipDebugFailureStops(t *testing.T) {
 	}
 }
 
-// TestZipKeepsTempOnFailure pins H.2-D3's mirrored behaviour: a zip that fails for any reason but cancellation leaves its temporary file, as upstream's does.
-func TestZipKeepsTempOnFailure(t *testing.T) {
+// TestZipRemovesTempOnFailure pins H.2-D3's fix: a zip that fails for any reason removes its temporary file, where upstream's leaves it beside the target unless the failure is a cancellation.
+func TestZipRemovesTempOnFailure(t *testing.T) {
 	dir := tree(t, map[string]string{"a.txt": "a"})
 	outDir := t.TempDir()
 	diskFull := errors.New("disk full")
@@ -258,8 +285,8 @@ func TestZipKeepsTempOnFailure(t *testing.T) {
 	if err := zipDirectory(t.Context(), dir, filepath.Join(outDir, "out.zip"), noDebug); err != diskFull {
 		t.Errorf("error = %v, want the rename's", err)
 	}
-	if left := tmpFiles(t, outDir); len(left) != 1 {
-		t.Errorf("files left = %q, want the temporary file, as upstream leaves it (H.2-D3)", left)
+	if left := tmpFiles(t, outDir); len(left) != 0 {
+		t.Errorf("files left = %q, want none, where upstream leaves the temporary file (H.2-D3)", left)
 	}
 }
 
