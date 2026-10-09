@@ -3,10 +3,10 @@
 // Its functions read templates as upstream's read the objects JSON.parse returns, and the templates they return are copies, so the deployed template they start from is never changed, as upstream copies it with JSON.parse(JSON.stringify(...)); members keep their order.
 // The deployments themselves are toolkit's, through deploy's steps (M.5-D2).
 //
-// Two of upstream's behaviours are mirrored while their decisions wait for review:
+// It fixes upstream defects, as the owner approved (#97):
 //
-//   - a construct path names the resources below it, not one at the path itself, and paths that overlap list a resource once for each (M.5-D6); see [Match];
-//   - a resolved value written into an Fn::Sub string is read as a JavaScript replacement pattern, so "$&", "$$", "$`" and "$'" in it are substituted, as String.prototype.replace substitutes them (M.5-D5); see [DecoupleTemplate].
+//   - a construct path names the resource at the path itself as well as those below it, and each resource is listed once, where upstream names only those below it, and paths that overlap list a resource once for each (M.5-D6); see [Match];
+//   - a resolved value written into an Fn::Sub string is written as it is, where upstream's String.prototype.replace reads it as a replacement pattern, so "$&", "$$", "$`" and "$'" in it are substituted (M.5-D5); see [DecoupleTemplate].
 //
 // An attribute named by anything but a string, such as Fn::GetAtt's dynamic form, isn't resolved, where upstream would write it into an output's key as JavaScript converts it to a string.
 package orphan
@@ -73,10 +73,11 @@ type Resource struct {
 	ConstructPath string
 }
 
-// Match returns the resources of s under the construct paths, those whose aws:cdk:logicalId metadata the deployed template has, in the order of the paths and then of the metadata: upstream's makePlan.
+// Match returns the resources of s at or under the construct paths, those whose aws:cdk:logicalId metadata the deployed template has, each logical ID once, in the order of its first match, by path and then by metadata: upstream's makePlan.
+// A metadata path matches a construct path when it is "/<hierarchical ID>/<construct path>" or starts with that and "/", so that "Stack/Table" doesn't match "Stack/Table2".
 // It fails with a [cdkerr.KindToolkit] error with Code "OrphanNoResources" when there are none.
 //
-// M.5-D6: mirrors upstream pending review: a metadata path matches only when it starts with "/<hierarchical ID>/<construct path>/", with the trailing slash, so a resource at the path given, such as an L1 construct's or an L2's ".../Resource" named in full, matches nothing; and each path's matches are listed in turn, so that overlapping paths, such as "Stack/Table" and "Stack/Table/Resource", list a resource twice; the fix matches the path itself too and lists each logical ID once.
+// A path matches itself, and each logical ID is listed once, which fixes upstream defects (M.5-D6, #97): upstream matches only a metadata path that starts with "/<hierarchical ID>/<construct path>/", with the trailing slash, so a resource at the path given, such as an L1 construct's or an L2's ".../Resource" named in full, matches nothing and fails with OrphanNoResources; and it lists each path's matches in turn, so that overlapping paths, such as "Stack/Table" and "Stack/Table/Resource", list a resource twice.
 func Match(s *cloudassembly.Stack, deployed *cfntemplate.Object, constructPaths []string) ([]Resource, error) {
 	resources, _ := member(deployed, "Resources").(*cfntemplate.Object)
 	var paths []string
@@ -97,13 +98,15 @@ func Match(s *cloudassembly.Stack, deployed *cfntemplate.Object, constructPaths 
 		}
 	}
 	var matched []Resource
+	listed := map[string]bool{}
 	for _, constructPath := range constructPaths {
-		prefix := "/" + s.HierarchicalID() + "/" + constructPath + "/"
+		own := "/" + s.HierarchicalID() + "/" + constructPath
 		for _, path := range paths {
 			id := logicalIDs[path]
-			if !strings.HasPrefix(path, prefix) || !truthy(member(resources, id)) {
+			if (path != own && !strings.HasPrefix(path, own+"/")) || listed[id] || !truthy(member(resources, id)) {
 				continue
 			}
+			listed[id] = true
 			r, _ := member(resources, id).(*cfntemplate.Object)
 			t, ok := member(r, "Type").(string)
 			if !ok {
@@ -328,55 +331,22 @@ func replaceInSub(sub any, logicalID string, v Values) (any, bool, error) {
 	return nil, false, nil
 }
 
-// replaceSubString replaces "${LogicalId.Attr}", for each attribute resolved, and then "${LogicalId}" in an Fn::Sub string, with upstream's patterns, which are regular expressions with the logical ID and the attribute's name unescaped.
+// replaceSubString replaces "${LogicalId.Attr}", for each attribute resolved, and then "${LogicalId}" in an Fn::Sub string, with upstream's patterns, which are regular expressions with the logical ID and the attribute's name unescaped, whose syntax Go's regexp reads as JavaScript's does.
+//
+// Each value is written as it is, which fixes an upstream defect (M.5-D5, #97): upstream's String.prototype.replace reads the value as a replacement pattern, ECMAScript's GetSubstitution, so "$$" is written "$", "$&" the match, "$`" the text before it and "$'" the text after it, and a physical ID or attribute value containing one is written altered.
 func replaceSubString(s, logicalID string, v Values) (string, error) {
 	for _, a := range v.Attrs {
 		re, err := regexp.Compile(`\$\{` + logicalID + `\.` + a.Name + `\}`)
 		if err != nil {
 			return "", fmt.Errorf("replacing references to attribute %s of %s: %w", a.Name, logicalID, err)
 		}
-		s = replaceAll(s, re, a.Value)
+		s = re.ReplaceAllLiteralString(s, a.Value)
 	}
 	re, err := regexp.Compile(`\$\{` + logicalID + `\}`)
 	if err != nil {
 		return "", fmt.Errorf("replacing references to %s: %w", logicalID, err)
 	}
-	return replaceAll(s, re, v.Ref), nil
-}
-
-// replaceAll replaces each match of re in s with replacement as JavaScript's String.prototype.replace does with a global regular expression and no capture groups.
-//
-// M.5-D5: mirrors upstream pending review: replacement is read as a JavaScript replacement pattern, ECMAScript's GetSubstitution, so "$$" is written "$", "$&" the match, "$`" the text before it and "$'" the text after it, and a resolved value containing one is written altered; the fix writes the value as it is, with ReplaceAllLiteralString.
-func replaceAll(s string, re *regexp.Regexp, replacement string) string {
-	var b strings.Builder
-	last := 0
-	for _, m := range re.FindAllStringIndex(s, -1) {
-		b.WriteString(s[last:m[0]])
-		for i := 0; i < len(replacement); i++ {
-			c := replacement[i]
-			if c != '$' || i+1 == len(replacement) {
-				b.WriteByte(c)
-				continue
-			}
-			switch replacement[i+1] {
-			case '$':
-				b.WriteByte('$')
-			case '&':
-				b.WriteString(s[m[0]:m[1]])
-			case '`':
-				b.WriteString(s[:m[0]])
-			case '\'':
-				b.WriteString(s[m[1]:])
-			default:
-				b.WriteByte(c)
-				continue
-			}
-			i++
-		}
-		last = m[1]
-	}
-	b.WriteString(s[last:])
-	return b.String()
+	return re.ReplaceAllLiteralString(s, v.Ref), nil
 }
 
 // removeDependsOn removes the DependsOn entries naming logicalID from t's resources: upstream's removeDependsOn.

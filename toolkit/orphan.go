@@ -63,7 +63,7 @@ type OrphanedResource struct {
 //
 // Every stack is synthesized, and the stack is the one the paths are in, by the longest hierarchical ID that prefixes them.
 // The deployed template is read through the stack's lookup role, or, when that fails, with a warning, through its deploy role for reading (M.5-D8).
-// The resources are those whose construct paths are under the paths given and whose logical IDs the deployed template has; the plan lists them, and CDK_TOOLKIT_I8810 asks to go on, defaulting to yes; a decline fails with a [cdkerr.KindAborted] error with Code "OrphanAborted", before anything changes.
+// The resources are those whose construct paths are at or under the paths given and whose logical IDs the deployed template has, each once, where upstream's are only those under them, listed once for each path (M.5-D6); the plan lists them, and CDK_TOOLKIT_I8810 asks to go on, defaulting to yes; a decline fails with a [cdkerr.KindAborted] error with Code "OrphanAborted", before anything changes.
 // A stack whose creation failed is refused before the plan is shown, with a [cdkerr.KindToolkit] error with no Code, since there is nothing to orphan, where upstream deletes it and creates it afresh (M.5-D4).
 //
 // Then, as upstream's ResourceOrphaner executes the plan:
@@ -73,7 +73,7 @@ type OrphanedResource struct {
 //  3. that template is deployed without the resources, which CloudFormation then leaves where they are.
 //
 // Nothing is removed until step 2 has set Retain and succeeded, and no step starts once one has failed.
-// Each step is a deployment as [Toolkit.Deploy] makes it through a change set (M.5-D2), named cdk-orphan-step<n>-<operation ID>, forced, with rollback, with the stack's execution role or opts.RoleARN, and with no CDK_TOOLKIT_I5060, which CDK_TOOLKIT_I8810 covers.
+// Each step is a deployment as [Toolkit.Deploy] makes it through a change set (M.5-D2), named cdk-orphan-step<n>-<operation ID>, forced, with rollback, with the stack's execution role or opts.RoleARN, with the parameters the template it deploys declares, each keeping its deployed value, where upstream's are the app's template's (M.5-D3), and with no CDK_TOOLKIT_I5060, which CDK_TOOLKIT_I8810 covers.
 // A step's error is "orphan step <n>: " and its cause, which errors.As finds, such as a deployment's; a step that didn't deploy, as for a stack paused in a failed state, fails with Code "OrphanDeployFailed", and a step 3 that changed nothing with Code "OrphanNoOp".
 //
 // The result carries the import mapping, from the template summary of the stack's template, which is published first (M.5-D8); a failure to read it is a warning and an empty mapping.
@@ -103,10 +103,6 @@ func (t *Toolkit) Orphan(ctx context.Context, src Source, opts OrphanOptions) (*
 		return nil, err
 	}
 	s := selection.Stacks[slices.Index(ids, stackID)]
-	local, err := cfntemplate.ReadTemplateFile(s.TemplatePath())
-	if err != nil {
-		return nil, &cdkerr.Error{Kind: cdkerr.KindAssembly, Msg: "reading the template of stack " + s.DisplayName, Err: err}
-	}
 	p, err := sv.aws(ctx)
 	if err != nil {
 		return nil, err
@@ -115,7 +111,7 @@ func (t *Toolkit) Orphan(ctx context.Context, src Source, opts OrphanOptions) (*
 	registry := bootstrap.NewRegistry(t.toolkitStackName, io)
 	access := awsauth.NewAccess(p, io, registry)
 	d := &deployment{t: t, sv: sv, a: a.Assembly, opts: DeployOptions{RoleARN: opts.RoleARN}, stacks: []*cloudassembly.Stack{s}, access: access, registry: registry, steps: newAssetSteps(io, access, registry)}
-	o := &orphaning{d: d, s: s, local: local}
+	o := &orphaning{d: d, s: s}
 
 	stack, deployed, err := d.readCurrentTemplate(ctx, s)
 	if err != nil {
@@ -182,9 +178,8 @@ func (t *Toolkit) Orphan(ctx context.Context, src Source, opts OrphanOptions) (*
 
 // orphaning is the execution of one orphan action's plan: upstream's ResourceOrphaner.execute.
 type orphaning struct {
-	d     *deployment
-	s     *cloudassembly.Stack
-	local *cfntemplate.Object // the artifact's template
+	d *deployment
+	s *cloudassembly.Stack
 }
 
 // execute runs the plan's three steps for the resources logicalIDs names, from the deployed template, and returns the import mapping.
@@ -349,7 +344,7 @@ func (o *orphaning) deployStep(ctx context.Context, template *cfntemplate.Object
 	if err != nil {
 		return nil, err
 	}
-	params, err := stepParameters(o.local, s.StackName, deployed.Parameters())
+	params, err := stepParameters(template, s.StackName, deployed.Parameters())
 	if err != nil {
 		return nil, err
 	}
@@ -395,11 +390,11 @@ func refuseFailedCreation(stack *cfnstack.Stack) error {
 	return nil
 }
 
-// stepParameters returns the parameters a step sends, each keeping its deployed value.
+// stepParameters returns the parameters a step that deploys template sends: those template declares, each keeping its deployed value.
 //
-// M.5-D3: mirrors upstream pending review: they are those the artifact's template declares, while the step deploys the deployed template, as upstream's deployStack builds them from the stack artifact's template and the body from the override, so a parameter only the deployed template declares is left out and takes its default, updating what reads it, and one only the artifact's declares fails the step, with Code "MissingParameters" before the change set when it has no default, or at CloudFormation's rejection of the change set when it has; the fix builds them from the template the step deploys.
-func stepParameters(local *cfntemplate.Object, stackName string, deployed map[string]string) (deploy.ParameterValues, error) {
-	return deploy.StackParameters{}.Resolve(deploy.NewTemplateParameters(local), stackName, nil, deployed)
+// They come from the template the step deploys, which fixes an upstream defect (M.5-D3, #97): upstream's deployStack builds them from the stack artifact's template and the body from the override, the deployed template, so a parameter only the deployed template declares is left out and takes its default, updating what reads it, and one only the artifact's declares fails the step, with Code "MissingParameters" before the change set when it has no default, or at CloudFormation's rejection of the change set when it has.
+func stepParameters(template *cfntemplate.Object, stackName string, deployed map[string]string) (deploy.ParameterValues, error) {
+	return deploy.StackParameters{}.Resolve(deploy.NewTemplateParameters(template), stackName, nil, deployed)
 }
 
 // readCurrentTemplate returns the stack s deploys, as it is looked up, and its deployed template, empty when the stack doesn't exist, read through its lookup role, or through its deploy role when that fails, with a warning: upstream's Deployments.readCurrentTemplate (M.5-D8).

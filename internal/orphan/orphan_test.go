@@ -4,7 +4,6 @@ import (
 	"encoding/json/jsontext"
 	"errors"
 	"math"
-	"regexp"
 	"slices"
 	"testing"
 
@@ -180,21 +179,32 @@ func TestMatch(t *testing.T) {
 	})
 }
 
-// M.5-D6: these pin upstream's behaviour, which is mirrored pending review.
-func TestMatchMirrorsUpstreamPendingReview(t *testing.T) {
+// TestMatchFixes pins M.5-D6's fixes: a resource at exactly the path given matches, where upstream's fails with OrphanNoResources; and overlapping paths list each resource once, in the order of its first match, where upstream's list MyTable, MyTableReplica, MyTableReplica.
+func TestMatchFixes(t *testing.T) {
 	deployed := parse(t, deployedTemplate)
-	t.Run("a resource at exactly the path given matches nothing", func(t *testing.T) {
-		_, err := Match(testStack(), deployed, []string{"MyTable/Resource"})
-		wantCode(t, err, "OrphanNoResources", "No resources found under construct path 'MyTable/Resource' in stack 'TestStack'")
-	})
-	t.Run("overlapping paths list a resource twice", func(t *testing.T) {
-		got, err := Match(testStack(), deployed, []string{"MyTable", "MyTable/Replicaeu-north-1"})
-		var ids []string
-		for _, r := range got {
-			ids = append(ids, r.LogicalID)
+	ids := func(rs []Resource) []string {
+		var out []string
+		for _, r := range rs {
+			out = append(out, r.LogicalID)
 		}
-		if err != nil || !slices.Equal(ids, []string{"MyTable", "MyTableReplica", "MyTableReplica"}) {
-			t.Errorf("Match() = %q, %v; want MyTableReplica twice", ids, err)
+		return out
+	}
+	t.Run("a resource at exactly the path given matches", func(t *testing.T) {
+		got, err := Match(testStack(), deployed, []string{"MyTable/Resource"})
+		if err != nil || !slices.Equal(ids(got), []string{"MyTable"}) || got[0].ConstructPath != "/TestStack/MyTable/Resource" {
+			t.Errorf("Match() = %+v, %v; want MyTable at /TestStack/MyTable/Resource", got, err)
+		}
+	})
+	t.Run("overlapping paths list a resource once", func(t *testing.T) {
+		got, err := Match(testStack(), deployed, []string{"MyTable", "MyTable/Replicaeu-north-1"})
+		if err != nil || !slices.Equal(ids(got), []string{"MyTable", "MyTableReplica"}) {
+			t.Errorf("Match() = %q, %v; want MyTable and MyTableReplica, once each", ids(got), err)
+		}
+	})
+	t.Run("in the order of the first match", func(t *testing.T) {
+		got, err := Match(testStack(), deployed, []string{"MyTable/Replicaeu-north-1", "MyTable"})
+		if err != nil || !slices.Equal(ids(got), []string{"MyTableReplica", "MyTable"}) {
+			t.Errorf("Match() = %q, %v; want MyTableReplica, then MyTable", ids(got), err)
 		}
 	})
 }
@@ -369,9 +379,9 @@ func TestClone(t *testing.T) {
 	}
 }
 
-// M.5-D5: these pin upstream's behaviour, which is mirrored pending review.
-func TestReplaceAllMirrorsUpstreamPendingReview(t *testing.T) {
-	for _, tt := range []struct{ replacement, want string }{
+// TestReplaceSubStringLiteral pins M.5-D5's fix: a resolved value is written into an Fn::Sub string as it is, where upstream's reads it as a JavaScript replacement pattern, as the upstream column shows for "a-${T}-b-${T}-c".
+func TestReplaceSubStringLiteral(t *testing.T) {
+	for _, tt := range []struct{ value, upstream string }{
 		{"plain", "a-plain-b-plain-c"},
 		{"x$&y", "a-x${T}y-b-x${T}y-c"},
 		{"x$$y", "a-x$y-b-x$y-c"},
@@ -379,13 +389,18 @@ func TestReplaceAllMirrorsUpstreamPendingReview(t *testing.T) {
 		{"x$'y", "a-x-b-${T}-cy-b-x-cy-c"},
 		{"x$1y$<z$", "a-x$1y$<z$-b-x$1y$<z$-c"},
 	} {
-		if got := replaceAll("a-${T}-b-${T}-c", regexp.MustCompile(`\$\{T\}`), tt.replacement); got != tt.want {
-			t.Errorf("replaceAll(%q) = %q, want %q", tt.replacement, got, tt.want)
+		got, err := replaceSubString("a-${T}-b-${T}-c", "T", Values{Ref: tt.value})
+		if want := "a-" + tt.value + "-b-" + tt.value + "-c"; err != nil || got != want {
+			t.Errorf("replaceSubString(%q) = %q, %v; want %q, where upstream writes %q", tt.value, got, err, want, tt.upstream)
 		}
 	}
-	got, err := DecoupleTemplate(parse(t, `{"Resources":{"T":{},"F":{"Properties":{"S":{"Fn::Sub":"id=${T}"},"R":{"Ref":"T"}}}}}`), []string{"T"}, map[string]Values{"T": {Ref: "a$&b"}})
-	if err != nil || at(got, "Resources", "F", "Properties", "S", "Fn::Sub") != "id=a${T}b" || at(got, "Resources", "F", "Properties", "R") != "a$&b" {
-		t.Errorf("F = %s, %v; want the Fn::Sub's value substituted and the Ref's as it is", jsonOf(t, at(got, "Resources", "F")), err)
+	got, err := replaceSubString("${T.Arn}", "T", Values{Attrs: []Attr{{"Arn", "arn:$$&"}}})
+	if err != nil || got != "arn:$$&" {
+		t.Errorf("replaceSubString of an attribute = %q, %v; want arn:$$&, where upstream writes arn:$&", got, err)
+	}
+	got2, err := DecoupleTemplate(parse(t, `{"Resources":{"T":{},"F":{"Properties":{"S":{"Fn::Sub":"id=${T}"},"R":{"Ref":"T"}}}}}`), []string{"T"}, map[string]Values{"T": {Ref: "a$&b"}})
+	if err != nil || at(got2, "Resources", "F", "Properties", "S", "Fn::Sub") != "id=a$&b" || at(got2, "Resources", "F", "Properties", "R") != "a$&b" {
+		t.Errorf("F = %s, %v; want the Fn::Sub's value and the Ref's as they are", jsonOf(t, at(got2, "Resources", "F")), err)
 	}
 }
 

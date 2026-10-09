@@ -1060,15 +1060,6 @@ func TestOrphanFailures(t *testing.T) {
 			t.Errorf("Orphan() = %+v, %v; want step 2's lookup error, before its change set", res, err)
 		}
 	})
-	t.Run("a parameter the app's template declares without a default or a deployed value", func(t *testing.T) {
-		e := newOrphanEnv(t, orphanDeployed)
-		dir := orphanAssembly(t, nil)
-		addParameters(t, dir, "TestStack", map[string]any{"New": map[string]any{"Type": "String"}})
-		res, err := e.orphan(t, dir, OrphanOptions{ConstructPaths: []string{"TestStack/MyTable"}})
-		if ce, ok := errors.AsType[*cdkerr.Error](err); !ok || ce.Code != "MissingParameters" || !strings.HasPrefix(err.Error(), "orphan step 1: ") || res != nil || len(e.steps(t)) != 0 {
-			t.Errorf("Orphan() = %+v, %v; want step 1's MissingParameters, before its change set", res, err)
-		}
-	})
 	t.Run("a step's template too large to pass directly, without a bootstrap stack", func(t *testing.T) {
 		e := newDeployEnv(t)
 		e.m.CreateStackSync(awsfake.StackSetup{Name: "TestStack", TemplateBody: `{"Resources":{"MyTable":{"Type":"AWS::DynamoDB::Table"},"MyFunction":{"Type":"AWS::Lambda::Function","Metadata":{"Padding":"` + strings.Repeat("x", 60*1024) + `"},"Properties":{"T":{"Ref":"MyTable"}}}}}`})
@@ -1136,9 +1127,9 @@ func TestOrphanRefusesFailedCreation(t *testing.T) {
 	}
 }
 
-// Upstream's behaviours that M.5-D3, M.5-D5 and M.5-D6 would fix, which are mirrored pending review: these pin what upstream does.
-func TestOrphanMirrorsUpstreamPendingReview(t *testing.T) {
-	t.Run("M.5-D3: the steps' parameters are the app's template's, so one only the deployed template declares takes its default", func(t *testing.T) {
+// The fixes of upstream's defects M.5-D3, M.5-D5 and M.5-D6, each with what upstream does.
+func TestOrphanFixes(t *testing.T) {
+	t.Run("M.5-D3: the steps' parameters are those of the template each deploys, every one keeping its deployed value", func(t *testing.T) {
 		e := newDeployEnv(t)
 		e.m.CreateStackSync(awsfake.StackSetup{
 			Name:         "TestStack",
@@ -1146,39 +1137,42 @@ func TestOrphanMirrorsUpstreamPendingReview(t *testing.T) {
 			Parameters:   []types.Parameter{{ParameterKey: aws.String("Old"), ParameterValue: aws.String("kept")}, {ParameterKey: aws.String("Shared"), ParameterValue: aws.String("shared")}},
 		})
 		dir := writeAssembly(t, handStack{id: "TestStack", resources: map[string]any{"MyTable": map[string]any{"Type": "AWS::DynamoDB::Table"}}, metadata: logicalIDMetadata("/TestStack/MyTable/Resource", "MyTable")})
-		addParameters(t, dir, "TestStack", map[string]any{"Shared": map[string]any{"Type": "String"}})
+		// Upstream sends the app's parameters: Shared alone, so Old takes its default; and New, which has no default and no deployed value, fails the first step with MissingParameters.
+		addParameters(t, dir, "TestStack", map[string]any{"Shared": map[string]any{"Type": "String"}, "New": map[string]any{"Type": "String"}})
 		if _, err := e.orphan(t, dir, OrphanOptions{ConstructPaths: []string{"TestStack/MyTable"}}); err != nil {
 			t.Fatal(err)
 		}
 		for _, s := range e.steps(t) {
-			awsfake.WantParams(t, s.call, map[string]string{"Parameters.member.1.ParameterKey": "Shared", "Parameters.member.1.UsePreviousValue": "true", "Parameters.member.2.ParameterKey": ""})
+			awsfake.WantParams(t, s.call, map[string]string{"Parameters.member.1.ParameterKey": "Old", "Parameters.member.1.UsePreviousValue": "true", "Parameters.member.2.ParameterKey": "Shared", "Parameters.member.2.UsePreviousValue": "true", "Parameters.member.3.ParameterKey": ""})
 		}
 		st, _ := e.m.Stack("TestStack")
-		if i := slices.IndexFunc(st.Parameters, func(p types.Parameter) bool { return aws.ToString(p.ParameterKey) == "Old" }); i < 0 || aws.ToString(st.Parameters[i].ParameterValue) != "default" {
-			t.Errorf("parameters %+v, want Old at its default", st.Parameters)
+		if i := slices.IndexFunc(st.Parameters, func(p types.Parameter) bool { return aws.ToString(p.ParameterKey) == "Old" }); i < 0 || aws.ToString(st.Parameters[i].ParameterValue) != "kept" {
+			t.Errorf("parameters %+v, want Old kept, where upstream's takes its default", st.Parameters)
 		}
 	})
-	t.Run("M.5-D5: a value with a replacement pattern is substituted in an Fn::Sub", func(t *testing.T) {
+	t.Run("M.5-D5: a value with a replacement pattern is written as it is in an Fn::Sub", func(t *testing.T) {
 		e := newDeployEnv(t)
 		e.m.CreateStackSync(awsfake.StackSetup{Name: "TestStack", TemplateBody: `{"Resources":{"MyTable":{"Type":"AWS::DynamoDB::Table"},"MyFunction":{"Type":"AWS::Lambda::Function","Properties":{"S":{"Fn::Sub":"id=${MyTable}"},"R":{"Ref":"MyTable"}}}}}`, PhysicalIDs: map[string]string{"MyTable": "a$&b"}})
 		if _, err := e.orphanTable(t); err != nil {
 			t.Fatal(err)
 		}
 		props := valueAt(e.step(t, 2).template, "Resources", "MyFunction", "Properties")
-		if valueAt(props, "S", "Fn::Sub") != "id=a${MyTable}b" || valueAt(props, "R") != "a$&b" {
-			t.Errorf("MyFunction's properties = %s, want the Fn::Sub's value substituted", templateJSON(t, props))
+		// Upstream writes the Fn::Sub's as "id=a${MyTable}b", "$&" substituted by the match.
+		if valueAt(props, "S", "Fn::Sub") != "id=a$&b" || valueAt(props, "R") != "a$&b" {
+			t.Errorf("MyFunction's properties = %s, want the value as it is", templateJSON(t, props))
 		}
 	})
-	t.Run("M.5-D6: a resource at the path given isn't matched, and overlapping paths count it twice", func(t *testing.T) {
+	t.Run("M.5-D6: a resource at the path given is matched, and overlapping paths list it once", func(t *testing.T) {
+		// Upstream fails the first with OrphanNoResources before the confirmation, and lists MyTableReplica twice in the second, "Resources to orphan (3):".
 		e := newOrphanEnv(t, orphanDeployed)
-		_, err := e.orphan(t, orphanAssembly(t, nil), OrphanOptions{ConstructPaths: []string{"TestStack/MyTable/Resource"}})
-		if ce, ok := errors.AsType[*cdkerr.Error](err); !ok || ce.Code != "OrphanNoResources" || len(e.rec.Requests()) != 0 {
-			t.Errorf("error = %v, want OrphanNoResources before the confirmation", err)
+		res, err := e.orphan(t, orphanAssembly(t, nil), OrphanOptions{ConstructPaths: []string{"TestStack/MyTable/Resource"}})
+		if err != nil || len(res.Resources) != 1 || res.Resources[0].LogicalID != "MyTable" || !e.hasMessage("", "Resources to orphan (1):") {
+			t.Errorf("Orphan() = %+v, %v; want MyTable", res, err)
 		}
 		e = newOrphanEnv(t, orphanDeployed)
-		res, err := e.orphan(t, orphanAssembly(t, nil), OrphanOptions{ConstructPaths: []string{"TestStack/MyTable", "TestStack/MyTable/Replicaeu-north-1"}})
-		if err != nil || len(res.Resources) != 3 || !e.hasMessage("", "Resources to orphan (3):") {
-			t.Errorf("Orphan() = %+v, %v; want MyTableReplica listed twice", res, err)
+		res, err = e.orphan(t, orphanAssembly(t, nil), OrphanOptions{ConstructPaths: []string{"TestStack/MyTable", "TestStack/MyTable/Replicaeu-north-1"}})
+		if err != nil || len(res.Resources) != 2 || !e.hasMessage("", "Resources to orphan (2):") {
+			t.Errorf("Orphan() = %+v, %v; want MyTable and MyTableReplica, once each", res, err)
 		}
 	})
 }

@@ -217,13 +217,12 @@
 //   - a failed step 3 leaves the resources in the stack, retained and decoupled; running the action again completes it, since its plan finds them, and step 1 finds nothing left to resolve;
 //   - a cancellation stops the action before the next step starts, with the stack as the last finished step left it.
 //
-// It fixes an upstream defect, as the owner approved: a stack whose creation failed, ROLLBACK_COMPLETE or ROLLBACK_FAILED, is refused after the plan, before CDK_TOOLKIT_I8810 and before anything changes, since there is nothing to orphan, where upstream's first step deletes it and creates it afresh from the deployed template, as every deployment does (M.5-D4, #97).
+// It fixes upstream defects, as the owner approved (#97):
 //
-// Three of upstream's behaviours are mirrored while their decisions wait for review:
-//
-//   - each step sends the parameters the app's template declares, keeping their deployed values, while it deploys the deployed template, so a parameter only the deployed template declares takes its default, and one only the app's declares makes CloudFormation reject the change set (M.5-D3);
-//   - a resolved value written into an Fn::Sub string is read as a JavaScript replacement pattern, so "$&", "$$", "$`" and "$'" in it are substituted (M.5-D5);
-//   - a construct path names the resources below it, not one at the path itself, and paths that overlap list a resource once for each (M.5-D6).
+//   - a stack whose creation failed, ROLLBACK_COMPLETE or ROLLBACK_FAILED, is refused after the plan, before CDK_TOOLKIT_I8810 and before anything changes, since there is nothing to orphan, where upstream's first step deletes it and creates it afresh from the deployed template, as every deployment does (M.5-D4);
+//   - each step sends the parameters the template it deploys declares, each keeping its deployed value, where upstream's are those the app's template declares, so a parameter only the deployed template declares takes its default, updating what reads it, and one only the app's declares makes the step fail (M.5-D3);
+//   - a resolved value written into an Fn::Sub string is written as it is, where upstream's is read as a JavaScript replacement pattern, so "$&", "$$", "$`" and "$'" in it are substituted (M.5-D5);
+//   - a construct path names the resource at the path itself as well as those below it, and paths that overlap list each resource once, where upstream's names only those below it, so an L1 construct's path matches nothing, and lists a resource once for each path (M.5-D6).
 //
 // It departs from upstream where Go idiom differs, or where an approved rule applies:
 //
