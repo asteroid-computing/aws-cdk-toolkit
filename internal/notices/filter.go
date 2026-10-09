@@ -15,7 +15,8 @@ import (
 
 // Environment is a bootstrapped environment recorded for the filter: upstream's BootstrappedEnvironment.
 type Environment struct {
-	// Version is the bootstrap version as JavaScript writes the number, such as "21", or "NaN" when it isn't one.
+	// Version is the bootstrap version as JavaScript writes the number, such as "21", or "NaN" when it isn't one, as upstream records it.
+	// The toolkit records only numbers (M.7-D10), but the filter still warns about one that isn't, as upstream's does.
 	Version string
 
 	Environment cloudassembly.Environment

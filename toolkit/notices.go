@@ -137,20 +137,18 @@ func (n *Notices) AddBootstrappedEnvironment(e BootstrappedEnvironment) {
 	n.add(notices.Environment{Version: strconv.Itoa(e.Version), Environment: e.Environment})
 }
 
-// M.7-D10: mirrors upstream pending review: upstream records every bootstrap version its check reads, even one that isn't a number, which it holds as NaN; its filter then warns that it can't coerce 'NaN' into semver and skips that environment.
-// So a version that isn't a number (ok false, as the bootstrap package reads a toolkit stack's BootstrapVersion output) is recorded as "NaN" here too, and the filter warns about it.
+// recordBootstrapVersion records env's bootstrap version, which a toolkit's version check read, when it is a number (ok true, as the bootstrap package reads a toolkit stack's BootstrapVersion output).
 // It does nothing when n is nil, as upstream's check records nothing before Notices.create has been called.
+//
+// M.7-D10: a version that isn't a number isn't recorded, a divergence the owner approved (#99): upstream records it, holding it as NaN, and its filter then warns "While filtering notices, could not coerce bootstrap version 'NaN' into semver" and skips that environment.
+// The environment gets no bootstrap component either way; only the warning is never shown.
 //
 // This is the seam for K.3 (#175): the bootstrap registry's recording callback, called before its version check fails, is bound to it.
 func (n *Notices) recordBootstrapVersion(env cloudassembly.Environment, version int, ok bool) {
-	if n == nil {
+	if n == nil || !ok {
 		return
 	}
-	v := "NaN"
-	if ok {
-		v = strconv.Itoa(version)
-	}
-	n.add(notices.Environment{Version: v, Environment: env})
+	n.add(notices.Environment{Version: strconv.Itoa(version), Environment: env})
 }
 
 // add records an environment once per version, account, region and name, in the order first recorded, as upstream's map keyed by them does.

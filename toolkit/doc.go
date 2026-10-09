@@ -71,6 +71,8 @@
 //   - "language:<Language>", when Language is set;
 //   - "bootstrap", once for each environment recorded, at its bootstrap version.
 //
+// A bootstrap version that isn't a number isn't recorded, where upstream records it as NaN, and its filter then warns "While filtering notices, could not coerce bootstrap version 'NaN' into semver" and skips it; the environment matches no bootstrap notice either way, and the owner approved leaving out the warning (M.7-D10, #99).
+//
 // The caller supplies what upstream reads from its process, because the library never reads process globals (M.7-D5):
 //
 //   - CLIVersion stands in for the CLI's own version, which upstream's caller supplies too (M.7-D3).

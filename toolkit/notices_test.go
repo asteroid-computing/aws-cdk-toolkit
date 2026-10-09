@@ -525,13 +525,17 @@ func TestToolkitRecordsBootstrapVersions(t *testing.T) {
 	tk.notices.recordBootstrapVersion(cloudassembly.MakeEnvironment("123456789012", "us-east-1"), 21, true)
 }
 
-// M.7-D10: a version that isn't a number is recorded as NaN, and the filter warns about it and skips it, as upstream's does.
+// M.7-D10: a version that isn't a number isn't recorded, so the filter has nothing to warn about.
+// Upstream records it as NaN, and its filter warns that it can't coerce 'NaN' into semver and skips it; internal/notices' TestFilterInvalidBootstrapVersion keeps that warning, which the filter still gives for such a version.
 func TestRecordBootstrapVersionNaN(t *testing.T) {
 	r := &toolkittest.Recorder{}
 	n := refreshed(t, r, "1.0.0", nil, basicBootstrapNotice)
 	env := cloudassembly.MakeEnvironment("123456789012", "us-east-1")
 	n.recordBootstrapVersion(env, 21, false)
 	n.recordBootstrapVersion(env, 0, false)
+	if len(n.environments) != 0 {
+		t.Errorf("environments = %+v, want none recorded", n.environments)
+	}
 	display(t, n, NoticesDisplayOptions{})
 	if got := countCode(r, iohost.ToolkitI0101.ID); got != 0 {
 		t.Errorf("%d notices shown, want none", got)
@@ -542,8 +546,8 @@ func TestRecordBootstrapVersionNaN(t *testing.T) {
 			warnings = append(warnings, m.Text)
 		}
 	}
-	if want := []string{"While filtering notices, could not coerce bootstrap version 'NaN' into semver"}; !reflect.DeepEqual(warnings, want) {
-		t.Errorf("warnings = %q, want %q: NaN recorded once", warnings, want)
+	if len(warnings) != 0 {
+		t.Errorf("warnings = %q, want none", warnings)
 	}
 
 	// A number is recorded as it is.
