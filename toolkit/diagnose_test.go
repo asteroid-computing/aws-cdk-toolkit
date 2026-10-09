@@ -328,34 +328,34 @@ func (e *diagnoseEnv) failDescribeEvents() {
 	e.f.OnError("DescribeEvents", http.StatusBadRequest, "<ErrorResponse><Error><Type>Sender</Type><Code>AccessDenied</Code><Message>not authorized</Message></Error><RequestId>1</RequestId></ErrorResponse>")
 }
 
-func TestDiagnoseToolkitStackName(t *testing.T) {
-	if got := diagnoseToolkitStackName(DiagnoseOptions{}); got != "CDKToolkit" {
-		t.Errorf("diagnoseToolkitStackName() = %q, want CDKToolkit, as upstream's DEFAULT_TOOLKIT_STACK_NAME (M.9-D3)", got)
-	}
-	if got := diagnoseToolkitStackName(DiagnoseOptions{ToolkitStackName: "MyToolkit"}); got != "MyToolkit" {
-		t.Errorf("diagnoseToolkitStackName() = %q, want the option's MyToolkit", got)
-	}
-}
-
+// A toolkit with no ToolkitStackName reads CDKToolkit's version, as upstream's diagnose does without its toolkitStackName option.
 func TestDiagnoseReadsTheDefaultToolkitStack(t *testing.T) {
-	testDiagnoseReadsToolkitStack(t, DiagnoseOptions{}, "21")
+	testDiagnoseReadsToolkitStack(t, "", "21")
 }
 
-func TestDiagnoseReadsTheNamedToolkitStack(t *testing.T) {
-	testDiagnoseReadsToolkitStack(t, DiagnoseOptions{ToolkitStackName: "MyToolkit"}, "35")
+// A toolkit made with ToolkitStackName reads that stack's version, as deploy, rollback, bootstrap and destroy do (M.9-D3).
+// Upstream's diagnose would read CDKToolkit's 21 here, since it ignores the toolkit's toolkitStackName and falls back to DEFAULT_TOOLKIT_STACK_NAME when the action's own option isn't given.
+func TestDiagnoseReadsTheToolkitsToolkitStack(t *testing.T) {
+	testDiagnoseReadsToolkitStack(t, "MyToolkit", "35")
 }
 
-// testDiagnoseReadsToolkitStack diagnoses a stack whose change set failed, with DescribeEvents denied, beside CDKToolkit at version 21 and MyToolkit at version 35, and checks that the warning names the version want.
-func testDiagnoseReadsToolkitStack(t *testing.T, opts DiagnoseOptions, want string) {
+// testDiagnoseReadsToolkitStack diagnoses, with a toolkit made with toolkitStackName as its ToolkitStackName, a stack whose change set failed, with DescribeEvents denied, beside CDKToolkit at version 21 and MyToolkit at version 35, and checks that the warning names the version want.
+func testDiagnoseReadsToolkitStack(t *testing.T, toolkitStackName, want string) {
 	t.Helper()
 	e := newDiagnoseEnv(t)
+	cfg := e.f.ConfigFor("eu-west-3")
+	tk, err := New(Options{Host: e.rec, AWS: AWSOptions{Config: &cfg}, ToolkitStackName: toolkitStackName})
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.tk = tk
 	e.m.CreateStackSync(awsfake.StackSetup{Name: "CDKToolkit", Outputs: []types.Output{{OutputKey: aws.String("BootstrapVersion"), OutputValue: aws.String("21")}}})
 	e.m.CreateStackSync(awsfake.StackSetup{Name: "MyToolkit", Outputs: []types.Output{{OutputKey: aws.String("BootstrapVersion"), OutputValue: aws.String("35")}}})
 	e.healthy("Changed")
 	e.m.CreateChangeSetSync(awsfake.ChangeSetSetup{StackName: "Changed", Name: "cdk-deploy-change-set", Status: "FAILED", StatusReason: "Template error"})
 	e.failDescribeEvents()
 
-	res, err := e.tk.Diagnose(t.Context(), diagnoseSource(t, []string{"Changed"}), opts)
+	res, err := e.tk.Diagnose(t.Context(), diagnoseSource(t, []string{"Changed"}), DiagnoseOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}

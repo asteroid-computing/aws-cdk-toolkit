@@ -18,7 +18,7 @@ import (
 	"github.com/asteroid-computing/aws-cdk-toolkit/iohost"
 )
 
-// DiagnoseOptions are the options for [Toolkit.Diagnose]: upstream's DiagnoseOptions.
+// DiagnoseOptions are the options for [Toolkit.Diagnose]: upstream's DiagnoseOptions, without toolkitStackName, since the bootstrap stack is the toolkit's [Options.ToolkitStackName] (M.9-D3).
 // The zero value is upstream's default.
 type DiagnoseOptions struct {
 	// Stacks selects the stacks to diagnose; the zero Selector selects every stack, those in nested assemblies included.
@@ -27,9 +27,6 @@ type DiagnoseOptions struct {
 
 	// Concurrency is how many stacks are diagnosed at once; zero means 10, and a negative value is refused (M.9-D4, M.9-D5).
 	Concurrency int
-
-	// ToolkitStackName is the name of the bootstrap stack whose version a diagnosis reads, for its warning when DescribeEvents is denied; empty means CDKToolkit, as upstream's does, whatever name the toolkit's other actions use (M.9-D3, pending review).
-	ToolkitStackName string
 }
 
 // DiagnoseResult is what [Toolkit.Diagnose] found: upstream's DiagnoseResult.
@@ -72,7 +69,8 @@ func (t *Toolkit) Diagnose(ctx context.Context, src Source, opts DiagnoseOptions
 	if err != nil {
 		return nil, err
 	}
-	registry := bootstrap.NewRegistry(diagnoseToolkitStackName(opts), sv.io)
+	// M.9-D3: the bootstrap stack is the toolkit's, as deploy, rollback, bootstrap and destroy name it, which fixes an upstream defect, as the owner approved (#101): upstream's diagnose names it options.toolkitStackName ?? DEFAULT_TOOLKIT_STACK_NAME, so a toolkit made with another toolkitStackName reads CDKToolkit's version for the warning when DescribeEvents is denied unless each call repeats the name.
+	registry := bootstrap.NewRegistry(t.toolkitStackName, sv.io)
 	access := awsauth.NewAccess(p, sv.io, registry)
 
 	diagnosed := make([]*iohost.DiagnosedStack, len(selection.Stacks))
@@ -117,12 +115,6 @@ func (t *Toolkit) Diagnose(ctx context.Context, src Source, opts DiagnoseOptions
 		errs = append(errs, err)
 	}
 	return res, errors.Join(errs...)
-}
-
-// diagnoseToolkitStackName returns the name of the bootstrap stack whose version a diagnosis reads, for its warning when DescribeEvents is denied: opts.ToolkitStackName, or else the default.
-func diagnoseToolkitStackName(opts DiagnoseOptions) string {
-	// M.9-D3: mirrors upstream pending review: upstream's diagnose names the bootstrap stack options.toolkitStackName ?? DEFAULT_TOOLKIT_STACK_NAME, falling back to CDKToolkit rather than the toolkit's toolkitStackName, which deploy, rollback, bootstrap and destroy use.
-	return cmp.Or(opts.ToolkitStackName, bootstrap.DefaultToolkitStackName)
 }
 
 // diagnoseStack diagnoses one stack and sends the message that reports it: the body of upstream's diagnose callback.

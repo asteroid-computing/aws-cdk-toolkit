@@ -53,5 +53,5 @@
 //   - when a stack's environment can't be accessed, no further stack is started, those started finish, and the stacks diagnosed are returned beside the errors, joined, where upstream rejects with the first error while the other stacks run on and their results are lost; a cancelled context does the same, and a diagnosis that finishes once the context is done is neither sent nor returned (M.9-D7);
 //   - the result's diagnoses keep the error that stopped a diagnosis, beside its message (M.9-D1).
 //
-// The bootstrap stack whose version a diagnosis reads, for its warning when DescribeEvents is denied, is DiagnoseOptions.ToolkitStackName, or CDKToolkit when that is empty, as upstream's is; it doesn't follow a toolkit stack name set for other actions (M.9-D3, pending review).
+// It fixes an upstream defect, as the owner approved: the bootstrap stack whose version a diagnosis reads, for its warning when DescribeEvents is denied, is the toolkit's [Options.ToolkitStackName], as upstream's deploy, rollback, bootstrap and destroy name it, and DiagnoseOptions has no name of its own, where upstream's diagnose ignores the toolkit's toolkitStackName and reads CDKToolkit unless each call repeats the name in its own option (M.9-D3, #101).
 package toolkit
