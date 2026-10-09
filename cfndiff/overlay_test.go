@@ -134,7 +134,7 @@ func policyTemplate(name string) string {
 	return `{"Resources": {"Policy": {"Type": "AWS::IAM::Policy", "Properties": {"PolicyName": "` + name + `", "Roles": [{"Ref": "Role"}], "Tags": [{"Key": "a", "Value": {"Ref": "A"}}, {"Key": "b", "Value": {"Ref": "B"}}]}}}}`
 }
 
-// J.3-D5, mirrored pending review: a property only the change set knows takes a detail's values even when the detail is for an element below it.
+// J.3-D5: a property only the change set knows takes a detail's values only when the detail is for the whole property, and otherwise the contexts', where upstream takes the values of a detail for an element below it.
 func TestDetailBelowPropertyGivesItsValue(t *testing.T) {
 	policyChange := func(details ...types.ResourceChangeDetail) *cloudformation.DescribeChangeSetOutput {
 		return changeSetOf(resourceChange(types.ResourceChange{
@@ -146,41 +146,100 @@ func TestDetailBelowPropertyGivesItsValue(t *testing.T) {
 			AfterContext:      aws.String(`{"Properties":{"PolicyName":"two","Roles":["{{changeSet:KNOWN_AFTER_APPLY}}"],"Tags":[{"Key":"a","Value":"3"},{"Key":"b","Value":"4"}]}}`),
 		}))
 	}
-	t.Run("Roles", func(t *testing.T) {
-		d := diffWithChangeSet(t, policyTemplate("one"), policyTemplate("two"), policyChange(propertyDetail("Roles", types.RequiresRecreationNever, types.EvaluationTypeStatic, withValues("/Properties/Roles/0", "old-role", "{{changeSet:KNOWN_AFTER_APPLY}}"))))
-		p := propertyUpdate(t, getResource(t, d, "Policy"), "Roles")
-		if got := describe(t, p); got != `old="old-role" new="{{changeSet:KNOWN_AFTER_APPLY}}" impact=WILL_UPDATE different=true` {
-			t.Errorf("Roles = %s", got)
-		}
-	})
-	t.Run("two elements", func(t *testing.T) {
-		d := diffWithChangeSet(t, policyTemplate("one"), policyTemplate("two"), policyChange(
+	tests := []struct {
+		name, property string
+		details        []types.ResourceChangeDetail
+		want           string
+	}{
+		// Upstream shows old="old-role" new="{{changeSet:KNOWN_AFTER_APPLY}}", the element's values.
+		{"Roles", "Roles", []types.ResourceChangeDetail{propertyDetail("Roles", types.RequiresRecreationNever, types.EvaluationTypeStatic, withValues("/Properties/Roles/0", "old-role", "{{changeSet:KNOWN_AFTER_APPLY}}"))}, `old=["old-role"] new=["{{changeSet:KNOWN_AFTER_APPLY}}"] impact=WILL_UPDATE different=true`},
+		// Upstream shows old=2 new=4, the last element's values.
+		{"two elements", "Tags", []types.ResourceChangeDetail{
 			propertyDetail("Tags", types.RequiresRecreationNever, types.EvaluationTypeStatic, withValues("/Properties/Tags/0/Value", "1", "3")),
 			propertyDetail("Tags", types.RequiresRecreationNever, types.EvaluationTypeStatic, withValues("/Properties/Tags/1/Value", "2", "4")),
-		))
-		p := propertyUpdate(t, getResource(t, d, "Policy"), "Tags")
-		if got := describe(t, p); got != `old=2 new=4 impact=WILL_UPDATE different=true` {
-			t.Errorf("Tags = %s", got)
-		}
-	})
-	t.Run("without a detail value, the contexts'", func(t *testing.T) {
-		d := diffWithChangeSet(t, policyTemplate("one"), policyTemplate("two"), policyChange(propertyDetail("Roles", types.RequiresRecreationNever, types.EvaluationTypeStatic, nil)))
-		p := propertyUpdate(t, getResource(t, d, "Policy"), "Roles")
-		if got := describe(t, p); got != `old=["old-role"] new=["{{changeSet:KNOWN_AFTER_APPLY}}"] impact=WILL_UPDATE different=true` {
-			t.Errorf("Roles = %s", got)
-		}
-	})
+		}, `old=[{"Key":"a","Value":"1"},{"Key":"b","Value":"2"}] new=[{"Key":"a","Value":"3"},{"Key":"b","Value":"4"}] impact=WILL_UPDATE different=true`},
+		{"a detail for the whole property", "Roles", []types.ResourceChangeDetail{propertyDetail("Roles", types.RequiresRecreationNever, types.EvaluationTypeStatic, withValues("/Properties/Roles", `["a"]`, `["b"]`))}, `old=["a"] new=["b"] impact=WILL_UPDATE different=true`},
+		{"a whole-property detail before an element's", "Roles", []types.ResourceChangeDetail{
+			propertyDetail("Roles", types.RequiresRecreationNever, types.EvaluationTypeStatic, withValues("/Properties/Roles", `["a"]`, `["b"]`)),
+			propertyDetail("Roles", types.RequiresRecreationNever, types.EvaluationTypeStatic, withValues("/Properties/Roles/0", "x", "y")),
+		}, `old=["a"] new=["b"] impact=WILL_UPDATE different=true`},
+		{"without a detail value, the contexts'", "Roles", []types.ResourceChangeDetail{propertyDetail("Roles", types.RequiresRecreationNever, types.EvaluationTypeStatic, nil)}, `old=["old-role"] new=["{{changeSet:KNOWN_AFTER_APPLY}}"] impact=WILL_UPDATE different=true`},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			d := diffWithChangeSet(t, policyTemplate("one"), policyTemplate("two"), policyChange(tt.details...))
+			if got := describe(t, propertyUpdate(t, getResource(t, d, "Policy"), tt.property)); got != tt.want {
+				t.Errorf("%s = %s\nwant %s", tt.property, got, tt.want)
+			}
+		})
+	}
 }
 
-// detailValues gives a detail's values whatever its Path (J.3-D5).
+// J.3-D5: a resource only the change set knows, without contexts, is still added when only details below a property have values, as upstream adds it, but with the property's values an empty object on each side no whole-property detail gives, forced different, its impact from its mode; upstream shows the element's values as the property's.
+func TestChangeSetOnlyResourceFromElementDetails(t *testing.T) {
+	change := func(details ...types.ResourceChangeDetail) *cloudformation.DescribeChangeSetOutput {
+		return changeSetOf(queueNameChange(func(rc *types.ResourceChange) {
+			rc.BeforeContext, rc.AfterContext = nil, nil
+			rc.Details = append(rc.Details, details...)
+		}))
+	}
+	tags := func(recreation types.RequiresRecreation, path, before, after string) types.ResourceChangeDetail {
+		return propertyDetail("Tags", recreation, types.EvaluationTypeStatic, func(d *types.ResourceChangeDetail) {
+			withValues(path, before, after)(d)
+			if before == "" {
+				d.Target.BeforeValue = nil
+			}
+		})
+	}
+	for _, tt := range []struct {
+		name    string
+		details []types.ResourceChangeDetail
+		want    string
+		impact  ResourceImpact
+	}{
+		{"a whole-property detail", []types.ResourceChangeDetail{tags(types.RequiresRecreationNever, "/Properties/Tags", `"1"`, `"2"`)}, `old="1" new="2" impact=WILL_UPDATE different=true`, WillUpdate},
+		{"a whole-property detail with only an after value", []types.ResourceChangeDetail{tags(types.RequiresRecreationNever, "/Properties/Tags", "", `["b"]`)}, `old=undefined new=["b"] impact=WILL_UPDATE different=true`, WillUpdate},
+		// Upstream shows Tags going from "1" to "2" in the next three.
+		{"an element's detail", []types.ResourceChangeDetail{tags(types.RequiresRecreationNever, "/Properties/Tags/0/Value", `"1"`, `"2"`)}, `old={} new={} impact=WILL_UPDATE different=true`, WillUpdate},
+		{"an element's detail that replaces", []types.ResourceChangeDetail{tags(types.RequiresRecreationAlways, "/Properties/Tags/0/Value", `"1"`, `"2"`)}, `old={} new={} impact=WILL_REPLACE different=true`, WillReplace},
+		// A mode none of the three keeps the impact the specification gives a change to the property, as for any refined property.
+		{"an element's detail with an unrecognised mode", []types.ResourceChangeDetail{tags("Sometimes", "/Properties/Tags/0/Value", `"1"`, `"2"`)}, `old={} new={} impact=WILL_UPDATE different=true`, WillUpdate},
+		{"an element's detail with only an after value", []types.ResourceChangeDetail{tags(types.RequiresRecreationNever, "/Properties/Tags/0/Value", "", `"2"`)}, `old={} new={} impact=WILL_UPDATE different=true`, WillUpdate},
+		// A whole-property detail gives its side, and the other side is an empty object.
+		{"an element's detail and a whole-property after value", []types.ResourceChangeDetail{
+			tags(types.RequiresRecreationNever, "/Properties/Tags/0/Value", `"1"`, `"2"`),
+			tags(types.RequiresRecreationNever, "/Properties/Tags", "", `["b"]`),
+		}, `old={} new=["b"] impact=WILL_UPDATE different=true`, WillUpdate},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			d := diffWithChangeSet(t, ssmBackedQueueTemplate, ssmBackedQueueTemplate, change(tt.details...))
+			r := changedResource(t, d, "Queue")
+			checkPropertyUpdates(t, r, map[string]string{"Tags": tt.want})
+			checkImpactIs(t, "changeImpact", r.ChangeImpact(), tt.impact)
+		})
+	}
+}
+
+// detailValues gives a detail's values only when its Path is absent or is the property's own (J.3-D5); upstream gives them whatever the Path.
 func TestDetailValues(t *testing.T) {
-	for _, path := range []string{"", "/Properties/Roles", "/Properties/Roles/0"} {
+	for _, tt := range []struct {
+		path string
+		want bool
+	}{
+		{"", true},
+		{"/Properties/Roles", true},
+		{"/Properties/Roles/0", false},
+		{"/Properties/RolesX", false},
+		{"/Properties/Other", false},
+		{"/Metadata/Roles", false},
+	} {
 		target := &types.ResourceTargetDefinition{Name: aws.String("Roles"), BeforeValue: aws.String("b"), AfterValue: aws.String("a")}
-		if path != "" {
-			target.Path = aws.String(path)
+		if tt.path != "" {
+			target.Path = aws.String(tt.path)
 		}
-		if before, after := detailValues(target); aws.ToString(before) != "b" || aws.ToString(after) != "a" {
-			t.Errorf("detailValues with Path %q = %v, %v", path, before, after)
+		before, after := detailValues(target, "Roles")
+		if got := before != nil || after != nil; got != tt.want || (got && (*before != "b" || *after != "a")) {
+			t.Errorf("detailValues with Path %q = %v, %v, want values %v", tt.path, before, after, tt.want)
 		}
 	}
 }

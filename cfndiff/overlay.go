@@ -10,6 +10,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/cloudformation/types"
 
 	"github.com/asteroid-computing/aws-cdk-toolkit/internal/cfntemplate"
+	"github.com/asteroid-computing/aws-cdk-toolkit/internal/spec"
 )
 
 // unknownResourceType is the type the overlay gives a resource whose change doesn't say: upstream's UNKNOWN_RESOURCE_TYPE.
@@ -248,7 +249,7 @@ func (o *overlay) findResourceChange(id string) *types.ResourceChange {
 }
 
 // changeSetPropertyValues returns a property's two values from a resource's change: upstream's changeSetPropertyValues.
-// Each comes from the details naming the property, the last with a value winning, parsed as JSON where it parses; else from the context's Properties; else an empty object.
+// Each comes from the details for the whole property, the last with a value winning, parsed as JSON where it parses (see detailValues, J.3-D5); else from the context's Properties; else an empty object.
 func changeSetPropertyValues(rc *types.ResourceChange, name string) (old, new any) {
 	var hasOld, hasNew bool
 	var beforeContext, afterContext *string
@@ -259,7 +260,7 @@ func changeSetPropertyValues(rc *types.ResourceChange, name string) (old, new an
 			if t == nil || t.Attribute != types.ResourceAttributeProperties || aws.ToString(t.Name) != name {
 				continue
 			}
-			before, after := detailValues(t)
+			before, after := detailValues(t, name)
 			if before != nil {
 				old, hasOld = parseChangeSetValue(*before), true
 			}
@@ -283,13 +284,17 @@ func changeSetPropertyValues(rc *types.ResourceChange, name string) (old, new an
 	return old, new
 }
 
-// detailValues returns the values a detail gives its property, before and after, nil where it gives none.
+// detailValues returns the values a detail gives its property, before and after, nil where it gives none: its values when its Path is absent or is the property's own, /Properties/<Name>, and none otherwise.
 //
-// J.3-D5: this mirrors upstream pending review, giving a detail's values whatever its Path.
-// A detail's Path can be below the property, and its values are then the element's: a policy whose Roles change only through a replaced role has a detail at /Properties/Roles/0, so its Roles show as going from "old-role" to "{{changeSet:KNOWN_AFTER_APPLY}}" where the contexts hold the lists, and with details for two elements the property shows the last element's value alone.
-// Only the values shown are wrong; the impact, and whether the property counts as changed, come from the mode.
-// The proposed fix gives a detail's values only when its Path is absent or is /Properties/<Name>, so the contexts' are used otherwise.
-func detailValues(t *types.ResourceTargetDefinition) (before, after *string) {
+// J.3-D5 fixes an upstream defect (#73): upstream takes a detail's values whatever its Path, but a detail's Path can be below the property, and its values are then the element's.
+// A policy whose Roles change only through a replaced role has a detail at /Properties/Roles/0, so upstream shows its Roles as going from "old-role" to "{{changeSet:KNOWN_AFTER_APPLY}}" where the contexts hold the lists, and with details for two elements it shows the last element's value alone as the property's.
+// Only the values shown were wrong; the impact, and whether the property counts as changed, come from the mode.
+// A property only the change set knows then takes its values from the contexts, else an empty object, as upstream's fallbacks give them.
+// A resource only the change set knows, built from its details because the change has no contexts, is still added as upstream adds it, but a property whose details give values only for elements below it has an empty object on each side its details don't give whole, and is forced different, so its impact still comes from its mode (see resourcesFromDetails).
+func detailValues(t *types.ResourceTargetDefinition, name string) (before, after *string) {
+	if t.Path != nil && *t.Path != "/Properties/"+name {
+		return nil, nil
+	}
 	return t.BeforeValue, t.AfterValue
 }
 
@@ -349,15 +354,31 @@ func (o *overlay) addResources(c *Collection[*ResourceDifference], changed map[s
 func (o *overlay) resourceFromChange(rc *types.ResourceChange) *ResourceDifference {
 	id := *rc.LogicalResourceId
 	old, new := resourceFromContext(rc.BeforeContext, rc), resourceFromContext(rc.AfterContext, rc)
+	var forced []string
 	if old == nil || new == nil {
-		old, new = resourcesFromDetails(rc)
+		old, new, forced = resourcesFromDetails(rc)
 		if old == nil {
 			return nil
 		}
 	}
 	r := diffResource(id, old, true, new, true)
+	forceDifferent(r, forced)
 	o.refineImpacts(id, r)
 	return r
+}
+
+// forceDifferent marks each named property of a resource built from its details as different, with the impact the specification gives a change to it, before refineImpacts gives it its mode's (J.3-D5).
+// Its values may both be empty objects, where upstream's, an element's, differ, and the change set says the property changes.
+func forceDifferent(r *ResourceDifference, names []string) {
+	model, _ := spec.Lookup(r.NewType)
+	for _, name := range names {
+		p, ok := r.Properties.Get(name)
+		if !ok {
+			continue
+		}
+		p.Different = true
+		p.Impact = propertyImpact(model, name, p)
+	}
 }
 
 // resourceFromContext returns a context as a resource: Type, the change's type, first, then the context's members, a Type among them replacing it, as upstream's object spread does.
@@ -376,8 +397,9 @@ func resourceFromContext(context *string, rc *types.ResourceChange) *Object {
 }
 
 // resourcesFromDetails builds the two sides of a resource from its details' values, with the change's type: upstream's resourcesFromChangeDetails.
-// It returns nil for both when no detail of a named property has a value.
-func resourcesFromDetails(rc *types.ResourceChange) (old, new *Object) {
+// It returns nil for both when no detail of a named property has a value, as upstream does.
+// Only details for whole properties give values (see detailValues, J.3-D5): a property with a detail whose values are for an element below it has an empty object on each side no whole-property detail gives, and is returned in forced, to be forced different, so the resource is still added, with the property's impact from its mode, where upstream shows the element's values as the property's.
+func resourcesFromDetails(rc *types.ResourceChange) (old, new *Object, forced []string) {
 	oldProps, newProps := &Object{}, &Object{}
 	hasData := false
 	for _, d := range rc.Details {
@@ -385,18 +407,29 @@ func resourcesFromDetails(rc *types.ResourceChange) (old, new *Object) {
 		if t == nil || t.Attribute != types.ResourceAttributeProperties || aws.ToString(t.Name) == "" {
 			continue
 		}
-		before, after := detailValues(t)
+		before, after := detailValues(t, *t.Name)
 		if before != nil {
 			oldProps.Set(*t.Name, parseChangeSetValue(*before))
-			hasData = true
 		}
 		if after != nil {
 			newProps.Set(*t.Name, parseChangeSetValue(*after))
+		}
+		if t.BeforeValue != nil || t.AfterValue != nil {
 			hasData = true
+			if before == nil && after == nil && !slices.Contains(forced, *t.Name) {
+				forced = append(forced, *t.Name)
+			}
 		}
 	}
 	if !hasData {
-		return nil, nil
+		return nil, nil, nil
+	}
+	for _, name := range forced {
+		for _, props := range []*Object{oldProps, newProps} {
+			if _, ok := props.Get(name); !ok {
+				props.Set(name, &Object{})
+			}
+		}
 	}
 	resource := func(props *Object) *Object {
 		r := &Object{}
@@ -404,7 +437,7 @@ func resourcesFromDetails(rc *types.ResourceChange) (old, new *Object) {
 		r.Set("Properties", props)
 		return r
 	}
-	return resource(oldProps), resource(newProps)
+	return resource(oldProps), resource(newProps), forced
 }
 
 // markImports marks as an import each changed resource that the change set imports: upstream's addImportInformationFromChangeset.
