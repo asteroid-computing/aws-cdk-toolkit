@@ -79,22 +79,20 @@ func TestS3PrintReadsTagsButWritesNone(t *testing.T) {
 	}
 }
 
-// With no rollback buffer, no tag is read or written, whatever the action; a negative buffer is none, as upstream's > 0 makes it (M.3-D4, mirrored pending review).
+// With no rollback buffer, no tag is read or written, whatever the action; a negative buffer, which upstream's > 0 takes as none, is refused (M.3-D4, TestCollectRefusesNegativeBuffers).
 func TestS3NoRollbackBufferTouchesNoTags(t *testing.T) {
-	for _, days := range []float64{0, -1} {
-		for _, action := range []Action{ActionPrint, ActionTag} {
-			t.Run(fmt.Sprintf("%v days, action %d", days, action), func(t *testing.T) {
-				e := newEnv(t)
-				e.defaultObjects()
-				if err := e.collect(t, Options{Action: action, Type: TypeS3, RollbackBufferDays: days}); err != nil {
-					t.Fatal(err)
-				}
-				if got := e.calls("GetObjectTagging") + e.calls("PutObjectTagging") + e.calls("DeleteObjectTagging"); got != 0 {
-					t.Errorf("tagging calls = %d, want 0", got)
-				}
-				e.wantDebug(t, "3 isolated assets", "3 deletable assets", "0 taggable assets", "0 assets to untag")
-			})
-		}
+	for _, action := range []Action{ActionPrint, ActionTag} {
+		t.Run(fmt.Sprintf("action %d", action), func(t *testing.T) {
+			e := newEnv(t)
+			e.defaultObjects()
+			if err := e.collect(t, Options{Action: action, Type: TypeS3}); err != nil {
+				t.Fatal(err)
+			}
+			if got := e.calls("GetObjectTagging") + e.calls("PutObjectTagging") + e.calls("DeleteObjectTagging"); got != 0 {
+				t.Errorf("tagging calls = %d, want 0", got)
+			}
+			e.wantDebug(t, "3 isolated assets", "3 deletable assets", "0 taggable assets", "0 assets to untag")
+		})
 	}
 }
 
@@ -202,9 +200,6 @@ func TestS3CreatedBufferCutoff(t *testing.T) {
 		// A fractional cutoff is a Date, truncated toward zero: 2^-27 days is 0.64 ms, so the cutoff is a millisecond before the start.
 		{"truncated cutoff, at it", 1.0 / (1 << 27), new(epoch.Add(-time.Millisecond)), false},
 		{"truncated cutoff, before it", 1.0 / (1 << 27), new(epoch.Add(-2 * time.Millisecond)), true},
-		// A negative buffer puts the cutoff after the start (M.3-D4, mirrored pending review).
-		{"negative buffer, an hour after the start", -1, new(epoch.Add(time.Hour)), true},
-		{"negative buffer, no time", -1, nil, true},
 		// A cutoff beyond a Date's range is an invalid Date, which nothing is before.
 		{"cutoff out of range", 2e8, new(time.Unix(0, 0)), false},
 	} {
@@ -427,16 +422,16 @@ func TestS3TagsNotLoaded(t *testing.T) {
 	for _, tc := range []struct {
 		name, key, want string
 	}{
-		{"isolated", "unused", "GarbageCollectionFailed: S3GarbageCollectionFailed: TagsNotLoaded: Cannot call getTag before allTags"},
-		{"in use", "abcde", "GarbageCollectionFailed: S3GarbageCollectionFailed: TagsNotLoaded: Cannot call hasTag before allTags"},
+		{"isolated", "unused", "Cannot call getTag before allTags"},
+		{"in use", "abcde", "Cannot call hasTag before allTags"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			e := newEnv(t)
 			e.bucket.add(&fakeObject{key: "other", modified: new(daysAgo(10))})
 			e.bucket.add(&fakeObject{key: tc.key, modified: new(daysAgo(10)), noTagSet: true})
 			err := e.collect(t, Options{Action: ActionTag, Type: TypeS3, RollbackBufferDays: 1})
-			if err == nil || jsString(err) != tc.want {
-				t.Errorf("error = %v, want %s", err, tc.want)
+			if got, want := toolkitCodes(err), []string{"GarbageCollectionFailed", "S3GarbageCollectionFailed", "TagsNotLoaded"}; !slices.Equal(got, want) || err.Error() != tc.want {
+				t.Errorf("error = %v, codes %q, want %s with codes %q", err, got, tc.want, want)
 			}
 			if got := e.calls("PutObjectTagging"); got != 0 {
 				t.Errorf("PutObjectTagging calls = %d, want 0", got)

@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/aws/aws-sdk-go-v2/service/cloudformation"
+	"github.com/aws/smithy-go"
 
 	"github.com/asteroid-computing/aws-cdk-toolkit/cdkerr"
 	"github.com/asteroid-computing/aws-cdk-toolkit/internal/awsfake"
@@ -248,28 +249,48 @@ func TestRefreshStopDuringARefresh(t *testing.T) {
 	})
 }
 
-// A failed background refresh is dropped and refreshing stops; the next wait for a refresh times out after its whole horizon (M.3-D8, mirrored pending review).
-func TestFailedRefreshTimesOut(t *testing.T) {
-	e := newEnv(t)
-	e.f.OnError("ListStacks", http.StatusBadRequest, `<ErrorResponse><Error><Type>Sender</Type><Code>ValidationError</Code><Message>no</Message></Error></ErrorResponse>`)
-	synctest.Test(t, func(t *testing.T) {
-		r := e.startRefresher(t)
-		time.Sleep(11 * time.Minute)
-		began := time.Now()
-		if err := r.noOlderThan(t.Context(), refreshHorizon); !errors.Is(err, errTimeout) {
-			t.Errorf("error = %v, want StackRefreshTimeout", err)
+// TestFailedRefreshFailsTheNextWait pins M.3-D8's fix: a failed background refresh is kept, and refreshing stops; the next wait returns its error at once, StackRefreshFailed with its cause, and so does a wait in progress when it fails, where upstream's failure is an unhandled rejection and the next wait times out after its whole horizon, StackRefreshTimeout.
+func TestFailedRefreshFailsTheNextWait(t *testing.T) {
+	validation := `<ErrorResponse><Error><Type>Sender</Type><Code>ValidationError</Code><Message>no</Message></Error></ErrorResponse>`
+	wantFailed := func(t *testing.T, err error) {
+		t.Helper()
+		if !errors.Is(err, &cdkerr.Error{Kind: cdkerr.KindToolkit, Code: "StackRefreshFailed"}) {
+			t.Errorf("error = %v, want StackRefreshFailed", err)
 		}
-		if waited := time.Since(began); waited != refreshHorizon {
-			t.Errorf("waited %v, want %v", waited, refreshHorizon)
+		if ae, ok := errors.AsType[smithy.APIError](err); !ok || ae.ErrorCode() != "ValidationError" {
+			t.Errorf("error = %#v, want it to keep its cause", err)
 		}
-		if got := e.calls("ListStacks"); got != 1 {
-			t.Errorf("ListStacks calls = %d, want 1, with no refresh after the failure", got)
-		}
+	}
+	t.Run("the next wait", func(t *testing.T) {
+		e := newEnv(t)
+		e.f.OnError("ListStacks", http.StatusBadRequest, validation)
+		synctest.Test(t, func(t *testing.T) {
+			r := e.startRefresher(t)
+			time.Sleep(11 * time.Minute)
+			began := time.Now()
+			wantFailed(t, r.noOlderThan(t.Context(), refreshHorizon))
+			if waited := time.Since(began); waited != 0 {
+				t.Errorf("waited %v, want none", waited)
+			}
+			// A wait that a fresh refresh would satisfy fails too.
+			wantFailed(t, r.noOlderThan(t.Context(), time.Hour))
+			if got := e.calls("ListStacks"); got != 1 {
+				t.Errorf("ListStacks calls = %d, want 1, with no refresh after the failure", got)
+			}
+		})
 	})
-}
-
-// dropRefreshError reports nothing.
-func TestDropRefreshError(t *testing.T) {
-	// M.3-D8: mirrors upstream pending review: the error goes nowhere.
-	dropRefreshError(errors.New("boom"))
+	t.Run("a wait in progress", func(t *testing.T) {
+		e := newEnv(t)
+		e.f.OnError("ListStacks", http.StatusBadRequest, validation)
+		synctest.Test(t, func(t *testing.T) {
+			r := e.startRefresher(t)
+			// At 4 minutes, the last refresh is older than 3, so the wait waits up to 3 minutes; the refresh at 5 fails.
+			time.Sleep(4 * time.Minute)
+			began := time.Now()
+			wantFailed(t, r.noOlderThan(t.Context(), 3*time.Minute))
+			if waited := time.Since(began); waited != time.Minute {
+				t.Errorf("waited %v, want a minute, until the refresh failed", waited)
+			}
+		})
+	})
 }

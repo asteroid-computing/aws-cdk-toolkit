@@ -13,7 +13,7 @@
 //   - An object is in use when its key up to its first "." is in any active text, so a key starting with "." is in use whenever there is a live stack (M.3-D17), and one whose prefix is in "undefined" whenever a live stack has no parameters (M.3-D16); an image is in use when any of its tags is.
 //     Images without tags are never listed, so never touched.
 //   - A batch holds at least 1,000 assets, listed a page at a time, of those last modified, or pushed, strictly before the pass's start less the created buffer; one with no time counts as modified at the start, so never old enough.
-//   - With no rollback buffer, or a negative one, no tag is read or written.
+//   - With no rollback buffer, no tag is read or written; a negative buffer is refused (M.3-D4).
 //     With one, an object's tags are read, and the isolated are tagged when they have no isolated tag with a time, the assets in use untagged when they have any isolated tag, and an isolated asset whose tag is strictly older than the start less the buffer is one part 2 may delete.
 //   - The S3 tag is aws-cdk:isolated, matched by key, its value the pass's start in milliseconds, in decimal, the same for every object it tags.
 //     The ECR tag is <n>-aws-cdk.isolated-<ms>, n the image's index among the batch's images to tag and ms the time it is tagged, since ':' isn't valid in an ECR tag; it is found as any tag containing aws-cdk.isolated, and its time is its fourth "-"-separated field, read from the first such tag that has one.
@@ -26,7 +26,7 @@
 //
 // # Behaviour
 //
-// [Collect] reads the toolkit stack's Qualifier, reads every live stack, then refreshes the active set in the background, 5 minutes after the start and then every 5 minutes, or at once after a refresh that took longer; before each batch it waits for a refresh when the last is more than 10 minutes old, and fails with StackRefreshTimeout if none lands within 10 minutes.
+// [Collect] reads the toolkit stack's Qualifier, reads every live stack, then refreshes the active set in the background, 5 minutes after the start and then every 5 minutes, or at once after a refresh that took longer; before each batch it waits for a refresh when the last is more than 10 minutes old, and fails with StackRefreshTimeout if none lands within 10 minutes, or with a background refresh's error, StackRefreshFailed, at once, once one has failed.
 // The objects come first, then the images, as opts.Type says.
 // Each pass reports its progress every second, and once more when it ends, in upstream's words, without colour.
 // Every call is made one at a time, as upstream's loops await each call before the next (M.3-D11).
@@ -47,15 +47,14 @@
 //   - tagging an object keeps its other tags, where upstream's replaces its tag set with the isolated tag (M.3-D7, isolatedTagSet);
 //   - an isolated tag whose time is blank is no tag, so the asset is tagged again, where upstream reads white space as 1970, old enough to delete, and never tags again an asset whose tag has no time (M.3-D13, isolatedSince);
 //   - a ListImages page with no image IDs but a next token follows the token, where upstream's loop asks for the same page again until the context ends (M.3-D14, repoBatches);
-//   - only the images whose tagging succeeded are counted as tagged, where upstream counts its failures too (M.3-D15, tagECR).
+//   - only the images whose tagging succeeded are counted as tagged, where upstream counts its failures too (M.3-D15, tagECR);
+//   - a negative rollback or created buffer is refused before anything is sent, where upstream checks neither, so a negative rollback buffer counts as none, and a negative created buffer puts the cutoff after the start, protecting nothing, not even the assets a deployment in progress has just uploaded (M.3-D4, refuseNegative in [Collect], since part 1 has no public action);
+//   - errors keep their causes, so that errors.As finds an AWS error, where upstream passes the error where its ToolkitError takes a message, so only the text is kept, stringified again at each wrapping (M.3-D5, failed);
+//   - a failed background refresh is kept, and the next wait returns it at once, StackRefreshFailed with its cause, so no further batch is processed, where upstream's is an unhandled rejection, and the next batch fails with StackRefreshTimeout 10 minutes later (M.3-D8, refresher.fail).
 //
 // Upstream behaviours mirrored as the owner approved (#95), each documented where it happens: a stack with no parameters contributes the text "undefined" (M.3-D16, parametersJSON); a key starting with "." is in use while any stack is live (M.3-D17, fileName); and untagging an image is BatchDeleteImage naming the isolated tag (M.3-D18, untagECR).
 //
 // One difference comes from the Go SDK and is not settled: an image's push time, which ECR gives in fractional seconds, is read to the millisecond by truncation, where the JavaScript SDK rounds, so it may be a millisecond earlier.
 //
-// Upstream behaviours that are mirrored while their fixes wait for review, each in one function that names its decision:
-//
-//   - negative buffers are accepted: a negative rollback buffer means none, and a negative created buffer protects nothing (M.3-D4, on [Options]);
-//   - errors keep only their text: a pass's error is stringified as S3GarbageCollectionFailed or EcrGarbageCollectionFailed and then as GarbageCollectionFailed, and a failed first read as StackRefreshFailed (M.3-D5, stringified);
-//   - a failed background refresh is dropped and refreshing stops, so the next batch's wait times out after 10 minutes (M.3-D8, dropRefreshError).
+// Part 2's public action is to turn a declined confirmation into a [cdkerr.KindAborted] error, M.3-D5's other half, where upstream's arrives as a failure.
 package gc

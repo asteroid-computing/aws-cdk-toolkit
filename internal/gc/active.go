@@ -83,7 +83,7 @@ var ignoredStatuses = []types.StackStatus{
 func refreshStacks(ctx context.Context, cfn CloudFormation, io *iohelper.Helper, active *activeAssets, qualifier string) error {
 	texts, err := stackTemplates(ctx, cfn, io, qualifier)
 	if err != nil {
-		return stringified(ctx, "StackRefreshFailed", "Error refreshing stacks: ", err)
+		return failed("StackRefreshFailed", "Error refreshing stacks", err)
 	}
 	active.remember(texts)
 	return nil
@@ -210,7 +210,8 @@ type refresher struct {
 
 	mu     sync.Mutex
 	last   int64         // when the last refresh landed, in milliseconds, or when the refresher was made
-	landed chan struct{} // closed when the next refresh lands
+	landed chan struct{} // closed when the next refresh lands, or fails
+	err    error         // the error of the refresh that failed, after which none is made
 
 	cancel context.CancelFunc
 	done   chan struct{}
@@ -239,7 +240,7 @@ func (r *refresher) run(ctx context.Context) {
 		}
 		began := time.Now()
 		if err := refreshStacks(ctx, r.cfn, r.io, r.active, r.qualifier); err != nil {
-			dropRefreshError(err)
+			r.fail(err)
 			return
 		}
 		r.mu.Lock()
@@ -251,29 +252,36 @@ func (r *refresher) run(ctx context.Context) {
 	}
 }
 
-// dropRefreshError is what becomes of a background refresh's error.
+// fail keeps the error of a background refresh, err, for the next wait to return at once, and wakes a wait in progress, which returns it too.
 //
-// M.3-D8: mirrors upstream pending review: upstream's refresh runs from a timer, so its failure is an unhandled promise rejection that nothing reports, and no refresh is scheduled after it; the next batch to wait for a refresh fails with StackRefreshTimeout once its wait runs out, 10 minutes later.
-// The recommendation keeps the error and returns it from the next wait at once, as StackRefreshFailed with its cause.
-func dropRefreshError(error) {}
+// The error is kept, which fixes an upstream defect (M.3-D8, #95): upstream's refresh runs from a timer, so its failure is an unhandled promise rejection that nothing reports, and no refresh is scheduled after it; the next batch to wait for a refresh fails with StackRefreshTimeout once its wait runs out, 10 minutes later, without the cause.
+func (r *refresher) fail(err error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.err = err
+	close(r.landed)
+}
 
 // noOlderThan returns at once when the last refresh landed no more than d ago, and otherwise waits up to d for the next one: upstream's noOlderThan.
 // It fails with Code "StackRefreshTimeout" when none lands in time, or with ctx's error.
+// Once a background refresh has failed, it returns that refresh's error, Code "StackRefreshFailed" with its cause, at once, or as soon as the refresh fails when it is waiting for it (M.3-D8).
 func (r *refresher) noOlderThan(ctx context.Context, d time.Duration) error {
 	r.mu.Lock()
-	horizon := time.Now().UnixMilli() - d.Milliseconds()
-	if r.last >= horizon {
-		r.mu.Unlock()
-		return nil
-	}
+	failed := r.err
+	fresh := r.last >= time.Now().UnixMilli()-d.Milliseconds()
 	landed := r.landed
 	r.mu.Unlock()
+	if failed != nil || fresh {
+		return failed
+	}
 
 	timer := time.NewTimer(d)
 	defer timer.Stop()
 	select {
 	case <-landed:
-		return nil
+		r.mu.Lock()
+		defer r.mu.Unlock()
+		return r.err // nil when the refresh landed
 	case <-timer.C:
 		return &cdkerr.Error{Kind: cdkerr.KindToolkit, Code: "StackRefreshTimeout", Msg: "refreshStacks took too long; the background thread likely threw an error"}
 	case <-ctx.Done():

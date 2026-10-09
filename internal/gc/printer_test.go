@@ -192,8 +192,8 @@ func TestPrinterHostError(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		err = Collect(t.Context(), iohelper.New(host, iohost.ActionGC), envOf(), e.f.ConfigFor(region), Options{Action: ActionPrint, Type: TypeAll})
 	})
-	if !errors.Is(err, &cdkerr.Error{Code: "GarbageCollectionFailed"}) || err.Error() != "Error: host failed" {
-		t.Errorf("Collect = %v, want the host's error, stringified", err)
+	if !errors.Is(err, &cdkerr.Error{Code: "GarbageCollectionFailed"}) || !errors.Is(err, errHost) {
+		t.Errorf("Collect = %v, want the host's error, wrapped", err)
 	}
 	if got := e.calls("ListImages"); got != 0 {
 		t.Errorf("ListImages calls = %d, want none after the failed pass", got)

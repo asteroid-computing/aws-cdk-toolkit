@@ -98,7 +98,7 @@ func (c *collector) collectECR(ctx context.Context) error {
 	}
 	err = c.ecrBatches(ctx, p, repo, count)
 	if err != nil {
-		err = stringified(ctx, "EcrGarbageCollectionFailed", "", err)
+		err = failed("EcrGarbageCollectionFailed", "", err)
 	}
 	if perr := p.stop(ctx); err == nil {
 		err = perr

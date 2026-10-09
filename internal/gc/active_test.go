@@ -1,6 +1,7 @@
 package gc
 
 import (
+	"errors"
 	"net/http"
 	"slices"
 	"strings"
@@ -9,7 +10,9 @@ import (
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/cloudformation"
 	"github.com/aws/aws-sdk-go-v2/service/cloudformation/types"
+	"github.com/aws/smithy-go"
 
+	"github.com/asteroid-computing/aws-cdk-toolkit/cdkerr"
 	"github.com/asteroid-computing/aws-cdk-toolkit/internal/awsfake"
 	"github.com/asteroid-computing/aws-cdk-toolkit/internal/iohelper"
 	"github.com/asteroid-computing/aws-cdk-toolkit/iohost"
@@ -178,15 +181,18 @@ func TestActiveSetIncludesParameters(t *testing.T) {
 	e.wantDebug(t, "2 isolated assets", "1 not isolated assets")
 }
 
-// A failure to read the stacks is StackRefreshFailed, with the error's text (M.3-D5, mirrored pending review).
+// A failure to read the stacks is StackRefreshFailed, with upstream's text, wrapping the error, where upstream's keeps only its text (M.3-D5).
 func TestRefreshStacksFailure(t *testing.T) {
 	for _, op := range []string{"ListStacks", "GetTemplateSummary", "GetTemplate"} {
 		t.Run(op, func(t *testing.T) {
 			e := newEnv(t)
 			e.f.OnError(op, http.StatusBadRequest, `<ErrorResponse><Error><Type>Sender</Type><Code>ValidationError</Code><Message>no</Message></Error></ErrorResponse>`)
 			_, err := e.refresh(t, "")
-			if err == nil || jsString(err) != "StackRefreshFailed: Error refreshing stacks: ValidationError: no" {
+			if !errors.Is(err, &cdkerr.Error{Kind: cdkerr.KindToolkit, Code: "StackRefreshFailed"}) || !strings.HasPrefix(err.Error(), "Error refreshing stacks: ") {
 				t.Errorf("error = %v", err)
+			}
+			if ae, ok := errors.AsType[smithy.APIError](err); !ok || ae.ErrorCode() != "ValidationError" {
+				t.Errorf("error = %#v, want it to keep its cause", err)
 			}
 		})
 	}

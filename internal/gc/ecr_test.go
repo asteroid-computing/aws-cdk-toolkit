@@ -85,12 +85,12 @@ func TestECRTaggingFailsOnAccessDenied(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "ecr:PutImage") {
 		t.Fatalf("error = %v, want the permission error", err)
 	}
-	// M.3-D5: mirrors upstream pending review: the error is stringified twice, and its cause lost.
-	if want := "EcrGarbageCollectionFailed: AccessDeniedException: User is not authorized to perform: ecr:PutImage"; err.Error() != want || !errors.Is(err, &cdkerr.Error{Kind: cdkerr.KindToolkit, Code: "GarbageCollectionFailed"}) {
-		t.Errorf("error = %#v, want GarbageCollectionFailed: %s", err, want)
+	// The error keeps its cause, where upstream's is stringified twice, "EcrGarbageCollectionFailed: AccessDeniedException: …", its cause lost (M.3-D5).
+	if !errors.Is(err, &cdkerr.Error{Kind: cdkerr.KindToolkit, Code: "GarbageCollectionFailed"}) || !errors.Is(err, &cdkerr.Error{Kind: cdkerr.KindToolkit, Code: "EcrGarbageCollectionFailed"}) {
+		t.Errorf("error = %#v, want GarbageCollectionFailed and EcrGarbageCollectionFailed", err)
 	}
-	if _, ok := errors.AsType[smithy.APIError](err); ok {
-		t.Error("the error keeps its cause")
+	if ae, ok := errors.AsType[smithy.APIError](err); !ok || ae.ErrorCode() != "AccessDeniedException" {
+		t.Errorf("error = %#v, want it to keep its cause", err)
 	}
 	if got := e.calls("PutImage"); got != 1 {
 		t.Errorf("PutImage calls = %d, want 1", got)
@@ -116,7 +116,7 @@ func TestECRTaggingCarriesOnAfterOtherErrors(t *testing.T) {
 			}
 			err := e.collect(t, Options{Action: ActionTag, Type: TypeECR, RollbackBufferDays: 3})
 			if strings.HasPrefix(code, "AccessDenied") {
-				if err == nil || err.Error() != "EcrGarbageCollectionFailed: "+code+": nope" {
+				if ae, ok := errors.AsType[smithy.APIError](err); !ok || ae.ErrorCode() != code || !errors.Is(err, &cdkerr.Error{Code: "EcrGarbageCollectionFailed"}) {
 					t.Errorf("error = %v, want the access-denied error", err)
 				}
 				return
@@ -152,20 +152,18 @@ func TestECRPrintTagsNothing(t *testing.T) {
 	}
 }
 
-// With no rollback buffer, or a negative one, no image is tagged or untagged (M.3-D4, mirrored pending review, for the negative one).
+// With no rollback buffer, no image is tagged or untagged; a negative one, which upstream takes as none, is refused (M.3-D4, TestCollectRefusesNegativeBuffers).
 func TestECRNoRollbackBufferTouchesNoTags(t *testing.T) {
-	for _, days := range []float64{0, -1} {
-		e := newEnv(t)
-		e.defaultImages()
-		e.repo.add(&fakeImage{digest: "inuse", tags: []string{"cdk-bootstrap", "0-aws-cdk.isolated-1"}, pushed: secondsAgo(10)})
-		if err := e.collect(t, Options{Action: ActionTag, Type: TypeECR, RollbackBufferDays: days}); err != nil {
-			t.Fatal(err)
-		}
-		if got := e.calls("PutImage") + e.calls("BatchDeleteImage"); got != 0 {
-			t.Errorf("%v days: tagging calls = %d, want 0", days, got)
-		}
-		e.wantDebug(t, "2 isolated images", "2 deletable assets", "0 taggable assets", "0 assets to untag")
+	e := newEnv(t)
+	e.defaultImages()
+	e.repo.add(&fakeImage{digest: "inuse", tags: []string{"cdk-bootstrap", "0-aws-cdk.isolated-1"}, pushed: secondsAgo(10)})
+	if err := e.collect(t, Options{Action: ActionTag, Type: TypeECR}); err != nil {
+		t.Fatal(err)
 	}
+	if got := e.calls("PutImage") + e.calls("BatchDeleteImage"); got != 0 {
+		t.Errorf("tagging calls = %d, want 0", got)
+	}
+	e.wantDebug(t, "2 isolated images", "2 deletable assets", "0 taggable assets", "0 assets to untag")
 }
 
 // An image described without tags is isolated, and its failed tagging is reported with its tags as [].
@@ -303,7 +301,6 @@ func TestECRCreatedBufferCutoff(t *testing.T) {
 		{"at the cutoff", 1, new(float64(daysAgo(1).Unix())), false},
 		{"half a second after the cutoff", 1, new(float64(daysAgo(1).Unix()) + 0.5), false},
 		{"no time", 0, nil, false},
-		{"no time, negative buffer", -1, nil, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			e := newEnv(t)

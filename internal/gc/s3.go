@@ -114,7 +114,7 @@ func (c *collector) collectS3(ctx context.Context) error {
 	}
 	err = c.s3Batches(ctx, p, bucket, count)
 	if err != nil {
-		err = stringified(ctx, "S3GarbageCollectionFailed", "", err)
+		err = failed("S3GarbageCollectionFailed", "", err)
 	}
 	if perr := p.stop(ctx); err == nil {
 		err = perr

@@ -2,7 +2,7 @@ package gc
 
 import (
 	"context"
-	"strings"
+	"fmt"
 	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
@@ -51,11 +51,11 @@ type Options struct {
 	Type   AssetType
 
 	// RollbackBufferDays is how many days an unused asset stays tagged before it may be deleted; with none, nothing is tagged.
-	// A negative value is accepted, as upstream accepts it, and means none (M.3-D4, pending review: the public action is to refuse it).
+	// A negative value is refused (M.3-D4).
 	RollbackBufferDays float64
 
 	// CreatedBufferDays protects assets written less than this many days before the pass starts; zero protects none but those written since.
-	// A negative value is accepted, as upstream accepts it, and protects nothing (M.3-D4, pending review).
+	// A negative value is refused (M.3-D4).
 	CreatedBufferDays float64
 
 	// ToolkitStackName names the environment's toolkit stack; empty means [bootstrap.DefaultToolkitStackName].
@@ -74,9 +74,18 @@ const batchSize = 1000
 // Collect looks for the assets in env's bootstrap bucket and repository that no live stack refers to, and reports or tags them as opts.Action says: upstream's GarbageCollector.garbageCollect.
 // env must be resolved, and cfg its base credentials for writing, never a deploy role.
 //
-// It fails with a [cdkerr.Error] of Kind [cdkerr.KindToolkit]: Code "StackRefreshFailed" when the stacks can't be read at the start, the toolkit stack's errors when it can't be found, and otherwise Code "GarbageCollectionFailed", whose text holds the error's (M.3-D5, pending review).
+// A negative buffer fails with a [cdkerr.Error] of Kind [cdkerr.KindToolkit] naming the option, before anything is sent or read, which fixes an upstream defect (M.3-D4, #95): upstream checks neither, so a negative rollback buffer counts as none, and a negative created buffer puts the cutoff after the start, so that it protects nothing, not even the assets a deployment in progress has just uploaded.
+// Part 1 has no public action, so Collect refuses it, where the recommendation has the public action refuse it.
+//
+// It fails with a [cdkerr.Error] of Kind [cdkerr.KindToolkit]: Code "StackRefreshFailed" when the stacks can't be read at the start, the toolkit stack's errors when it can't be found, and otherwise Code "GarbageCollectionFailed"; each wraps its cause, so that errors.As finds an AWS error (M.3-D5).
 // A cancelled collection's error satisfies errors.Is(err, ctx.Err()).
 func Collect(ctx context.Context, io *iohelper.Helper, env cloudassembly.Environment, cfg aws.Config, opts Options) error {
+	if err := refuseNegative("RollbackBufferDays", opts.RollbackBufferDays); err != nil {
+		return err
+	}
+	if err := refuseNegative("CreatedBufferDays", opts.CreatedBufferDays); err != nil {
+		return err
+	}
 	collectS3 := opts.Type == TypeS3 || opts.Type == TypeAll
 	collectECR := opts.Type == TypeECR || opts.Type == TypeAll
 	if err := io.Debugf(ctx, "%t %t", collectS3, collectECR); err != nil {
@@ -109,13 +118,21 @@ func Collect(ctx context.Context, io *iohelper.Helper, env cloudassembly.Environ
 
 	if collectS3 {
 		if err := c.collectS3(ctx); err != nil {
-			return stringified(ctx, "GarbageCollectionFailed", "", err)
+			return failed("GarbageCollectionFailed", "", err)
 		}
 	}
 	if collectECR {
 		if err := c.collectECR(ctx); err != nil {
-			return stringified(ctx, "GarbageCollectionFailed", "", err)
+			return failed("GarbageCollectionFailed", "", err)
 		}
+	}
+	return nil
+}
+
+// refuseNegative returns the error for the buffer option name when its days are negative.
+func refuseNegative(name string, days float64) error {
+	if days < 0 {
+		return &cdkerr.Error{Kind: cdkerr.KindToolkit, Msg: fmt.Sprintf("%s must not be negative, got %v", name, days)}
 	}
 	return nil
 }
@@ -131,16 +148,12 @@ type collector struct {
 	ecr     ECR
 }
 
-// stringified returns err as upstream wraps an error in a ToolkitError: with Code code and the text prefix followed by String(err).
+// failed returns err as upstream wraps an error in a ToolkitError, with Code code and the text msg, but keeping err as its cause, so that errors.Is and errors.As find it, a cancellation's included (G.10).
+// A pass's error is wrapped twice, as S3GarbageCollectionFailed or EcrGarbageCollectionFailed and then as GarbageCollectionFailed, as upstream's is.
 //
-// M.3-D5: mirrors upstream pending review: upstream passes the error where the constructor takes a message, so the cause is lost and only its text, "<name>: <message>", is kept; a pass's error is wrapped twice, as S3GarbageCollectionFailed or EcrGarbageCollectionFailed and then as GarbageCollectionFailed.
-// The recommendation keeps each cause, so that errors.As finds an access-denied error.
-// When ctx is done the cause is kept, so that the error satisfies errors.Is(err, ctx.Err()), as the toolkit's cancellation rules require (G.10).
-func stringified(ctx context.Context, code, prefix string, err error) error {
-	if ctx.Err() != nil {
-		return &cdkerr.Error{Kind: cdkerr.KindToolkit, Code: code, Msg: strings.TrimSuffix(prefix, ": "), Err: err}
-	}
-	return &cdkerr.Error{Kind: cdkerr.KindToolkit, Code: code, Msg: prefix + jsString(err)}
+// The cause is kept, which fixes an upstream defect (M.3-D5, #95): upstream passes the error where the constructor takes a message, so the cause is lost and only its text, "<name>: <message>", is kept, stringified once more at each wrapping.
+func failed(code, msg string, err error) error {
+	return &cdkerr.Error{Kind: cdkerr.KindToolkit, Code: code, Msg: msg, Err: err}
 }
 
 // debug sends each line as a debug message, in order.

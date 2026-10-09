@@ -92,30 +92,32 @@ func TestCollectToolkitStack(t *testing.T) {
 	}
 }
 
-// The errors' shapes mirror upstream's (M.3-D5, pending review): a failed first read is StackRefreshFailed, an error before a pass's batches is stringified once as GarbageCollectionFailed, and one in them twice; none keeps its cause.
+// TestCollectErrorShapes pins M.3-D5's fix: a failed first read is StackRefreshFailed, an error before a pass's batches is GarbageCollectionFailed, and one in them is wrapped twice, each keeping its cause, so that errors.As finds it, where upstream's keep only its text, stringified at each wrapping, as the upstream column shows.
 func TestCollectErrorShapes(t *testing.T) {
 	validation := `<ErrorResponse><Error><Type>Sender</Type><Code>ValidationError</Code><Message>no</Message></Error></ErrorResponse>`
 	for _, tc := range []struct {
-		name  string
-		setup func(e *testEnv)
-		want  string
+		name     string
+		setup    func(e *testEnv)
+		codes    []string // the toolkit errors' codes, outermost first
+		cause    string   // the AWS error's code at the bottom, if any
+		upstream string
 	}{
-		{"stacks unreadable", func(e *testEnv) { e.f.OnError("ListStacks", http.StatusBadRequest, validation) }, "StackRefreshFailed: Error refreshing stacks: ValidationError: no"},
+		{"stacks unreadable", func(e *testEnv) { e.f.OnError("ListStacks", http.StatusBadRequest, validation) }, []string{"StackRefreshFailed"}, "ValidationError", "StackRefreshFailed: Error refreshing stacks: ValidationError: no"},
 		{"no bucket output", func(e *testEnv) {
 			e.cfn.EditStack("CDKToolkit", func(s *awsfake.FakeStack) { s.Outputs = s.Outputs[1:] })
-		}, "GarbageCollectionFailed: MissingBootstrapStackOutput: The CDK toolkit stack (CDKToolkit) does not have an output named BucketName. Use 'cdk bootstrap' to correct this."},
+		}, []string{"GarbageCollectionFailed", "MissingBootstrapStackOutput"}, "", "GarbageCollectionFailed: MissingBootstrapStackOutput: The CDK toolkit stack (CDKToolkit) does not have an output named BucketName. Use 'cdk bootstrap' to correct this."},
 		{"bucket uncountable", func(e *testEnv) {
 			e.f.OnError("ListObjectsV2", http.StatusForbidden, awsfake.S3Error("AccessDenied", "Access Denied"))
-		}, "GarbageCollectionFailed: AccessDenied: Access Denied"},
+		}, []string{"GarbageCollectionFailed"}, "AccessDenied", "GarbageCollectionFailed: AccessDenied: Access Denied"},
 		{"tags unreadable", func(e *testEnv) {
 			e.f.OnError("GetObjectTagging", http.StatusForbidden, awsfake.S3Error("AccessDenied", "Access Denied"))
-		}, "GarbageCollectionFailed: S3GarbageCollectionFailed: AccessDenied: Access Denied"},
+		}, []string{"GarbageCollectionFailed", "S3GarbageCollectionFailed"}, "AccessDenied", "GarbageCollectionFailed: S3GarbageCollectionFailed: AccessDenied: Access Denied"},
 		{"no repository output", func(e *testEnv) {
 			e.cfn.EditStack("CDKToolkit", func(s *awsfake.FakeStack) { s.Outputs = slices.Delete(slices.Clone(s.Outputs), 1, 2) })
-		}, "GarbageCollectionFailed: MissingBootstrapStackOutput: The CDK toolkit stack (CDKToolkit) does not have an output named ImageRepositoryName. Use 'cdk bootstrap' to correct this."},
+		}, []string{"GarbageCollectionFailed", "MissingBootstrapStackOutput"}, "", "GarbageCollectionFailed: MissingBootstrapStackOutput: The CDK toolkit stack (CDKToolkit) does not have an output named ImageRepositoryName. Use 'cdk bootstrap' to correct this."},
 		{"images undescribable", func(e *testEnv) {
 			e.f.OnError("DescribeImages", http.StatusBadRequest, `{"__type":"RepositoryNotFoundException","message":"gone"}`)
-		}, "GarbageCollectionFailed: EcrGarbageCollectionFailed: RepositoryNotFoundException: gone"},
+		}, []string{"GarbageCollectionFailed", "EcrGarbageCollectionFailed"}, "RepositoryNotFoundException", "GarbageCollectionFailed: EcrGarbageCollectionFailed: RepositoryNotFoundException: gone"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			e := newEnv(t)
@@ -123,37 +125,71 @@ func TestCollectErrorShapes(t *testing.T) {
 			e.defaultImages()
 			tc.setup(e)
 			err := e.collect(t, Options{Action: ActionTag, RollbackBufferDays: 1})
-			if err == nil || jsString(err) != tc.want {
-				t.Fatalf("error = %v, want %s", err, tc.want)
+			if got := toolkitCodes(err); !slices.Equal(got, tc.codes) {
+				t.Fatalf("error = %v, codes %q, want %q", err, got, tc.codes)
 			}
-			if _, ok := errors.AsType[smithy.APIError](err); ok {
-				t.Error("the error keeps its cause")
+			ae, ok := errors.AsType[smithy.APIError](err)
+			if tc.cause != "" && (!ok || ae.ErrorCode() != tc.cause) {
+				t.Errorf("error = %#v, want it to keep its cause, %s", err, tc.cause)
+			}
+			if tc.cause == "" && ok {
+				t.Errorf("error = %#v, want no AWS error", err)
 			}
 		})
 	}
 }
 
-func TestStringified(t *testing.T) {
-	cause := &smithy.GenericAPIError{Code: "AccessDenied", Message: "Access Denied"}
-	// M.3-D5: mirrors upstream pending review: the cause becomes text.
-	err := stringified(t.Context(), "S3GarbageCollectionFailed", "", cause)
-	if err.Error() != "AccessDenied: Access Denied" || errors.Is(err, cause) || !errors.Is(err, &cdkerr.Error{Kind: cdkerr.KindToolkit, Code: "S3GarbageCollectionFailed"}) {
-		t.Errorf("stringified = %#v", err)
+// toolkitCodes returns the codes of the toolkit errors in err's chain, outermost first.
+func toolkitCodes(err error) []string {
+	var codes []string
+	for ; err != nil; err = errors.Unwrap(err) {
+		if ce, ok := err.(*cdkerr.Error); ok {
+			codes = append(codes, ce.Code)
+		}
 	}
-	err = stringified(t.Context(), "GarbageCollectionFailed", "", err)
-	if jsString(err) != "GarbageCollectionFailed: S3GarbageCollectionFailed: AccessDenied: Access Denied" {
-		t.Errorf("stringified twice = %s", jsString(err))
-	}
-	if err := stringified(t.Context(), "StackRefreshFailed", "Error refreshing stacks: ", cause); err.Error() != "Error refreshing stacks: AccessDenied: Access Denied" {
-		t.Errorf("stringified with a prefix = %v", err)
-	}
+	return codes
+}
 
-	// A cancelled context's error keeps its cause, for the cancellation rules.
-	ctx, cancel := context.WithCancel(t.Context())
-	cancel()
-	err = stringified(ctx, "StackRefreshFailed", "Error refreshing stacks: ", context.Canceled)
-	if !errors.Is(err, context.Canceled) || err.Error() != "Error refreshing stacks: context canceled" || !errors.Is(err, &cdkerr.Error{Code: "StackRefreshFailed"}) {
-		t.Errorf("stringified when cancelled = %#v", err)
+// TestFailed pins M.3-D5's fix: an error keeps its cause and its text, where upstream's becomes the text "<name>: <message>", here "AccessDenied: Access Denied", its cause lost.
+func TestFailed(t *testing.T) {
+	cause := &smithy.GenericAPIError{Code: "AccessDenied", Message: "Access Denied"}
+	err := failed("S3GarbageCollectionFailed", "", cause)
+	if err.Error() != cause.Error() || !errors.Is(err, cause) || !errors.Is(err, &cdkerr.Error{Kind: cdkerr.KindToolkit, Code: "S3GarbageCollectionFailed"}) {
+		t.Errorf("failed = %#v", err)
+	}
+	err = failed("GarbageCollectionFailed", "", err)
+	if !errors.Is(err, cause) || !slices.Equal(toolkitCodes(err), []string{"GarbageCollectionFailed", "S3GarbageCollectionFailed"}) {
+		t.Errorf("failed twice = %#v", err)
+	}
+	if err := failed("StackRefreshFailed", "Error refreshing stacks", context.Canceled); !errors.Is(err, context.Canceled) || err.Error() != "Error refreshing stacks: context canceled" {
+		t.Errorf("failed with a message = %v", err)
+	}
+}
+
+// TestCollectRefusesNegativeBuffers pins M.3-D4's fix: a negative buffer fails before anything is sent, naming the option, where upstream takes a negative rollback buffer as none, and a negative created buffer as a cutoff after the start, which protects nothing.
+func TestCollectRefusesNegativeBuffers(t *testing.T) {
+	for _, tc := range []struct {
+		opts Options
+		want string
+	}{
+		{Options{Action: ActionTag, RollbackBufferDays: -1}, "RollbackBufferDays must not be negative, got -1"},
+		{Options{Action: ActionPrint, CreatedBufferDays: -0.5}, "CreatedBufferDays must not be negative, got -0.5"},
+	} {
+		t.Run(tc.want, func(t *testing.T) {
+			e := newEnv(t)
+			e.defaultObjects()
+			before := len(e.f.Calls())
+			err := e.collect(t, tc.opts)
+			if ce, ok := errors.AsType[*cdkerr.Error](err); !ok || ce.Kind != cdkerr.KindToolkit || err.Error() != tc.want {
+				t.Errorf("error = %v, want %q", err, tc.want)
+			}
+			if calls := e.f.Calls()[before:]; len(calls) != 0 {
+				t.Errorf("calls %+v, want none", calls)
+			}
+			if msgs := e.rec.Messages(); len(msgs) != 0 {
+				t.Errorf("messages %+v, want none", msgs)
+			}
+		})
 	}
 }
 
@@ -185,8 +221,8 @@ func TestCollectCancelled(t *testing.T) {
 	}
 }
 
-// A batch waits for a refresh when the last is more than 10 minutes old; a refresh that failed means none comes, and the wait times out 10 minutes later (M.3-D8, mirrored pending review).
-func TestCollectWaitsForAStaleRefresh(t *testing.T) {
+// TestCollectFailsAfterAFailedRefresh pins M.3-D8's fix: a batch that would wait for a refresh, the last being more than 10 minutes old, fails at once when a background refresh has failed, StackRefreshFailed with its cause, and no further batch is read, where upstream's wait times out 10 minutes later, at 21 minutes, with StackRefreshTimeout.
+func TestCollectFailsAfterAFailedRefresh(t *testing.T) {
 	for _, tc := range []struct {
 		typ      AssetType
 		listOp   string
@@ -217,11 +253,17 @@ func TestCollectWaitsForAStaleRefresh(t *testing.T) {
 					return e.cfn.Serve(c)
 				})
 				err := Collect(t.Context(), iohelper.New(e.rec, iohost.ActionGC), envOf(), e.f.ConfigFor(region), Options{Action: ActionPrint, Type: tc.typ})
-				if want := "GarbageCollectionFailed: " + tc.passCode + ": StackRefreshTimeout: refreshStacks took too long; the background thread likely threw an error"; err == nil || jsString(err) != want {
-					t.Errorf("error = %v, want %s", err, want)
+				if got, want := toolkitCodes(err), []string{"GarbageCollectionFailed", tc.passCode, "StackRefreshFailed"}; !slices.Equal(got, want) {
+					t.Errorf("error = %v, codes %q, want %q", err, got, want)
 				}
-				if elapsed := time.Since(epoch); elapsed != 21*time.Minute {
-					t.Errorf("elapsed %v, want 21 minutes: 11 to read, 10 to wait", elapsed)
+				if ae, ok := errors.AsType[smithy.APIError](err); !ok || ae.ErrorCode() != "ValidationError" {
+					t.Errorf("error = %#v, want it to keep the refresh's cause", err)
+				}
+				if elapsed := time.Since(epoch); elapsed != 11*time.Minute {
+					t.Errorf("elapsed %v, want 11 minutes, to read, and no wait", elapsed)
+				}
+				if listings != 2 {
+					t.Errorf("%s calls = %d, want 2, with no batch read after the failure", tc.listOp, listings)
 				}
 				if refreshes != 2 {
 					t.Errorf("ListStacks calls = %d, want 2: the first read and the refresh that failed", refreshes)
