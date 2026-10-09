@@ -136,7 +136,9 @@
 //   - a stack's error is "<stack name> failed: " and its cause, which errors.Is and errors.As find, such as a deployment's or a bootstrap stack's error, where upstream's is a new error named after the cause's code;
 //   - the outputs file is written once, however the deployment ends, a file that can't be written is joined with the deployment's error, and two selected stacks with one name are refused before anything is deployed, where upstream writes the file after each stack, replaces the deployment's error with the file's, and writes the outputs of whichever of the two finished last;
 //   - every message of a rollback the deployment performs first carries the deploy action, where upstream's work sends its own with the rollback action;
-//   - a stack's span ends when it fails, where upstream's is left open.
+//   - a stack's span ends when it fails, where upstream's is left open;
+//   - a replacement in a deployment with rollback disabled executes the change set approved again, with rollback enabled, where upstream removes it and executes a new one nobody approved;
+//   - a stack with no resources is deleted polling at the deployment's interval, where upstream polls at the defaults.
 //
 // # Rollback
 //

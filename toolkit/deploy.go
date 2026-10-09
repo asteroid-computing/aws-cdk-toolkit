@@ -181,7 +181,7 @@ type DeployedStack struct {
 // Publishing assets isn't built yet, so a stack with assets to publish, the template asset included that aws-cdk-lib's default synthesizer gives every stack, fails the action with a [cdkerr.KindToolkit] error before anything is deployed, as does a template too large to pass to CloudFormation directly, before its stack is deployed; the CDK CLI deploys them, or prepares their change sets for [ExecuteChangeSetDeployment], which publishes nothing (K.3-D2).
 //
 // Each stack is deployed as upstream's deploy action deploys it.
-// A stack with no resources is skipped, with CDK_TOOLKIT_W5021, or, when it exists, deleted, with CDK_TOOLKIT_W5022, as [Toolkit.Destroy] deletes it, asking CDK_TOOLKIT_I7010, whose decline fails the stack with Code "DestroyAborted"; it is deleted with opts.RoleARN, but polling at the defaults, whatever StackEventPollingInterval says, as upstream's is.
+// A stack with no resources is skipped, with CDK_TOOLKIT_W5021, or, when it exists, deleted, with CDK_TOOLKIT_W5022, as [Toolkit.Destroy] deletes it, asking CDK_TOOLKIT_I7010, whose decline fails the stack with Code "DestroyAborted"; it is deleted with opts.RoleARN and StackEventPollingInterval, where upstream's polls at the defaults (K.3-D9).
 // Otherwise the stack is looked up with its deploy role assumed, its bootstrap stack's version checked, and deployed with its execution role, or opts.RoleARN, both with their placeholders replaced, by the method opts.Method names.
 // A change set is prepared first, unless the deployment would change nothing, which is skipped, unless forced; then CDK_TOOLKIT_I5060 asks to deploy it, unless it has no changes; its payload carries the change set, but no diff yet.
 // A direct deployment asks before it starts, with no change set, as upstream's does.
@@ -189,7 +189,7 @@ type DeployedStack struct {
 // CDK_TOOLKIT_I5060 defaults to yes, so that a host that doesn't answer requests, console.Default() included, deploys without asking, as upstream's non-interactive host does; a decline fails the stack with a [cdkerr.KindAborted] error with Code "DeployAborted".
 //
 // The deployment is a span, CDK_TOOLKIT_I5100 to CDK_TOOLKIT_I5001.
-// A stack paused in a failed state is rolled back first, as [Toolkit.Rollback] rolls it back, with opts.RoleARN and the polling interval, once CDK_TOOLKIT_I5050 confirms it, and deployed again with rollback enabled, without asking CDK_TOOLKIT_I5060 again (K.3-D6); so is a deployment with rollback disabled whose change set replaces a resource, which is prepared again with rollback enabled and executed.
+// A stack paused in a failed state is rolled back first, as [Toolkit.Rollback] rolls it back, with opts.RoleARN and the polling interval, once CDK_TOOLKIT_I5050 confirms it, and deployed again with rollback enabled, without asking CDK_TOOLKIT_I5060 again (K.3-D6); a deployment with rollback disabled whose change set replaces a resource asks CDK_TOOLKIT_I5050 too, then executes the change set approved, with rollback enabled, where upstream prepares a new one and executes it (K.3-D5).
 // Declining CDK_TOOLKIT_I5050 fails the stack with Code "RollbackAborted", or "ReplacementRollbackAborted".
 // Every message of the rollback carries the deploy action, its work's included, the event monitor's among them, where upstream's work sends its own with the rollback action (K.3-D8).
 // A deployed stack gets CDK_TOOLKIT_I5900, with "(no changes)" when nothing changed, CDK_TOOLKIT_I5000, CDK_TOOLKIT_W5902 for the resources express mode left stabilizing, and CDK_TOOLKIT_I5901 with its outputs and its ARN.
@@ -198,7 +198,7 @@ type DeployedStack struct {
 // A stack's error is "<stack name> failed: " and its cause, which errors.Is and errors.As find, as they do a cancellation's (K.3-D11); the errors of stacks that failed together are joined.
 // A change set the deployment prepared and didn't execute is deleted on every way out, and with it a stack that was only its shell.
 //
-// It departs from upstream in eight places:
+// It departs from upstream in ten places:
 //
 //   - a negative Concurrency is refused before synthesis, where upstream's work graph never settles (G.8-D5);
 //   - when a stack fails, the stacks deployed until then are returned beside the errors of every stack that failed, joined, where upstream rejects with the last error only (EI-1, EI-4);
@@ -207,7 +207,9 @@ type DeployedStack struct {
 //   - a stack's error wraps its cause, so that errors.As finds a deployment's or a bootstrap stack's error directly, where upstream's is a new error naming the cause's code (K.3-D11);
 //   - the outputs file is written once, when Deploy returns, however it returns, where upstream writes it after each stack that gets far enough; a file that can't be written is joined with the deployment's error, or returned beside the result of a deployment that succeeded, where upstream's write error replaces the deployment's; and two selected stacks with one name fail the action before anything is deployed, where upstream writes the outputs of whichever finished last (G.11-D3, G.11-D4, G.11-D6);
 //   - every message of a rollback the deployment performs first carries the deploy action, where upstream's work sends its own with the rollback action (K.3-D8);
-//   - a stack's span ends when the stack fails, with its usual "Total time" text, where upstream leaves it open (K.3-D10).
+//   - a stack's span ends when the stack fails, with its usual "Total time" text, where upstream leaves it open (K.3-D10);
+//   - a change set that replaces a resource, in a deployment with rollback disabled, is executed again with rollback enabled once CDK_TOOLKIT_I5050 confirms it, so that the change set executed is the one approved, where upstream removes it and executes a new one nobody approved (K.3-D5);
+//   - a stack with no resources is deleted polling at StackEventPollingInterval, where upstream polls at the defaults whatever the option says (K.3-D9).
 //
 // Cancelling ctx stops new deployments; a CloudFormation operation already started goes on, as the toolkit's Cancellation section says.
 func (t *Toolkit) Deploy(ctx context.Context, src Source, opts DeployOptions) (*DeployResult, error) {
@@ -397,10 +399,12 @@ func (d *deployment) deployEmptyStack(ctx context.Context, s *cloudassembly.Stac
 	if err := io.Notify(ctx, iohost.ToolkitW5022.Msg(s.DisplayName+": stack has no resources, deleting existing stack.", nil)); err != nil {
 		return err
 	}
-	// K.3-D9: mirrors upstream pending review: only the role is passed, so the stack is deleted polling at the defaults, whatever StackEventPollingInterval says.
+	// The deployment's polling interval is passed with the role, which fixes an upstream defect (K.3-D9, #82): upstream passes only the role, so the stack is deleted polling at the defaults, whatever stackEventPollingInterval says.
+	// Express isn't passed, as upstream doesn't pass it.
 	_, err = d.t.destroy(ctx, d.sv, d.a, "deploy", DestroyOptions{
-		Stacks:  cloudassembly.Selector{Strategy: cloudassembly.StrategyPatternMustMatchSingle, Patterns: []string{s.HierarchicalID()}},
-		RoleARN: d.opts.RoleARN,
+		Stacks:                    cloudassembly.Selector{Strategy: cloudassembly.StrategyPatternMustMatchSingle, Patterns: []string{s.HierarchicalID()}},
+		RoleARN:                   d.opts.RoleARN,
+		StackEventPollingInterval: d.opts.StackEventPollingInterval,
 	})
 	return err
 }
@@ -549,12 +553,13 @@ func (st *stackDeployment) run(ctx context.Context, resources int) (_ *DeployedS
 func (st *stackDeployment) deploy(ctx context.Context, sio *iohelper.Helper, first pass, rollback deploy.Rollback) (*deploy.Deployed, error) {
 	d := st.d
 	p := first
+	reexecute := false // the pass's change set is executed again, with rollback enabled (K.3-D5)
 	for iteration := 1; ; iteration++ {
 		if iteration > 2 {
 			return nil, &cdkerr.Error{Kind: cdkerr.KindToolkit, Code: "DeployLoopUnstable", Msg: "This loop should have stabilized in 2 iterations, but didn't. If you are seeing this error, please report it at https://github.com/aws/aws-cdk/issues/new/choose"}
 		}
-		// A retry starts again from Lookup, since the stack has changed, and creates a new change set, which isn't approved again (K.3-D6).
-		if iteration > 1 || p == (pass{}) {
+		// A retry after a rollback starts again from Lookup, since the stack has changed, and creates a new change set, which isn't approved again (K.3-D6).
+		if !reexecute && (iteration > 1 || p == (pass{})) {
 			var err error
 			if p, err = st.prepare(ctx, rollback); err != nil {
 				return nil, err
@@ -602,13 +607,11 @@ func (st *stackDeployment) deploy(ctx context.Context, sio *iohelper.Helper, fir
 			if err := confirmRollback(ctx, sio, `Change includes a replacement which cannot be deployed with "--no-rollback"`, concurrency, "ReplacementRollbackAborted"); err != nil {
 				return nil, err
 			}
-			// K.3-D5: mirrors upstream pending review: the approved change set is removed, and the next pass prepares a new one with rollback enabled and executes it, where executing the same one again with rollback enabled would do.
-			if p.cs != nil {
-				if err := p.cs.Cleanup(ctx); err != nil {
-					return nil, err
-				}
-			}
+			// The approved change set is executed again, with rollback enabled, which fixes an upstream defect (K.3-D5, #82): upstream removes it and executes a new one with rollback enabled, which nobody approved, though rollback is a parameter of the execution, not of the change set, and nothing on the stack has changed.
+			// Only a change set can need this, since a direct deployment can't see a replacement.
+			p.cs.EnableRollback()
 			rollback = deploy.RollbackEnabled
+			reexecute = true
 		}
 	}
 }

@@ -794,22 +794,34 @@ func TestDeployDecisions(t *testing.T) {
 			t.Errorf("Deploy() = %v, want a deployment error", err)
 		}
 	})
-	t.Run("the replacement path prepares and executes a new change set with rollback on (K.3-D5: mirrors upstream pending review)", func(t *testing.T) {
+	t.Run("the replacement path executes the approved change set again, with rollback on (K.3-D5)", func(t *testing.T) {
 		e := newDeployEnv(t)
 		e.m.CreateStackSync(awsfake.StackSetup{Name: "Stack1", TemplateBody: `{"Resources": {"Role1ABCC5F0": {"Type": "AWS::IAM::Role"}}}`})
 		e.m.OverrideNextChangeSetChanges([]types.Change{replacement("Role1ABCC5F0")})
-		if _, err := e.deploy(t, stripped("stack-with-role"), DeployOptions{Rollback: RollbackDisabled}); err != nil {
+		res, err := e.deploy(t, stripped("stack-with-role"), DeployOptions{Rollback: RollbackDisabled})
+		if err != nil {
 			t.Fatal(err)
 		}
-		if got := e.calls("CreateChangeSet", "DeleteChangeSet", "ExecuteChangeSet"); !slices.Equal(got, []string{"DeleteChangeSet", "CreateChangeSet", "DeleteChangeSet", "DeleteChangeSet", "CreateChangeSet", "ExecuteChangeSet"}) {
-			t.Errorf("calls %v, want the approved change set deleted, and a new one created and executed", got)
+		// Upstream's calls are DeleteChangeSet, CreateChangeSet, DeleteChangeSet, then DeleteChangeSet, CreateChangeSet and ExecuteChangeSet: the approved change set removed, and a new one created and executed.
+		if got := e.calls("CreateChangeSet", "DeleteChangeSet", "ExecuteChangeSet"); !slices.Equal(got, []string{"DeleteChangeSet", "CreateChangeSet", "ExecuteChangeSet"}) {
+			t.Errorf("calls %v, want one change set created and executed, where upstream creates a second", got)
 		}
-		created := e.f.CallsTo("CreateChangeSet")
+		reqs := e.rec.WithCode(iohost.ToolkitI5060.ID)
 		executed := e.f.CallsTo("ExecuteChangeSet")
+		if len(reqs) != 1 || len(executed) != 1 {
+			t.Fatalf("%d CDK_TOOLKIT_I5060 requests and %d executions, want one of each", len(reqs), len(executed))
+		}
+		approved, ok := reqs[0].Data.(iohost.DeployConfirmationRequest)
+		if !ok || approved.ChangeSet == nil {
+			t.Fatalf("CDK_TOOLKIT_I5060 data %#v, want the change set", reqs[0].Data)
+		}
+		awsfake.WantParams(t, executed[0], map[string]string{"ChangeSetName": aws.ToString(approved.ChangeSet.ChangeSetId)})
 		if executed[0].Params.Get("DisableRollback") != "" {
 			t.Errorf("ExecuteChangeSet params %v, want rollback on", executed[0].Params)
 		}
-		awsfake.WantParams(t, created[1], map[string]string{"ChangeSetName": "cdk-deploy-change-set"})
+		if st, _ := e.m.Stack("Stack1"); st.Status != "UPDATE_COMPLETE" || len(res.Stacks) != 1 {
+			t.Errorf("stack is %s, result %+v; want UPDATE_COMPLETE and the stack", st.Status, res)
+		}
 		if n := len(e.rec.WithCode(iohost.ToolkitI5050.ID)); n != 1 {
 			t.Errorf("%d CDK_TOOLKIT_I5050 requests, want 1", n)
 		}
@@ -998,15 +1010,27 @@ func TestDeployDecisions(t *testing.T) {
 			t.Errorf("Deploy() = %v, %d deletions; want DestroyAborted and none", err, len(e.f.CallsTo("DeleteStack")))
 		}
 	})
-	t.Run("the empty stack is deleted polling at the defaults (K.3-D9: mirrors upstream pending review)", func(t *testing.T) {
-		e := newDeployEnv(t)
-		e.given("TopLevelStack")
-		reads := e.readsAfter("DeleteStack")
-		if _, err := e.deploy(t, stripped("stack-with-stage"), DeployOptions{Stacks: patterns("TopLevelStack"), StackEventPollingInterval: 10 * time.Second}); err != nil {
-			t.Fatal(err)
-		}
-		if len(*reads) < 2 || (*reads)[1]-(*reads)[0] != 5*time.Second {
-			t.Errorf("status read at %v after the deletion, want reads 5s apart, the default", *reads)
+	t.Run("the empty stack is deleted polling at the deployment's interval (K.3-D9)", func(t *testing.T) {
+		// Upstream polls at the defaults whatever the option says, as the zero option does here.
+		for _, tc := range []struct {
+			name     string
+			interval time.Duration
+			want     time.Duration
+		}{
+			{"the option", 10 * time.Second, 10 * time.Second},
+			{"no option, the default, as upstream's always is", 0, 5 * time.Second},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				e := newDeployEnv(t)
+				e.given("TopLevelStack")
+				reads := e.readsAfter("DeleteStack")
+				if _, err := e.deploy(t, stripped("stack-with-stage"), DeployOptions{Stacks: patterns("TopLevelStack"), StackEventPollingInterval: tc.interval}); err != nil {
+					t.Fatal(err)
+				}
+				if len(*reads) < 2 || (*reads)[1]-(*reads)[0] != tc.want {
+					t.Errorf("status read at %v after the deletion, want reads %v apart", *reads, tc.want)
+				}
+			})
 		}
 	})
 	t.Run("a failed stack's span is ended, where upstream's is left open (K.3-D10)", func(t *testing.T) {
