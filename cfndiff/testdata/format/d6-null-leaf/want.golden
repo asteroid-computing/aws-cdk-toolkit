@@ -1,10 +1,10 @@
 Parameters
-[~] Parameter Env: undefined to {"Type":"String"}
+[~] Parameter Env: null to {"Type":"String"}
 
 Resources
 [~] AWS::S3::Bucket Site
  ├─ [+] AccelerateConfiguration
- │   └─ undefined
+ │   └─ null
  └─ [-] Tags
-     └─ undefined
+     └─ null
 

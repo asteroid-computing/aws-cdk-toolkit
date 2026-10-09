@@ -2,4 +2,13 @@ Resources
 [-] AWS::SQS::Queue Gone destroy
 [~] AWS::S3::Bucket Site
  └─ [~] WebsiteConfiguration
---- error: TypeError: Cannot convert undefined or null to object
+     └─ @@ -1,1 +1,3 @@
+        [-] null
+        [+] {
+        [+]   "IndexDocument": "index.html"
+        [+] }
+[~] AWS::SNS::Topic Later
+ └─ [~] DisplayName
+     ├─ [-] old
+     └─ [+] new
+

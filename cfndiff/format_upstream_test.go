@@ -11,7 +11,7 @@ import (
 // format.test.ts: "format value can handle partial json strings".
 func TestFormatValueCanHandlePartialJSONStrings(t *testing.T) {
 	v := template(t, `{"nice": "great", "partialJson": "{\"wow\": \"great"}`)
-	got := (&formatter{color: true}).formatValue(v, red)
+	got := (&formatter{color: true}).formatValue(v, true, red)
 	if want := paint(true, `{"nice":"great","partialJson":"{\"wow\": \"great"}`, red); got != want {
 		t.Errorf("formatValue = %q, want %q", got, want)
 	}

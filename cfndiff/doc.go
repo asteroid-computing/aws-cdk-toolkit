@@ -128,17 +128,12 @@
 //
 // # Rendering defects fixed
 //
-// One upstream defect in the renderer is fixed, in two small functions whose tests show what upstream gets wrong (#75):
+// Three upstream defects in the renderer are fixed, each in small functions whose tests and golden cases show what upstream gets wrong (#75):
 //
+//   - J.5-D6, walksKeys and formatValue: a change inside a value is walked key by key only when both sides are objects, neither a list nor null; any other pair is written as a removal and an addition, or compared as JSON, line by line, when either side is a list, an object or null; and null is written null, a missing value undefined.
+//     Upstream picks how to show a change by the values' JavaScript types, so a property changing between two booleans, at the top or nested, shows its name and no values, null against an object fails the whole render with a TypeError after part of it is written, and an object against a list is shown by the list's indexes; and it writes null as undefined.
+//   - J.5-D7, constructPaths: [Format] and [FormatSecurity] show, for each resource [FormatOptions.Paths] has no path for, changed or not, the aws:cdk:path in its Metadata, from its old value, then its new one, as upstream's Formatter documents that it does; Paths wins.
+//     Upstream reads the resource collection object's own fields rather than its resources, so it finds none, and shows only the caller's paths.
 //   - J.5-D9, colorRows and ruleBetween: the security tables' rows are coloured in the order J.4 sorted them on their plain text (see J.4-D6), and a rule goes between two rows whose second cells differ as plain text, so with colour on the tables are the tables with colour off, coloured.
 //     Upstream colours the rows before it sorts them, so with colour on every removal comes before every addition, and it compares the cells as it holds them, coloured when colour is on, so a row marked "+" and one marked "-" for the same resource have a rule between them with colour on and not with colour off.
-//
-// # Rendering defects mirrored pending review
-//
-// Two upstream defects in the renderer are mirrored, each in small functions with their own tests, until their fixes are reviewed:
-//
-//   - J.5-D6, walksKeys and formatValue: upstream picks how to show a change by the values' JavaScript types, so a property changing between two booleans shows its name and no values, null against an object fails the whole render with upstream's TypeError, after part of it is written, and an object against a list is shown by the list's indexes; and it writes null as undefined.
-//     The proposed fix walks only two objects that are neither lists nor null, shows any other pair as values or as JSON, and writes null as null.
-//   - J.5-D7, constructPaths: upstream means to show each resource's aws:cdk:path metadata as its construct path, but reads the wrong object and finds none, so only the caller's [FormatOptions.Paths] are shown.
-//     The proposed fix reads the metadata where Paths has no path.
 package cfndiff

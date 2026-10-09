@@ -5,6 +5,7 @@ import (
 	"errors"
 	"flag"
 	"io/fs"
+	"maps"
 	"math/rand/v2"
 	"os"
 	"path/filepath"
@@ -63,12 +64,29 @@ func runFormatCase(t *testing.T, dir string) string {
 	return b.String()
 }
 
+// fixedGoldens are the golden cases whose text isn't upstream's rendering because they show an upstream defect this package fixes, with the decision each pins.
+// Every other case differs from upstream's rendering only by the departures the package documentation lists (J.5-D3, J.5-D4, J.5-D5, J.5-D8).
+var fixedGoldens = map[string]string{
+	"d6-null-leaf":           "J.5-D6: null is written null, where upstream writes undefined",
+	"d6-null-to-object":      "J.5-D6: null against an object is compared as JSON, where upstream's render fails",
+	"d6-walks-keys":          "J.5-D6: booleans show their values and an object against a list is compared as JSON, where upstream shows no values and walks the list's indexes",
+	"d7-paths-from-metadata": "J.5-D7: a resource's aws:cdk:path is shown, where upstream shows none",
+	"sso-conditional-list":   "J.4-D10: a list cell that isn't a list is written as its text, where upstream's printing fails",
+	"security-tables-color":  "J.5-D9: rows are coloured after sorting, where upstream puts every removal first",
+	"color":                  "J.5-D9: rows are coloured after sorting, where upstream puts every removal first",
+}
+
 // TestFormatGolden writes each case in testdata/format and compares the text with the case's want.golden (EJ-6).
 // Run `go test ./cfndiff -run TestFormatGolden -update` to rewrite the golden files after an intended change, then review the diff.
 func TestFormatGolden(t *testing.T) {
 	dirs, err := filepath.Glob("testdata/format/*")
 	if err != nil || len(dirs) == 0 {
 		t.Fatalf("no cases in testdata/format: %v", err)
+	}
+	for name := range fixedGoldens {
+		if !slices.Contains(dirs, filepath.Join("testdata/format", name)) {
+			t.Errorf("fixedGoldens names %s, which isn't a case in testdata/format", name)
+		}
 	}
 	for _, dir := range dirs {
 		t.Run(filepath.Base(dir), func(t *testing.T) {
@@ -208,7 +226,7 @@ func TestImpactWords(t *testing.T) {
 	}
 }
 
-// J.5-D6, mirrored: walksKeys walks the keys of two values of the same JavaScript type unless the old one is a list, a string or a number, so booleans, null against an object, and an object against a list are walked.
+// J.5-D6: walksKeys walks the keys only of two objects, neither a list nor null; upstream's walks two values of the same JavaScript type unless the old one is a list, a string or a number, so it walks booleans, null against an object, and an object against a list.
 func TestWalksKeys(t *testing.T) {
 	obj, list := &Object{}, []any{}
 	for _, tt := range []struct {
@@ -219,11 +237,12 @@ func TestWalksKeys(t *testing.T) {
 		hasNew bool
 		want   bool
 	}{
-		{"two booleans", true, true, false, true, true},
 		{"two objects", obj, true, obj, true, true},
-		{"null and object", nil, true, obj, true, true},
-		{"object and null", obj, true, nil, true, true},
-		{"object and list", obj, true, list, true, true},
+		// Upstream walks the next four.
+		{"two booleans", true, true, false, true, false},
+		{"null and object", nil, true, obj, true, false},
+		{"object and null", obj, true, nil, true, false},
+		{"object and list", obj, true, list, true, false},
 		{"list and object", list, true, obj, true, false},
 		{"two lists", list, true, list, true, false},
 		{"two strings", "a", true, "b", true, false},
@@ -239,73 +258,95 @@ func TestWalksKeys(t *testing.T) {
 	}
 }
 
-// J.5-D6, mirrored: a changed boolean shows its name and no values, and walking null against an object fails the render after what came before it is written.
-func TestFormatObjectDiffAsUpstream(t *testing.T) {
+// J.5-D6: a changed boolean shows its two values, at the top of a property and nested in one, and null against an object, either way round, is compared as JSON, line by line.
+// Upstream shows the boolean's name and no values, and fails the render on null against an object after what came before it is written.
+func TestFormatObjectDiff(t *testing.T) {
 	got := formatText(t,
-		templateOf("B", cfnResource("AWS::S3::Bucket", `{"ObjectLockEnabled": true}`)),
-		templateOf("B", cfnResource("AWS::S3::Bucket", `{"ObjectLockEnabled": false}`)), FormatOptions{})
-	if want := "Resources\n[~] AWS::S3::Bucket B replace\n └─ [~] ObjectLockEnabled (requires replacement)\n\n"; got != want {
-		t.Errorf("boolean change:\ngot  %q\nwant %q", got, want)
+		templateOf("B", cfnResource("AWS::S3::Bucket", `{"ObjectLockEnabled": true, "VersioningConfiguration": {"MfaDelete": false}}`)),
+		templateOf("B", cfnResource("AWS::S3::Bucket", `{"ObjectLockEnabled": false, "VersioningConfiguration": {"MfaDelete": true}}`)), FormatOptions{})
+	if want := "Resources\n[~] AWS::S3::Bucket B replace\n ├─ [~] ObjectLockEnabled (requires replacement)\n │   ├─ [-] true\n │   └─ [+] false\n └─ [~] VersioningConfiguration\n     └─ [~] .MfaDelete:\n         ├─ [-] false\n         └─ [+] true\n\n"; got != want {
+		t.Errorf("boolean changes:\ngot  %q\nwant %q", got, want)
 	}
-
-	d := fullDiff(t, templateOf("B", cfnResource("AWS::S3::Bucket", `{"WebsiteConfiguration": {"IndexDocument": "i"}}`)), templateOf("B", cfnResource("AWS::S3::Bucket", `{"WebsiteConfiguration": null}`)))
-	var b strings.Builder
-	err := Format(&b, d, FormatOptions{})
-	if err == nil || err.Error() != "TypeError: Cannot convert undefined or null to object" {
-		t.Errorf("object to null: error %v, want Node's TypeError", err)
-	}
-	if want := "Resources\n[~] AWS::S3::Bucket B\n └─ [~] WebsiteConfiguration\n"; b.String() != want {
-		t.Errorf("object to null: wrote %q, want %q", b.String(), want)
+	for _, tt := range []struct{ old, new, want string }{
+		{`{"IndexDocument": "i"}`, `null`, "Resources\n[~] AWS::S3::Bucket B\n └─ [~] WebsiteConfiguration\n     └─ @@ -1,3 +1,1 @@\n        [-] {\n        [-]   \"IndexDocument\": \"i\"\n        [-] }\n        [+] null\n\n"},
+		{`null`, `{"IndexDocument": "i"}`, "Resources\n[~] AWS::S3::Bucket B\n └─ [~] WebsiteConfiguration\n     └─ @@ -1,1 +1,3 @@\n        [-] null\n        [+] {\n        [+]   \"IndexDocument\": \"i\"\n        [+] }\n\n"},
+		// Null against a value that isn't a list or an object is compared as JSON, as upstream's typeof makes it, and as before the fix.
+		{`null`, `"x"`, "Resources\n[~] AWS::S3::Bucket B\n └─ [~] WebsiteConfiguration\n     └─ @@ -1,1 +1,1 @@\n        [-] null\n        [+] \"x\"\n\n"},
+	} {
+		d := fullDiff(t, templateOf("B", cfnResource("AWS::S3::Bucket", `{"WebsiteConfiguration": `+tt.old+`}`)), templateOf("B", cfnResource("AWS::S3::Bucket", `{"WebsiteConfiguration": `+tt.new+`}`)))
+		var b strings.Builder
+		if err := Format(&b, d, FormatOptions{}); err != nil {
+			t.Errorf("%s to %s: %v", tt.old, tt.new, err)
+		}
+		if b.String() != tt.want {
+			t.Errorf("%s to %s:\ngot  %q\nwant %q", tt.old, tt.new, b.String(), tt.want)
+		}
 	}
 }
 
-// J.5-D6, mirrored: formatValue writes null as a missing value, undefined, and other values as upstream's formatValue does.
+// J.5-D6: formatValue writes a missing value as undefined and null as null, and other values as upstream's formatValue does; upstream writes null as undefined too.
 func TestFormatValue(t *testing.T) {
 	f := &formatter{}
 	for _, tt := range []struct {
 		v    any
+		has  bool
 		want string
 	}{
-		{nil, "undefined"},
-		{"text", "text"},
-		{1.5, "1.5"},
-		{false, "false"},
-		{[]any{"a", nil}, `["a",null]`},
+		{nil, false, "undefined"},
+		{nil, true, "null"},
+		{"text", true, "text"},
+		{1.5, true, "1.5"},
+		{false, true, "false"},
+		{[]any{"a", nil}, true, `["a",null]`},
 	} {
-		if got := f.formatValue(tt.v, red); got != tt.want {
-			t.Errorf("formatValue(%#v) = %q, want %q", tt.v, got, tt.want)
+		if got := f.formatValue(tt.v, tt.has, red); got != tt.want {
+			t.Errorf("formatValue(%#v, %t) = %q, want %q", tt.v, tt.has, got, tt.want)
 		}
 	}
-	if got, want := (&formatter{color: true}).formatValue("x", red), "\x1b[31mx\x1b[39m"; got != want {
+	if got, want := (&formatter{color: true}).formatValue("x", true, red), "\x1b[31mx\x1b[39m"; got != want {
 		t.Errorf("coloured formatValue = %q, want %q", got, want)
 	}
-	if got := (&formatter{color: true}).formatValue(nil, red); got != "undefined" {
-		t.Errorf("coloured formatValue(null) = %q, want undefined without colour", got)
+	if got, want := (&formatter{color: true}).formatValue(nil, true, red), "\x1b[31mnull\x1b[39m"; got != want {
+		t.Errorf("coloured formatValue(null) = %q, want %q", got, want)
+	}
+	if got := (&formatter{color: true}).formatValue(nil, false, red); got != "undefined" {
+		t.Errorf("coloured formatValue(missing) = %q, want undefined without colour", got)
 	}
 }
 
-// J.5-D7, mirrored: the paths shown are the caller's alone, so a resource's aws:cdk:path metadata isn't shown unless the caller passes the path.
+// J.5-D7: the paths shown are the caller's, and, for each resource the caller gives none for, changed or not, the aws:cdk:path in its old metadata, then its new; upstream reads none from the metadata, so shows such a resource by its logical ID alone.
 func TestConstructPaths(t *testing.T) {
-	d := fullDiff(t, `{}`, templateOf("Q", `{"Type": "AWS::SQS::Queue", "Metadata": {"aws:cdk:path": "Stack/Queue/Resource"}}`))
-	if got := constructPaths(nil, d); len(got) != 0 {
-		t.Errorf("constructPaths(nil) = %v, want none", got)
+	queue := func(path string) string {
+		return `{"Type": "AWS::SQS::Queue", "Metadata": {"aws:cdk:path": "` + path + `"}}`
 	}
-	given := map[string]string{"X": "Stack/X"}
-	if got := constructPaths(given, d); len(got) != 1 || got["X"] != "Stack/X" {
-		t.Errorf("constructPaths = %v, want the caller's", got)
+	d := fullDiff(t,
+		templateOf("Q", queue("Stack/Old/Resource"), "Same", queue("Stack/Same/Resource"), "Gone", queue("Stack/Gone/Resource"), "None", `{"Type": "AWS::SQS::Queue", "Metadata": {"aws:cdk:path": 5}}`),
+		templateOf("Q", queue("Stack/New/Resource"), "Same", queue("Stack/Same/Resource"), "Added", queue("Stack/Added/Resource"), "None", `{"Type": "AWS::SQS::Queue", "Metadata": {"aws:cdk:path": ""}}`),
+	)
+	given := map[string]string{"X": "Stack/X", "Same": "Stack/Given"}
+	got := constructPaths(given, d)
+	want := map[string]string{"X": "Stack/X", "Same": "Stack/Given", "Q": "Stack/Old/Resource", "Gone": "Stack/Gone/Resource", "Added": "Stack/Added/Resource"}
+	if !maps.Equal(got, want) {
+		t.Errorf("constructPaths = %v, want %v", got, want)
+	}
+	if len(given) != 2 {
+		t.Errorf("constructPaths changed the caller's paths: %v", given)
+	}
+	if got := constructPaths(nil, d); got["Same"] != "Stack/Same/Resource" {
+		t.Errorf("constructPaths(nil) = %v, want the metadata's paths", got)
 	}
 	var b strings.Builder
 	if err := Format(&b, d, FormatOptions{}); err != nil {
 		t.Fatal(err)
 	}
-	if want := "[+] AWS::SQS::Queue Q\n"; !strings.Contains(b.String(), want) || strings.Contains(b.String(), "Queue Q\x1b") {
+	if want := "[+] AWS::SQS::Queue Added Added\n"; !strings.Contains(b.String(), want) {
 		t.Errorf("Format wrote %q, want the line %q", b.String(), want)
 	}
 	b.Reset()
-	if err := Format(&b, d, FormatOptions{Paths: map[string]string{"Q": "Stack/Queue/Resource"}}); err != nil {
+	if err := Format(&b, d, FormatOptions{Paths: map[string]string{"Added": "Stack/Given/Resource"}}); err != nil {
 		t.Fatal(err)
 	}
-	if want := "[+] AWS::SQS::Queue Queue Q\n"; !strings.Contains(b.String(), want) {
+	if want := "[+] AWS::SQS::Queue Given Added\n"; !strings.Contains(b.String(), want) {
 		t.Errorf("Format with Paths wrote %q, want the line %q", b.String(), want)
 	}
 }

@@ -2,8 +2,8 @@ package cfndiff
 
 import (
 	"cmp"
-	"errors"
 	"io"
+	"maps"
 	"regexp"
 	"slices"
 	"strconv"
@@ -30,7 +30,7 @@ type FormatOptions struct {
 // Each section with changes is a title, its changes, removals first, then additions, then updates, and a blank line.
 // A changed resource shows its type, logical ID and impact, and, for an update, a tree of its changed properties and other keys, with the changes inside each value; two values of which either is a list or an object are compared as JSON, line by line.
 //
-// It returns the first error from w, or where upstream's renderer throws (see objectDiff, J.5-D6); the output written before it stays written, as upstream's does.
+// It returns the first error from w, or from a value that isn't a template value, which only a diff built by hand can hold; the output written before it stays written.
 func Format(w io.Writer, d *TemplateDiff, opts FormatOptions) error {
 	f := newFormatter(w, d, opts)
 	if d.AWSTemplateFormatVersion != nil || d.Transform != nil || d.Description != nil {
@@ -54,7 +54,7 @@ func Format(w io.Writer, d *TemplateDiff, opts FormatOptions) error {
 // FormatSecurity writes only d's IAM and security-group changes to w, as upstream's formatSecurityChanges does: a table for each kind that changed, IAM statements, IAM policies, IAM Identity Center resources and security-group rules, each under its title, then the note that there may be security-related changes not in the list, and a blank line; nothing when there are none.
 // Each table has a row for each addition, marked "+", and each removal, marked "-", in the order [IAMChanges.SummarizeStatements] and its siblings give, with ${LogicalId} and ${LogicalId.Attribute} written with the construct path in Paths in place of the logical ID.
 //
-// It returns the first error from w, or where upstream's printing of an IAM Identity Center table throws (see [IAMChanges.SummarizeSSOPermissionSets]).
+// It returns the first error from w.
 func FormatSecurity(w io.Writer, d *TemplateDiff, opts FormatOptions) error {
 	f := newFormatter(w, d, opts)
 	f.securityChanges(d)
@@ -62,7 +62,7 @@ func FormatSecurity(w io.Writer, d *TemplateDiff, opts FormatOptions) error {
 }
 
 // formatter writes a diff as text: upstream's Formatter.
-// It keeps the first error, from the writer or from where upstream throws, and writes nothing after it.
+// It keeps the first error, from the writer or from a value that isn't a template value, and writes nothing after it.
 type formatter struct {
 	w       io.Writer
 	paths   map[string]string
@@ -75,13 +75,28 @@ func newFormatter(w io.Writer, d *TemplateDiff, opts FormatOptions) *formatter {
 	return &formatter{w: w, paths: constructPaths(opts.Paths, d), context: cmp.Or(opts.ContextLines, 3), color: opts.Color}
 }
 
-// constructPaths returns the construct paths the formatter shows beside logical IDs: the caller's Paths alone.
+// constructPaths returns the construct paths the formatter shows beside logical IDs: the caller's Paths, and, for each resource in d that Paths has no path for, changed or not, the aws:cdk:path in its Metadata, from its old value, then its new one, as upstream's Formatter documents that it does.
+// It doesn't change paths.
 //
-// J.5-D7: mirrors upstream pending review: upstream's Formatter documents that it adds each resource's aws:cdk:path metadata to the paths it is given, but its readConstructPathsFrom iterates the resource collection object's own fields rather than its resources, so it adds nothing, and a resource whose metadata has a path is shown by its logical ID alone unless the caller passes the path.
-// toolkit-lib doesn't notice, because it passes paths it reads from both templates itself.
-// The proposed fix also reads each resource's aws:cdk:path, from its old value, then its new one, where Paths has none; it changes only this function.
-func constructPaths(paths map[string]string, _ *TemplateDiff) map[string]string {
-	return paths
+// J.5-D7 fixes an upstream defect (#75): upstream's readConstructPathsFrom iterates the resource collection object's own fields rather than its resources, so it adds nothing, and a resource whose metadata has a path is shown by its logical ID alone unless the caller passes the path.
+// toolkit-lib doesn't notice, because it passes paths it reads from both templates itself, but a host rendering a diff it was given, without the templates, does.
+func constructPaths(paths map[string]string, d *TemplateDiff) map[string]string {
+	r := maps.Clone(paths)
+	if r == nil {
+		r = map[string]string{}
+	}
+	for id, res := range d.Resources.All() {
+		if _, ok := r[id]; ok {
+			continue
+		}
+		for _, v := range []any{res.Old, res.New} {
+			if p, _ := member(member(v, "Metadata"), "aws:cdk:path").(string); p != "" {
+				r[id] = p
+				break
+			}
+		}
+	}
+	return r
 }
 
 // print writes a line, unless an error has been kept.
@@ -179,8 +194,8 @@ func (f *formatter) difference(entryType, id string, d *Difference) {
 	if d == nil || !d.IsDifferent() {
 		return
 	}
-	old := f.formatValue(d.Old, red)
-	new := f.formatValue(d.New, green)
+	old := f.formatValue(d.Old, d.HasOld, red)
+	new := f.formatValue(d.New, d.HasNew, green)
 	value := old + " to " + new
 	switch {
 	case d.IsAddition():
@@ -191,13 +206,11 @@ func (f *formatter) difference(entryType, id string, d *Difference) {
 	f.print(f.prefix(d) + " " + paint(f.color, entryType, cyan) + " " + f.logicalID(id) + ": " + value)
 }
 
-// formatValue writes a value as upstream's formatValue does: a string as it is, and anything else as JSON, in the colour.
-// A missing value, which the model holds as nil, is JavaScript's undefined.
+// formatValue writes a value as upstream's formatValue does: a string as it is, and anything else as JSON, in the colour; a missing value is JavaScript's undefined, and null is null.
 //
-// J.5-D6: mirrors upstream pending review: upstream writes null, as it writes a missing value, as undefined, so a value changing from null shows as "undefined to x".
-// The proposed fix writes null as null, as JSON writes it, which needs the value's presence passed in; with walksKeys, it is all the fix changes.
-func (f *formatter) formatValue(v any, st style) string {
-	if v == nil {
+// J.5-D6 fixes an upstream defect (#75): upstream writes null, as it writes a missing value, as undefined, so a value changing from null shows as "undefined to x".
+func (f *formatter) formatValue(v any, has bool, st style) string {
+	if !has {
 		return "undefined"
 	}
 	if s, ok := v.(string); ok {
@@ -282,9 +295,6 @@ func (f *formatter) treeDiff(name string, d *Difference, last bool) {
 	f.objectDiff(d.Old, d.HasOld, d.New, d.HasNew, indent)
 }
 
-// errNullToObject is the error upstream's renderer throws when it walks the keys of null.
-var errNullToObject = errors.New("TypeError: Cannot convert undefined or null to object")
-
 // objectDiff writes what changed between two values, each prefixed by linePrefix, as upstream's formatObjectDiff does.
 // Where walksKeys says so, it walks the keys that differ, sorted as JavaScript sorts strings, each a branch, descending into those on both sides; otherwise two values of which either is a list, an object or null are compared as JSON, line by line, two other values are a removal and an addition, and a value on one side only is written as it is.
 func (f *formatter) objectDiff(old any, hasOld bool, new any, hasNew bool, linePrefix string) {
@@ -299,17 +309,13 @@ func (f *formatter) objectDiff(old any, hasOld bool, new any, hasNew bool, lineP
 				f.print(linePrefix + "   " + corner + " " + line)
 			}
 		case hasOld && hasNew:
-			f.print(linePrefix + "   ├─ " + f.glyph(removalGlyph) + " " + f.formatValue(old, red))
-			f.print(linePrefix + "   └─ " + f.glyph(additionGlyph) + " " + f.formatValue(new, green))
+			f.print(linePrefix + "   ├─ " + f.glyph(removalGlyph) + " " + f.formatValue(old, true, red))
+			f.print(linePrefix + "   └─ " + f.glyph(additionGlyph) + " " + f.formatValue(new, true, green))
 		case hasOld:
-			f.print(linePrefix + "   └─ " + f.formatValue(old, red))
+			f.print(linePrefix + "   └─ " + f.formatValue(old, true, red))
 		default:
-			f.print(linePrefix + "   └─ " + f.formatValue(new, green))
+			f.print(linePrefix + "   └─ " + f.formatValue(new, hasNew, green))
 		}
-		return
-	}
-	if old == nil || new == nil {
-		f.fail(errNullToObject)
 		return
 	}
 	var keys []string
@@ -341,14 +347,14 @@ func (f *formatter) objectDiff(old any, hasOld bool, new any, hasNew bool, lineP
 	}
 }
 
-// walksKeys reports whether objectDiff walks two values' keys rather than writing them as they are, as upstream's formatObjectDiff decides by the values' JavaScript types: unless the two types differ, or the old value is a list, a string or a number.
+// walksKeys reports whether objectDiff walks two values' keys rather than writing them as they are: only when both are objects, neither a list nor null.
 //
-// J.5-D6: mirrors upstream pending review: so two booleans are walked, and having no keys print nothing, at the top of a property or nested in one, so a property changing from true to false shows its name and no values; null against an object is walked, and walking the keys of null fails the whole render, after part of it is written, as upstream's throws a TypeError; and an object against a list is walked by the list's indexes.
-// The proposed fix walks only two objects that are neither lists nor null, so that any other pair is written as values, or compared as JSON when either is a list, an object or null; with formatValue, it is all the fix changes.
+// J.5-D6 fixes an upstream defect (#75): upstream's formatObjectDiff decides by the values' JavaScript types, walking unless the two types differ or the old value is a list, a string or a number.
+// So it walks two booleans, which have no keys and print nothing, at the top of a property or nested in one, and a property changing from true to false shows its name and no values; it walks null against an object, and walking the keys of null throws a TypeError, failing the whole render after part of it is written; and it walks an object against a list by the list's indexes.
 func walksKeys(old any, hasOld bool, new any, hasNew bool) bool {
-	t := jsTypeof(old, hasOld)
-	_, isList := old.([]any)
-	return t == jsTypeof(new, hasNew) && !isList && t != "string" && t != "number"
+	o, _ := old.(*Object)
+	n, _ := new.(*Object)
+	return hasOld && hasNew && o != nil && n != nil
 }
 
 // jsTypeof returns JavaScript's typeof of a template value, "undefined" when it is missing; null and lists are "object".
@@ -450,10 +456,10 @@ func (f *formatter) securityChanges(d *TemplateDiff) {
 	if c.SSOPermissionSets.HasChanges() || c.SSOInstanceACAConfigs.HasChanges() || c.SSOAssignments.HasChanges() {
 		f.sectionHeader("IAM Identity Center Changes")
 		if c.SSOPermissionSets.HasChanges() {
-			f.fallibleTable(c.SummarizeSSOPermissionSets())
+			f.table(c.SummarizeSSOPermissionSets())
 		}
 		if c.SSOInstanceACAConfigs.HasChanges() {
-			f.fallibleTable(c.SummarizeSSOInstanceACAConfigs())
+			f.table(c.SummarizeSSOInstanceACAConfigs())
 		}
 		if c.SSOAssignments.HasChanges() {
 			f.table(c.SummarizeSSOAssignments())
@@ -465,15 +471,6 @@ func (f *formatter) securityChanges(d *TemplateDiff) {
 	}
 	f.print(paint(f.color, "(NOTE: There may be security-related changes not in this list. See https://github.com/aws/aws-cdk/issues/1299)", yellow))
 	f.print("")
-}
-
-// fallibleTable writes a summary table, or keeps the error that summarizing it returned.
-func (f *formatter) fallibleTable(rows [][]string, err error) {
-	if err != nil {
-		f.fail(err)
-		return
-	}
-	f.table(rows)
 }
 
 // table writes a summary table: with colour, each row coloured in the order J.4 sorted it (see colorRows), then each cell with logical IDs written as construct paths, laid out by formatTable.

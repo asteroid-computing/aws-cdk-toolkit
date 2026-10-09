@@ -8,7 +8,7 @@ IAM Statement Changes
 
 Resources
 [+] AWS::SQS::QueuePolicy Policy
-[~] AWS::SNS::Topic Topic
+[~] AWS::SNS::Topic Topic Topic
  └─ [~] DisplayName
      ├─ [-] old
      └─ [+] new
