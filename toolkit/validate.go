@@ -48,8 +48,9 @@ const onlinePluginName = "CloudFormation"
 //
 // Online validation creates a change set for each selected stack, one at a time, in the order they were selected, waits for CloudFormation to compute it, never executes it, and deletes it again, with the stack it created; it reaches the stack through its deploy role, and publishes the stack's template first when its asset manifest publishes it, as upstream's does (M.10-D5).
 // The problems CloudFormation's early validation finds become the violations of one more report, named CloudFormation, which concludes in failure; it is added only when there are violations.
-// Any error in a stack's online validation, such as missing credentials or a refused request, is sent as CDK_TOOLKIT_W9602 and validation goes on with the next stack, as upstream's is, so that it doesn't change the conclusion.
-// The change set gets the template's parameter defaults, as upstream's does, so a stack with a parameter without a default gets CDK_TOOLKIT_W9602, while M.10-D4 waits for review.
+// Any error in a stack's online validation, such as missing credentials or a refused request, is sent as CDK_TOOLKIT_W9602 and validation goes on with the next stack, as upstream's is, so that it doesn't change the conclusion; but an error from the host fails the action, as in every other action, where upstream's is sent as CDK_TOOLKIT_W9602 too (M.10-D7).
+// The change set gets the parameters a deployment with the zero [StackParameters] would send, every deployed value kept and the template's defaults for the rest, where upstream's gets the defaults alone; so a new stack with a parameter without a default gets CDK_TOOLKIT_W9602, as a deployment of it would fail, but an existing one that has a value is validated (M.10-D4).
+// A violation's template path is the stack's template file, where upstream's is "<stack name>.template.json", which names no file for a stack in a stage (M.10-D8).
 //
 // When no report has a violation, CDK_TOOLKIT_I9600 carries the result, even when a report concludes in failure without one; otherwise CDK_TOOLKIT_E9600 does, with the reports' text.
 //
@@ -103,7 +104,9 @@ func (t *Toolkit) validateOnline(ctx context.Context, sv services, stacks []*clo
 	if err != nil {
 		return nil, err
 	}
-	prep := newChangeSetPrep(sv.io, p, t.toolkitStackName)
+	// The pass's messages go through a Host whose errors are marked, so that a stack's pass can tell a host's error from the others (M.10-D7).
+	io := sv.io.WithHost(func(h iohost.Host) iohost.Host { return markingHost{h} })
+	prep := newChangeSetPrep(io, p, t.toolkitStackName)
 	var violations []cloudassembly.PolicyViolation
 	for _, s := range stacks {
 		// Nothing new starts once ctx is done (M.10-D6).
@@ -130,15 +133,42 @@ func (t *Toolkit) validateOnline(ctx context.Context, sv services, stacks []*clo
 }
 
 // onlineFailure handles err, the error of one stack's online validation, and returns the error that stops the action, or nil to go on with the next stack.
-// A done context stops the action with err, which wraps the context's, since a report cut short would conclude in a success it hasn't established (M.10-D6); any other error is sent as CDK_TOOLKIT_W9602, as upstream's catch sends it, and a host's error sending that is returned, as upstream's catch rejects with it.
+// A done context stops the action with err, which wraps the context's, since a report cut short would conclude in a success it hasn't established (M.10-D6); an error from the host, marked by [markingHost], stops it with the host's own error, as every action returns a host's error (M.10-D7); any other error is sent as CDK_TOOLKIT_W9602, as upstream's catch sends it, and a host's error sending that is returned, as upstream's catch rejects with it.
 //
-// M.10-D7: mirrors upstream pending review: an error from the host during the stack's validation, such as a refused debug message, is handled like any other, and reported to that same host as CDK_TOOLKIT_W9602, where every other action returns a host's error; the fix returns it.
+// A host's error is returned, which departs from upstream (M.10-D7, #102): upstream's catch handles it like any other, and reports it to the host that just failed as CDK_TOOLKIT_W9602, the one place where a host's error doesn't fail the action.
 func onlineFailure(ctx context.Context, io *iohelper.Helper, s *cloudassembly.Stack, err error) error {
 	if ctx.Err() != nil {
 		return err
 	}
+	if hf, ok := errors.AsType[hostFailure](err); ok {
+		return hf.err
+	}
 	return io.Notify(ctx, iohost.ToolkitW9602.Msg(fmt.Sprintf("Online validation could not be completed for stack '%s': %s", s.HierarchicalID(), errorMessage(err)), nil))
 }
+
+// markingHost is a Host whose errors are [hostFailure]s, so that the code that turns other errors into warnings can return them.
+type markingHost struct{ iohost.Host }
+
+func (h markingHost) Notify(ctx context.Context, msg iohost.Message) error {
+	if err := h.Host.Notify(ctx, msg); err != nil {
+		return hostFailure{err}
+	}
+	return nil
+}
+
+func (h markingHost) Request(ctx context.Context, req iohost.Request) (any, error) {
+	resp, err := h.Host.Request(ctx, req)
+	if err != nil {
+		return nil, hostFailure{err}
+	}
+	return resp, nil
+}
+
+// hostFailure is an error a Host returned, through a [markingHost].
+type hostFailure struct{ err error }
+
+func (e hostFailure) Error() string { return e.err.Error() }
+func (e hostFailure) Unwrap() error { return e.err }
 
 // errorMessage returns err's message as JavaScript's error.message gives it, which upstream's W9602 writes: a toolkit error's message without its cause's, and an AWS error's message without the SDK's wrapping.
 func errorMessage(err error) string {
@@ -182,18 +212,18 @@ func onlineViolations(s *cloudassembly.Stack, d diagnose.Diagnosis) []cloudassem
 	return out
 }
 
-// violationTemplatePath returns the template path of an online violation in stack s.
+// violationTemplatePath returns the template path of an online violation in stack s: the stack's template file, as aws-cdk-lib's own reports name it.
 //
-// M.10-D8: mirrors upstream pending review: it is "<stack name>.template.json", which names no file for a stack whose artifact ID differs from its name, such as a stack in a stage; the fix is the stack's template file, as aws-cdk-lib's own reports name it.
+// It is the file's name, which fixes an upstream defect (M.10-D8, #102): upstream's is "<stack name>.template.json", which names no file for a stack whose artifact ID differs from its name, such as a stack in a stage.
 func violationTemplatePath(s *cloudassembly.Stack) string {
-	return s.StackName + ".template.json"
+	return s.TemplateFile
 }
 
-// validationParameters returns the parameters of the validation change set of a stack with template.
+// validationParameters returns the parameters of the validation change set of the stack s with template, deployed as deployed: those a deployment with the zero [StackParameters] would send, every deployed value kept, with UsePreviousValue, and the template's defaults for the rest (G.5-D2), so that a parameter with neither fails with MissingParameters, as a deployment does.
 //
-// M.10-D4: mirrors upstream pending review: they are the template's defaults, upstream's supplyAll({}), not the values a deployment would send, so an existing stack is validated with its defaults rather than its deployed values, and a stack with a parameter without a default fails with MissingParameters; the fix follows J.6-D8, keeping deployed values, as a deployment does.
-func validationParameters(template *cfntemplate.Object) ([]types.Parameter, error) {
-	params, err := deploy.NewTemplateParameters(template).SupplyAll(nil)
+// They follow the deployment's rule, as J.6-D8 has the diff's, which fixes an upstream defect (M.10-D4, #102): upstream's are the template's defaults, supplyAll({}), so an existing stack is validated with its defaults rather than its deployed values, and one with a parameter without a default can't be validated at all.
+func validationParameters(s *cloudassembly.Stack, template *cfntemplate.Object, deployed *cfnstack.Stack) ([]types.Parameter, error) {
+	params, err := deploy.StackParameters{}.Resolve(deploy.NewTemplateParameters(template), s.StackName, nil, deployed.Parameters())
 	if err != nil {
 		return nil, err
 	}
@@ -275,7 +305,7 @@ func (c *changeSetPrep) validateStack(ctx context.Context, s *cloudassembly.Stac
 	if err != nil {
 		return diagnose.Diagnosis{}, err
 	}
-	params, err := validationParameters(template)
+	params, err := validationParameters(s, template, env.target.Deployed)
 	if err != nil {
 		return diagnose.Diagnosis{}, err
 	}

@@ -21,6 +21,7 @@ import (
 	"github.com/asteroid-computing/aws-cdk-toolkit/cdkerr"
 	"github.com/asteroid-computing/aws-cdk-toolkit/cloudassembly"
 	"github.com/asteroid-computing/aws-cdk-toolkit/internal/awsfake"
+	"github.com/asteroid-computing/aws-cdk-toolkit/internal/cfnstack"
 	"github.com/asteroid-computing/aws-cdk-toolkit/internal/cfntemplate"
 	"github.com/asteroid-computing/aws-cdk-toolkit/internal/diagnose"
 	"github.com/asteroid-computing/aws-cdk-toolkit/internal/fixtures"
@@ -548,8 +549,8 @@ func TestValidateOnline(t *testing.T) {
 	})
 }
 
+// TestValidateParameters pins M.10-D4's fix: the change set gets the parameters a deployment would send, every deployed value kept, where upstream's gets the template's defaults alone, so that an existing stack is validated with its defaults, and one with a parameter without a default fails with MissingParameters, as a new stack still does.
 func TestValidateParameters(t *testing.T) {
-	// M.10-D4: mirrors upstream pending review.
 	template := func(t *testing.T, body string) *cfntemplate.Object {
 		t.Helper()
 		o, err := cfntemplate.ParseJSON([]byte(body))
@@ -558,14 +559,16 @@ func TestValidateParameters(t *testing.T) {
 		}
 		return o.(*cfntemplate.Object)
 	}
-	t.Run("defaults are not sent", func(t *testing.T) {
-		params, err := validationParameters(template(t, `{"Parameters": {"P": {"Type": "String", "Default": "d"}}}`))
+	s := &cloudassembly.Stack{StackName: "Stack1"}
+	newStack := cfnstack.DoesNotExist(nil, "Stack1")
+	t.Run("a new stack's defaults are not sent", func(t *testing.T) {
+		params, err := validationParameters(s, template(t, `{"Parameters": {"P": {"Type": "String", "Default": "d"}}}`), newStack)
 		if err != nil || len(params) != 0 {
 			t.Errorf("validationParameters() = %v, %v, want none", params, err)
 		}
 	})
-	t.Run("a parameter without a default is missing", func(t *testing.T) {
-		_, err := validationParameters(template(t, `{"Parameters": {"P": {"Type": "String", "Default": "d"}, "Required": {"Type": "String"}}}`))
+	t.Run("a new stack's parameter without a default is missing, as upstream's is", func(t *testing.T) {
+		_, err := validationParameters(s, template(t, `{"Parameters": {"P": {"Type": "String", "Default": "d"}, "Required": {"Type": "String"}}}`), newStack)
 		var ce *cdkerr.Error
 		if !errors.As(err, &ce) || ce.Code != "MissingParameters" || !strings.Contains(ce.Msg, "Required") {
 			t.Errorf("error = %v, want MissingParameters naming Required", err)
@@ -592,14 +595,23 @@ func TestValidateParameters(t *testing.T) {
 			t.Errorf("%d CreateChangeSet calls, want none", n)
 		}
 	})
-	t.Run("so does an existing stack with a deployed value", func(t *testing.T) {
+	t.Run("an existing stack is validated with its deployed value, where upstream's gets MissingParameters", func(t *testing.T) {
 		e := newDeployEnv(t)
 		e.m.CreateStackSync(awsfake.StackSetup{Name: "Stack1", TemplateBody: `{"Parameters": {"Required": {"Type": "String"}}, "Resources": {"R": {"Type": "Test::Resource::Type"}}}`, Parameters: []types.Parameter{{ParameterKey: aws.String("Required"), ParameterValue: aws.String("deployed")}}})
-		if _, err := e.validate(t, required, ValidateOptions{}); err != nil {
+		res, err := e.validate(t, required, ValidateOptions{})
+		if err != nil {
 			t.Fatal(err)
 		}
-		if w := e.warnings(); len(w) != 1 || !strings.Contains(w[0], "missing a value: Required") {
-			t.Errorf("warnings = %q, want MissingParameters", w)
+		if w := e.warnings(); len(w) != 0 || res.Conclusion != cloudassembly.ConclusionSuccess {
+			t.Errorf("warnings = %q, conclusion %s, want none, and success", w, res.Conclusion)
+		}
+		c := e.f.CallsTo("CreateChangeSet")
+		if len(c) != 1 {
+			t.Fatalf("%d CreateChangeSet calls, want 1", len(c))
+		}
+		awsfake.WantParams(t, c[0], map[string]string{"Parameters.member.1.ParameterKey": "Required", "Parameters.member.1.UsePreviousValue": "true"})
+		if st, ok := e.m.Stack("Stack1"); !ok || len(st.ChangeSets) != 0 {
+			t.Errorf("stack Stack1 = %+v, want it kept, with no change set", st)
 		}
 	})
 }
@@ -656,23 +668,41 @@ func wantNoCallsAfterValidate(t *testing.T, f *awsfake.Server) {
 	}
 }
 
+// TestValidateHostErrors pins M.10-D7's fix: a host's error during a stack's validation fails the action with the host's error, where upstream's catch sends it to the same host as CDK_TOOLKIT_W9602 and goes on, concluding in success.
 func TestValidateHostErrors(t *testing.T) {
-	t.Run("M.10-D7: mirrors upstream: a host's error during a stack's validation becomes CDK_TOOLKIT_W9602", func(t *testing.T) {
-		e := newDeployEnv(t)
-		e.refusing(t, func(m iohost.Message) bool { return strings.Contains(m.Text, "Waiting for changeset") })
-		res, err := e.validate(t, fixture("stack-with-bucket"), ValidateOptions{})
-		if err != nil {
-			t.Fatal(err)
-		}
-		if w := e.warnings(); len(w) != 1 || !strings.Contains(w[0], "host refused") || res.Conclusion != cloudassembly.ConclusionSuccess {
-			t.Errorf("warnings = %q, conclusion %s, want the host's error as a warning, and success", w, res.Conclusion)
-		}
-		e.wantGone(t, "Stack1")
-	})
+	e := newDeployEnv(t)
+	e.refusing(t, func(m iohost.Message) bool { return strings.Contains(m.Text, "Waiting for changeset") })
+	res, err := e.validate(t, fixture("stack-with-bucket"), ValidateOptions{})
+	if _, marked := errors.AsType[hostFailure](err); err == nil || !strings.HasPrefix(err.Error(), "host refused") || marked || res != nil {
+		t.Errorf("Validate() = %+v, %v; want no result and the host's error itself", res, err)
+	}
+	if w := e.warnings(); len(w) != 0 {
+		t.Errorf("warnings = %q, want none", w)
+	}
+	e.wantGone(t, "Stack1")
 }
 
+// A request's error is marked as a message's is, though online validation asks nothing yet.
+func TestMarkingHost(t *testing.T) {
+	refused := errors.New("refused")
+	h := markingHost{refusingRequests{refused}}
+	if _, err := h.Request(t.Context(), iohost.Request{}); !errors.Is(err, refused) {
+		t.Errorf("Request() = %v, want the host's error", err)
+	} else if hf, ok := errors.AsType[hostFailure](err); !ok || hf.err != refused {
+		t.Errorf("Request() = %#v, want it marked", err)
+	}
+}
+
+// refusingRequests is a Host that takes every message and refuses every request with err.
+type refusingRequests struct{ err error }
+
+func (refusingRequests) Notify(context.Context, iohost.Message) error { return nil }
+func (h refusingRequests) Request(context.Context, iohost.Request) (any, error) {
+	return nil, h.err
+}
+
+// TestValidateTemplatePath pins M.10-D8's fix: a violation's template path is the stack's template file, where upstream's is "<stack name>.template.json", here Stage-StackInStage.template.json, which names no file.
 func TestValidateTemplatePath(t *testing.T) {
-	// M.10-D8: mirrors upstream pending review: the stack's name, not its template file's.
 	t.Run("a stack in a stage", func(t *testing.T) {
 		e := newDeployEnv(t)
 		e.m.OverrideNextEarlyValidationErrors(badResource)
@@ -682,9 +712,8 @@ func TestValidateTemplatePath(t *testing.T) {
 		}
 		r := res.PluginReports[len(res.PluginReports)-1]
 		c := r.Violations[0].ViolatingConstructs[0]
-		// The fix would name StageStackInStage42D6D8D8.template.json, the file the stack's template is in.
-		if r.PluginName != "CloudFormation" || c.CloudFormationResource.TemplatePath != "Stage-StackInStage.template.json" || c.ConstructPath != "Stage/StackInStage/BadResource" {
-			t.Errorf("report %s, construct %+v, want Stage-StackInStage.template.json", r.PluginName, c)
+		if r.PluginName != "CloudFormation" || c.CloudFormationResource.TemplatePath != "StageStackInStage42D6D8D8.template.json" || c.ConstructPath != "Stage/StackInStage/BadResource" {
+			t.Errorf("report %s, construct %+v, want StageStackInStage42D6D8D8.template.json", r.PluginName, c)
 		}
 	})
 }
@@ -706,7 +735,7 @@ func TestOnlineViolations(t *testing.T) {
 		{
 			"a resource with no trace",
 			cdkerr.ResourceProblem{LogicalID: "R", Message: "bad (at /Resources/R/Properties/X)", ErrorCode: "CODE"},
-			cloudassembly.PolicyViolation{RuleName: "CODE", Description: "bad", Severity: "fatal", ViolatingConstructs: []cloudassembly.ViolatingConstruct{{ConstructPath: "S/R", CloudFormationResource: &cloudassembly.CloudFormationResource{TemplatePath: "S-name.template.json", LogicalID: "R"}}}},
+			cloudassembly.PolicyViolation{RuleName: "CODE", Description: "bad", Severity: "fatal", ViolatingConstructs: []cloudassembly.ViolatingConstruct{{ConstructPath: "S/R", CloudFormationResource: &cloudassembly.CloudFormationResource{TemplatePath: "S.template.json", LogicalID: "R"}}}},
 		},
 		{
 			"the stack's own problem, without a code",
@@ -721,12 +750,12 @@ func TestOnlineViolations(t *testing.T) {
 		{
 			"a traced resource, with its stack trace joined",
 			cdkerr.ResourceProblem{LogicalID: "R", Message: "bad\t(at  /Resources/R) ", ErrorCode: "C", SourceTrace: &cdkerr.SourceTrace{ConstructPath: "S/Thing/Resource", CreationStackTrace: []string{"at a", "at b"}}},
-			cloudassembly.PolicyViolation{RuleName: "C", Description: "bad", Severity: "fatal", ViolatingConstructs: []cloudassembly.ViolatingConstruct{{ConstructPath: "S/Thing/Resource", CloudFormationResource: &cloudassembly.CloudFormationResource{TemplatePath: "S-name.template.json", LogicalID: "R"}, StackTraces: []string{"at a\nat b"}}}},
+			cloudassembly.PolicyViolation{RuleName: "C", Description: "bad", Severity: "fatal", ViolatingConstructs: []cloudassembly.ViolatingConstruct{{ConstructPath: "S/Thing/Resource", CloudFormationResource: &cloudassembly.CloudFormationResource{TemplatePath: "S.template.json", LogicalID: "R"}, StackTraces: []string{"at a\nat b"}}}},
 		},
 		{
 			"a trace without a stack trace",
 			cdkerr.ResourceProblem{LogicalID: "R", Message: "bad", ErrorCode: "C", SourceTrace: &cdkerr.SourceTrace{ConstructPath: "S/Thing/Resource"}},
-			cloudassembly.PolicyViolation{RuleName: "C", Description: "bad", Severity: "fatal", ViolatingConstructs: []cloudassembly.ViolatingConstruct{{ConstructPath: "S/Thing/Resource", CloudFormationResource: &cloudassembly.CloudFormationResource{TemplatePath: "S-name.template.json", LogicalID: "R"}}}},
+			cloudassembly.PolicyViolation{RuleName: "C", Description: "bad", Severity: "fatal", ViolatingConstructs: []cloudassembly.ViolatingConstruct{{ConstructPath: "S/Thing/Resource", CloudFormationResource: &cloudassembly.CloudFormationResource{TemplatePath: "S.template.json", LogicalID: "R"}}}},
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -743,9 +772,9 @@ func TestOnlineViolations(t *testing.T) {
 			}
 		}
 	})
-	t.Run("M.10-D8: the template path is the stack's name", func(t *testing.T) {
-		if got := violationTemplatePath(s); got != "S-name.template.json" {
-			t.Errorf("violationTemplatePath() = %q, want S-name.template.json", got)
+	t.Run("M.10-D8: the template path is the stack's template file, not upstream's S-name.template.json", func(t *testing.T) {
+		if got := violationTemplatePath(s); got != "S.template.json" {
+			t.Errorf("violationTemplatePath() = %q, want S.template.json", got)
 		}
 	})
 }

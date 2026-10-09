@@ -197,11 +197,11 @@
 // Online validation creates a change set for each stack, publishing its template first, as deploy does (M.10-D5); it never executes the change set, and deletes it again, with the stack it created, as upstream's validation does, keeping a stack that existed before in any state (M.10-D3).
 // The change set's preparation is shared with the diff's change set to come, J.6 (M.10-D2).
 // An error in one stack's online validation is a warning, CDK_TOOLKIT_W9602, and the next stack is validated, as upstream's is.
-// Three of upstream's behaviours are mirrored while their decisions wait for review:
+// It departs from upstream where upstream is wrong:
 //
-//   - the change set gets the template's parameter defaults, not the values a deployment would send, so an existing stack is validated with its defaults, and a stack with a parameter without a default can't be validated online (M.10-D4);
-//   - an error from the host while a stack is validated online becomes CDK_TOOLKIT_W9602, sent to the same host, where every other action returns it (M.10-D7);
-//   - a violation's template path is "<stack name>.template.json", which names no file for a stack in a stage (M.10-D8).
+//   - the change set gets the parameters a deployment would send, every deployed value kept and the template's defaults for the rest, where upstream's gets the defaults alone, so that an existing stack is validated with its defaults, and one with a parameter without a default can't be validated online at all (M.10-D4);
+//   - an error from the host while a stack is validated online fails the action, as in every other action, where upstream's becomes CDK_TOOLKIT_W9602, sent to the same host (M.10-D7);
+//   - a violation's template path is the stack's template file, where upstream's is "<stack name>.template.json", which names no file for a stack in a stage (M.10-D8).
 //
 // It departs from upstream where Go idiom differs: cancelling the context stops the action with an error and no result, after deleting the change set in progress, where upstream can't be cancelled, and a report cut short would conclude in a success it hasn't established (M.10-D6).
 package toolkit
