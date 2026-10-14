@@ -113,7 +113,7 @@ func TestReplacementPropagation(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			newTemplate := template(t, propagationTemplate("two", "QueueName", tt.ref))
 			before := format(t, newTemplate)
-			d := FullDiff(template(t, propagationTemplate("one", "QueueName", tt.ref)), newTemplate, Options{})
+			d := diffTemplates(t, template(t, propagationTemplate("one", "QueueName", tt.ref)), newTemplate, Options{})
 			checkImpact(t, "bucket", resource(t, d, "Bucket").ChangeImpact(), WillReplace)
 			q := resource(t, d, "Queue")
 			if tt.newValue == "" {
@@ -291,7 +291,7 @@ func TestNormalize(t *testing.T) {
 func TestDependsOnShownSorted(t *testing.T) {
 	current := template(t, `{"Resources": {"B": {"Type": "AWS::S3::Bucket", "DependsOn": ["Z", "Y"]}}}`)
 	new := template(t, `{"Resources": {"B": {"Type": "AWS::S3::Bucket", "DependsOn": "X"}}}`)
-	d := FullDiff(current, new, Options{})
+	d := diffTemplates(t, current, new, Options{})
 	dep, _ := resource(t, d, "B").Other.Get("DependsOn")
 	if got := describe(t, dep); got != `old=["Y","Z"] new=["X"] impact= different=true` {
 		t.Errorf("DependsOn = %s", got)
@@ -323,7 +323,7 @@ func TestDiffTemplateDoesNotNormalize(t *testing.T) {
 	if !DiffTemplate(a, a).IsEmpty() {
 		t.Error("a template diffed against itself has differences")
 	}
-	if !FullDiff(a, template(t, src), Options{}).IsEmpty() {
+	if !diffTemplates(t, a, template(t, src), Options{}).IsEmpty() {
 		t.Error("FullDiff of two equal templates has differences")
 	}
 	if got := format(t, a); got != format(t, template(t, src)) {
@@ -354,7 +354,7 @@ func TestNumericStringsDiffer(t *testing.T) {
 
 // Options.Import marks every changed resource as an import, and leaves unchanged ones alone.
 func TestImport(t *testing.T) {
-	d := FullDiff(
+	d := diffTemplates(t,
 		template(t, `{"Resources": {"Same": {"Type": "AWS::SQS::Queue"}, "Gone": {"Type": "AWS::SQS::Queue"}, "Changed": {"Type": "AWS::S3::Bucket", "Properties": {"BucketName": "a"}}}}`),
 		template(t, `{"Resources": {"Same": {"Type": "AWS::SQS::Queue"}, "New": {"Type": "AWS::SQS::Queue"}, "Changed": {"Type": "AWS::IAM::Role"}}}`),
 		Options{Import: true})
@@ -496,9 +496,9 @@ func TestPrototypeKeys(t *testing.T) {
 // A nil template is an empty one.
 func TestNilTemplates(t *testing.T) {
 	tmpl := template(t, `{"Resources": {"Q": {"Type": "AWS::SQS::Queue"}}}`)
-	checkImpact(t, "added", resource(t, FullDiff(nil, tmpl, Options{}), "Q").ChangeImpact(), WillCreate)
+	checkImpact(t, "added", resource(t, diffTemplates(t, nil, tmpl, Options{}), "Q").ChangeImpact(), WillCreate)
 	checkImpact(t, "removed", resource(t, DiffTemplate(tmpl, nil), "Q").ChangeImpact(), WillDestroy)
-	if !FullDiff(nil, nil, Options{}).IsEmpty() {
+	if !diffTemplates(t, nil, nil, Options{}).IsEmpty() {
 		t.Error("two nil templates differ")
 	}
 }

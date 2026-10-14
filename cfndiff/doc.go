@@ -1,8 +1,9 @@
 // Package cfndiff computes and renders the difference between two CloudFormation templates, as `cdk diff` does.
 //
 // It holds what upstream's @aws-cdk/cloudformation-diff holds (EJ-1): the model, the diff, and, as their items are built, the change-set overlay (J.3), IAM and security-group changes (J.4), the renderer (J.5) and the table of moved resources (J.8).
-// So far it has the model, [FullDiff] without a change set, [DiffTemplate] and [Equal] (J.2).
-// It imports only internal/spec, for the resource facts, and internal/cfntemplate, for template values, and never iohost, cloudassembly or toolkit, which import it.
+// So far it has the model, [FullDiff], [DiffTemplate] and [Equal] (J.2), and the change-set overlay (J.3).
+// It imports only internal/spec, for the resource facts, internal/cfntemplate, for template values, and the AWS SDK's CloudFormation types, for the change set, and never iohost, cloudassembly or toolkit, which import it.
+// It never calls AWS: creating and describing the change set is the caller's, with internal/diagnose's Describer (EJ-5).
 //
 // # Template values
 //
@@ -35,14 +36,42 @@
 //   - A replacement is followed through references to a fixed point, but only through a Ref or Fn::GetAtt that isn't inside another intrinsic function, so a reference in Fn::Join or Fn::Sub doesn't carry it, and only from a resource that will certainly be replaced; see [DiffTemplate] (J.2-D7).
 //   - A resource's impact is the worst of its properties', with upstream's ranking, ties going to the later.
 //
+// # The change-set overlay
+//
+// With [Options.ChangeSet], [FullDiff] overlays the stack's change set, as CloudFormation describes it, on the template diff, as upstream's TemplateAndChangeSetDiffMerger does; [DiffTemplate] never does.
+// Any non-nil change set is overlaid, even one with no changes, which is what CloudFormation describes when it finds none, so that differences that resolve to the same value at deploy time are hidden; [Options.Import] is then ignored (J.3-D1).
+// The overlay is unexported, as upstream's merger isn't exported, and its steps are tested in the package (J.3-D2).
+// It mirrors upstream's at the pinned commit:
+//
+//   - It reads each change's resource type, UNKNOWN_RESOURCE_TYPE when the change doesn't say, and a replacement mode for each property a detail names: Conditionally without RequiresRecreation; for Always, Always with a Static evaluation, Conditionally with a Dynamic one, and Always without one; any other value as it is.
+//     A later change for the same logical ID replaces an earlier one's modes, and when several details name one property, the last decides (J.3-D4): CloudFormation does send several, and the same change set reads as a replacement with Dynamic then Static, and as a conditional one the other way round.
+//   - It works on the resources the template diff found changed, removals first, then additions, then updates.
+//     A changed property the change set names takes its mode's impact: Always replaces, Never updates, Conditionally may replace, and any other mode keeps the template's impact.
+//     A changed property it doesn't name, or of a resource it doesn't have, is hidden, not different and with no impact, when either value is resolved at deploy time (a string containing "{{resolve:", or a member named Ref or starting with "Fn::", at any depth), and kept otherwise, since a change set can fail to report a static change.
+//     A changed Metadata is hidden, compared against itself, or, when the new resource has none, kept with Different cleared (J.3-D3, below).
+//   - It adds each property the change set names that the template diff didn't find changed, forced different, with its mode's impact, unless the mode is none of the three; its values come from the first change for the resource, each side from the last detail for the whole property with a value, parsed as JSON where it parses, else from the change's before or after context, else an empty object (J.3-D5, below).
+//   - It adds each resource the change set modifies that the template diff didn't find changed, built from the change's before and after contexts with its type spliced in, or, without both, from its details' values, refined as above, and only if it differs; a property whose details give values only for elements below it is an empty object on each side no whole-property detail gives, forced different (J.3-D5, below).
+//   - It marks as an import each changed resource the change set imports.
+//   - It skips a resource whose type changed or contains AWS::Serverless, since CloudFormation applies the SAM transform before it creates the change set (J.3-D7).
+//     For a resource only the change set knows, the guard reads the change's type, which on a real change set is the transformed one, so a SAM resource unchanged in the template whose function changes shows as an AWS::Lambda::Function difference.
+//   - It doesn't change the IAM and security-group changes, which upstream computes before it (J.4).
+//
+// A context that doesn't parse as a JSON object is absent, where upstream's would also take a JSON array (see J.2-D8).
+//
 // # Upstream defects fixed
 //
-// Two upstream defects in the diff are fixed, each in one small function whose test shows what upstream gets wrong (#72):
+// Four upstream defects in the diff and the overlay are fixed, each in one small function whose test shows what upstream gets wrong (#72, #73):
 //
 //   - J.2-D4, equalAsNumbers: [Equal]'s numeric rule applies only between a string and a number, so 10 and "10" are still equal.
 //     Upstream applies it whenever either value is a string, so two different strings that read as the same number, such as "1.10" and "1.1", are equal, and a change between them, to an SSM parameter's value for example, is reported as no change, even with a change set that reports it.
 //   - J.2-D6, splitGetAtt: the short form of Fn::GetAtt is split at the first dot, so "DB.Endpoint.Address" is the long form ["DB", "Endpoint.Address"].
 //     Upstream splits at every dot, so the two forms differ, and a property referring to such an attribute may be reported as replacing its resource.
+//   - J.3-D3, hiddenMetadata: when the new resource has no Metadata, the overlay hides the removal by keeping the existing difference, values included, with Different cleared, so the overlay never fails.
+//     Upstream compares the new value against itself, which its Difference constructor rejects when there is none, so removing a resource's Metadata with a change set present, even an empty one, makes its diff fail; that is reached by removing AWS::CloudFormation::Init from an instance, or by turning off path metadata, which removes aws:cdk:path from every resource.
+//   - J.3-D5, detailValues: a change-set detail gives its values only when its Path is absent or is the property's own, /Properties/<Name>, so a property only the change set knows takes the contexts' values, else an empty object, when its details are for elements below it.
+//     Upstream takes a detail's values whatever its Path, so a detail for an element gives the element's value as the whole property's: Roles shown as going from "old-role" rather than ["old-role"], and with details for two elements, the last element's value alone.
+//     Only the values shown were wrong, not the impact.
+//     A resource only the change set knows, built from its details because the change has no contexts, is still added as upstream adds it, but a property whose details give values only for elements below it has an empty object on each side no whole-property detail gives, and is forced different, its impact from its mode (resourcesFromDetails).
 //
 // # JavaScript artefacts
 //

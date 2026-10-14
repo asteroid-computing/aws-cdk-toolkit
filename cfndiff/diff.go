@@ -5,32 +5,46 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/aws/aws-sdk-go-v2/service/cloudformation"
+
 	"github.com/asteroid-computing/aws-cdk-toolkit/internal/cfntemplate"
 	"github.com/asteroid-computing/aws-cdk-toolkit/internal/spec"
 )
 
 // Options configures [FullDiff].
 type Options struct {
+	// ChangeSet is the stack's change set, as CloudFormation describes it, to overlay on the template diff: upstream's changeSet.
+	// Nil diffs the templates alone; a change set with no changes, which is what CloudFormation describes when it finds none, still hides the differences that resolve at deploy time (J.3-D1).
+	ChangeSet *cloudformation.DescribeChangeSetOutput
+
 	// Import marks every changed resource as an import, so its impact is [WillImport]: upstream's isImport.
+	// It is ignored when ChangeSet is set, as upstream ignores it, and the change set's imports are marked instead.
 	Import bool
 }
 
-// FullDiff returns the differences between the deployed template, current, and the new one: upstream's fullDiff without a change set.
+// FullDiff returns the differences between the deployed template, current, and the new one: upstream's fullDiff.
 // A nil template is an empty one.
 //
 // It normalizes copies of both templates, leaving its arguments as they were, so the model holds the normalized values: a DependsOn string becomes a one-element array, a DependsOn array is sorted, and the short form of Fn::GetAtt, "Resource.Attribute", becomes the long form's list, split at the first dot, where upstream splits at every dot (see splitGetAtt, J.2-D6).
-// It then diffs them as [DiffTemplate] does, and, with [Options.Import], marks every changed resource as an import.
-func FullDiff(current, new *Object, opts Options) *TemplateDiff {
+// It then diffs them as [DiffTemplate] does.
+// With [Options.ChangeSet], it overlays the change set on the diff, as the package documentation describes; otherwise, with [Options.Import], it marks every changed resource as an import.
+//
+// The overlay never fails: upstream's throws when the change set is overlaid on a resource that loses its Metadata, which is fixed here (see hiddenMetadata, J.3-D3).
+// The error is for the failures the IAM and security-group extraction (J.4) adds, where upstream's throws; so far it is always nil.
+func FullDiff(current, new *Object, opts Options) (*TemplateDiff, error) {
 	current, new = cloneTemplate(current), cloneTemplate(new)
 	normalize(current)
 	normalize(new)
 	d := DiffTemplate(current, new)
-	if opts.Import {
+	switch {
+	case opts.ChangeSet != nil:
+		newOverlay(opts.ChangeSet).apply(d)
+	case opts.Import:
 		for _, r := range d.Resources.Ordered() {
 			r.Import = true
 		}
 	}
-	return d
+	return d, nil
 }
 
 // DiffTemplate returns the differences between two templates, without normalizing them: upstream's diffTemplate.

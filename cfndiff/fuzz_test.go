@@ -61,7 +61,7 @@ func FuzzFullDiff(f *testing.F) {
 			return
 		}
 		beforeA, beforeB := format(t, ta), format(t, tb)
-		d := FullDiff(ta, tb, Options{})
+		d := diffTemplates(t, ta, tb, Options{})
 		d.DifferenceCount()
 		for _, r := range d.Resources.All() {
 			r.ChangeImpact()
@@ -77,7 +77,7 @@ func FuzzFullDiff(f *testing.F) {
 		if hasNonArrayDependsOn(normalized) {
 			return
 		}
-		if self := FullDiff(ta, cfntemplate.Clone(ta).(*Object), Options{}); !self.IsEmpty() {
+		if self := diffTemplates(t, ta, cfntemplate.Clone(ta).(*Object), Options{}); !self.IsEmpty() {
 			t.Errorf("a template diffed against a copy of itself has %d differences: %s", self.DifferenceCount(), beforeA)
 		}
 	})
