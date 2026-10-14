@@ -1,0 +1,26 @@
+{
+  "Resources": {
+    "Queue": {
+      "Type": "AWS::SQS::Queue",
+      "Properties": {}
+    },
+    "Topic": {
+      "Type": "AWS::SNS::Topic",
+      "Properties": {
+        "DisplayName": "old"
+      }
+    },
+    "Function": {
+      "Type": "AWS::Lambda::Function",
+      "Properties": {
+        "Description": "old"
+      }
+    },
+    "Single": {
+      "Type": "AWS::SNS::Topic",
+      "Properties": {
+        "DisplayName": "old"
+      }
+    }
+  }
+}

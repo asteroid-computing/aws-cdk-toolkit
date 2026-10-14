@@ -1,0 +1,10 @@
+Parameters
+[~] Parameter Env: null to {"Type":"String"}
+
+Resources
+[~] AWS::S3::Bucket Site
+ ├─ [+] AccelerateConfiguration
+ │   └─ null
+ └─ [-] Tags
+     └─ null
+

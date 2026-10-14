@@ -1,0 +1,39 @@
+{
+  "Resources": {
+    "SG": {
+      "Type": "AWS::EC2::SecurityGroup",
+      "Properties": {
+        "SecurityGroupIngress": [
+          {
+            "IpProtocol": "tcp",
+            "FromPort": 22,
+            "ToPort": 22,
+            "CidrIp": "10.0.0.0/8"
+          }
+        ],
+        "SecurityGroupEgress": [
+          {
+            "IpProtocol": "udp",
+            "FromPort": 53,
+            "ToPort": 53,
+            "DestinationSecurityGroupId": {
+              "Fn::GetAtt": [
+                "Other",
+                "GroupId"
+              ]
+            }
+          }
+        ]
+      }
+    },
+    "Other": {
+      "Type": "AWS::EC2::SecurityGroupIngress",
+      "Properties": {
+        "GroupId": "sg-other",
+        "IpProtocol": "icmp",
+        "FromPort": -1,
+        "SourcePrefixListId": "pl-1"
+      }
+    }
+  }
+}

@@ -1,0 +1,16 @@
+{
+  "Resources": {
+    "Existing": {
+      "Type": "AWS::S3::Bucket",
+      "Properties": {
+        "BucketName": "b"
+      }
+    },
+    "Imported": {
+      "Type": "AWS::SQS::Queue",
+      "Properties": {
+        "QueueName": "q"
+      }
+    }
+  }
+}

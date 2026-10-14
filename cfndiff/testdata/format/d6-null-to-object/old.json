@@ -1,0 +1,21 @@
+{
+  "Resources": {
+    "Gone": {
+      "Type": "AWS::SQS::Queue",
+      "Properties": {}
+    },
+    "Site": {
+      "Type": "AWS::S3::Bucket",
+      "Properties": {
+        "WebsiteConfiguration": null,
+        "BucketName": "b"
+      }
+    },
+    "Later": {
+      "Type": "AWS::SNS::Topic",
+      "Properties": {
+        "DisplayName": "old"
+      }
+    }
+  }
+}

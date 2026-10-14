@@ -1,0 +1,10 @@
+{
+  "Resources": {
+    "Topic": {
+      "Type": "AWS::SNS::Topic",
+      "Properties": {
+        "DisplayName": "old"
+      }
+    }
+  }
+}

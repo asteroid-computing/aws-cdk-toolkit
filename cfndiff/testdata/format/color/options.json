@@ -1,0 +1,13 @@
+{
+  "color": true,
+  "paths": {
+    "Bucket": "/MyStack/Bucket/Resource"
+  },
+  "moves": {
+    "Moved": {
+      "Direction": "from",
+      "StackName": "OtherStack",
+      "LogicalID": "Topic"
+    }
+  }
+}

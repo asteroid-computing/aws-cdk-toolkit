@@ -1,0 +1,8 @@
+{
+  "Resources": {
+    "Leaving": {
+      "Type": "AWS::SQS::Queue",
+      "Properties": {}
+    }
+  }
+}

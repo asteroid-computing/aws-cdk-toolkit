@@ -1,0 +1,67 @@
+{
+  "Resources": {
+    "PermissionSet": {
+      "Type": "AWS::SSO::PermissionSet",
+      "Properties": {
+        "Name": "Admins",
+        "InstanceArn": "arn:aws:sso:::instance/ssoins-1111111111111111",
+        "PermissionsBoundary": {
+          "CustomerManagedPolicyReference": {
+            "Name": "boundary",
+            "Path": "/b/"
+          }
+        },
+        "CustomerManagedPolicyReferences": [
+          {
+            "Name": "first",
+            "Path": "/p/"
+          },
+          {
+            "Name": "second"
+          }
+        ]
+      }
+    },
+    "Attributes": {
+      "Type": "AWS::SSO::InstanceAccessControlAttributeConfiguration",
+      "Properties": {
+        "InstanceArn": "arn:aws:sso:::instance/ssoins-1111111111111111",
+        "AccessControlAttributes": [
+          {
+            "Key": "team",
+            "Value": {
+              "Source": [
+                "${path:enterprise.department}"
+              ]
+            }
+          },
+          {
+            "Key": "cost",
+            "Value": {
+              "Source": [
+                "a",
+                "b"
+              ]
+            }
+          }
+        ]
+      }
+    },
+    "Assignment": {
+      "Type": "AWS::SSO::Assignment",
+      "Properties": {
+        "InstanceArn": "arn:aws:sso:::instance/ssoins-1111111111111111",
+        "PermissionSetArn": {
+          "Fn::GetAtt": [
+            "PermissionSet",
+            "PermissionSetArn"
+          ]
+        },
+        "PrincipalId": "33333333-3333-4444-5555-777777777777",
+        "PrincipalType": "USER",
+        "TargetId": "222222222222",
+        "TargetType": "AWS_ACCOUNT"
+      }
+    }
+  }
+}

@@ -1,7 +1,7 @@
 // Package cfndiff computes and renders the difference between two CloudFormation templates, as `cdk diff` does.
 //
 // It holds what upstream's @aws-cdk/cloudformation-diff holds (EJ-1): the model, the diff, and, as their items are built, the change-set overlay (J.3), IAM and security-group changes (J.4), the renderer (J.5) and the table of moved resources (J.8).
-// So far it has the model, [FullDiff], [DiffTemplate] and [Equal] (J.2), the change-set overlay (J.3), and the IAM and security-group changes (J.4).
+// So far it has the model, [FullDiff], [DiffTemplate] and [Equal] (J.2), the change-set overlay (J.3), the IAM and security-group changes (J.4), and the renderer, [Format] and [FormatSecurity] (J.5).
 // It imports only internal/spec, for the resource facts, internal/cfntemplate, for template values, and the AWS SDK's CloudFormation types, for the change set, and never iohost, cloudassembly or toolkit, which import it.
 // It never calls AWS: creating and describing the change set is the caller's, with internal/diagnose's Describer (EJ-5).
 //
@@ -112,4 +112,28 @@
 //     The language's conversions to text, which the tables show, are still upstream's, as above.
 //
 // Groups that renders to a string, as a Ref to a list parameter does, string-concatenates with Users and Roles in JavaScript and is read character by character, each a principal; that is mirrored, and is an upstream defect no decision covers yet.
+//
+// # Rendering
+//
+// [Format] writes a diff as text, as upstream's formatDifferences does, and [FormatSecurity] only its IAM and security-group tables, as upstream's formatSecurityChanges does; both write to an io.Writer and return its first error, with [FormatOptions] holding the construct paths, the context lines and colour, each zero value upstream's default (J.5-D1).
+// Upstream's Formatter class isn't exported; its steps are unexported here.
+// The output is ours, pinned by golden files in testdata/format (EJ-6), but its layout is upstream's: the sections and their order, the glyphs, the trees, the impact words, the move note, the tables and the security note, so the plain text matches upstream's line for line except where the departures below change it (J.5-D2).
+// Agreement with upstream is checked by meaning: each golden case was run through upstream's own renderer, and the differences are the ones listed here.
+//
+//   - Colour is off by default, and on only when the caller asks, never decided from the process; when on, the styles are upstream's, in the codes chalk writes, each line styled on its own, without the reset upstream writes around every line, which only undoes styles the line already closes (J.5-D3).
+//     The tables' borders are styled a run at a time, where chalk styles each border character; the text shown is the same.
+//   - Two values of which either is a list or an object are written as JSON and compared line by line, by this package's own Myers diff, with jsdiff's hunk headers and context rule and upstream's removal of the indentation a hunk's lines share; where two shortest edit scripts exist, the hunks may in principle differ from jsdiff's, though on 20,000 random pairs checked against jsdiff they never did (J.5-D4).
+//   - The tables are as wide as their content, each column as wide as its widest line counted in runes; upstream shrinks them to the terminal's width, which it reads from the process (J.5-D5).
+//   - A Fn::ForEach entry is written as upstream's ForEachDiffFormatter writes it, except that a collection of more than five elements shows its first three as JSON, where upstream's join writes a string without quotes and an object as "[object Object]", and that a template fragment, or its Properties, that isn't an object has no members, where upstream reads a string's characters as members and fails on null (J.5-D8).
+//
+// # Rendering defects fixed
+//
+// Three upstream defects in the renderer are fixed, each in small functions whose tests and golden cases show what upstream gets wrong (#75):
+//
+//   - J.5-D6, walksKeys and formatValue: a change inside a value is walked key by key only when both sides are objects, neither a list nor null; any other pair is written as a removal and an addition, or compared as JSON, line by line, when either side is a list, an object or null; and null is written null, a missing value undefined.
+//     Upstream picks how to show a change by the values' JavaScript types, so a property changing between two booleans, at the top or nested, shows its name and no values, null against an object fails the whole render with a TypeError after part of it is written, and an object against a list is shown by the list's indexes; and it writes null as undefined.
+//   - J.5-D7, constructPaths: [Format] and [FormatSecurity] show, for each resource [FormatOptions.Paths] has no path for, changed or not, the aws:cdk:path in its Metadata, from its old value, then its new one, as upstream's Formatter documents that it does; Paths wins.
+//     Upstream reads the resource collection object's own fields rather than its resources, so it finds none, and shows only the caller's paths.
+//   - J.5-D9, colorRows and ruleBetween: the security tables' rows are coloured in the order J.4 sorted them on their plain text (see J.4-D6), and a rule goes between two rows whose second cells differ as plain text, so with colour on the tables are the tables with colour off, coloured.
+//     Upstream colours the rows before it sorts them, so with colour on every removal comes before every addition, and it compares the cells as it holds them, coloured when colour is on, so a row marked "+" and one marked "-" for the same resource have a rule between them with colour on and not with colour off.
 package cfndiff

@@ -1,0 +1,4 @@
+Resources
+[-] AWS::SQS::Queue Leaving destroy (OR move to OtherStack.Queue via refactoring)
+[+] AWS::SNS::Topic Arriving (OR move from OtherStack.Topic via refactoring)
+

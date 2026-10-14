@@ -1,0 +1,63 @@
+[4m[1mTemplate[22m[24m
+[33m[~][39m [36mDescription[39m Description: [31mold[39m to [32mnew[39m
+
+[4m[1mSecurity Group Changes[22m[24m
+[90m┌───┬───────────────┬─────┬──────────┬─────────────────┐[39m
+[90m│[39m   [90m│[39m Group         [90m│[39m Dir [90m│[39m Protocol [90m│[39m Peer            [90m│[39m
+[90m├───┼───────────────┼─────┼──────────┼─────────────────┤[39m
+[90m│[39m [32m+[39m [90m│[39m [32m${SG.GroupId}[39m [90m│[39m [32mIn[39m  [90m│[39m [32mTCP 443[39m  [90m│[39m [32mEveryone (IPv4)[39m [90m│[39m
+[90m│[39m [31m-[39m [90m│[39m [31m${SG.GroupId}[39m [90m│[39m [31mIn[39m  [90m│[39m [31mTCP 22[39m   [90m│[39m [31m10.0.0.0/8[39m      [90m│[39m
+[90m└───┴───────────────┴─────┴──────────┴─────────────────┘[39m
+[33m(NOTE: There may be security-related changes not in this list. See https://github.com/aws/aws-cdk/issues/1299)[39m
+
+[4m[1mResources[22m[24m
+[31m[-][39m [36mAWS::SQS::Queue[39m Gone [3m[1m[31mdestroy[39m[22m[23m
+[31m[-][39m [36mAWS::SQS::Queue[39m Kept [3m[33morphan[39m[23m
+[32m[+][39m [36mAWS::SNS::Topic[39m Moved [33m(OR [3m[1mmove[22m[23m from OtherStack.Topic via refactoring)[39m
+[32m[+][39m [36mFn::ForEach::Env[39m (expands to 1 resources at deploy time)
+    Loop variable: [34mEnv[39m
+    Collection: ["dev"]
+    └── Bucket${Env} [36mAWS::S3::Bucket[39m
+        BucketName: app-${Env}
+[33m[~][39m [36mAWS::S3::Bucket[39m Bucket [90mBucket[39m [3m[1m[31mreplace[39m[22m[23m
+ ├─ [32m[+][39m AccelerateConfiguration
+ │   └─ [32m{"AccelerationStatus":"Enabled"}[39m
+ ├─ [33m[~][39m BucketName (requires replacement)
+ │   ├─ [31m[-][39m [31mold[39m
+ │   └─ [32m[+][39m [32mnew[39m
+ ├─ [31m[-][39m CorsConfiguration
+ │   └─ [31m{"CorsRules":[]}[39m
+ ├─ [33m[~][39m Tags
+ │   └─ [35m@@ -1,6 +1,6 @@[39m
+ │      [90m[ ][39m [
+ │      [90m[ ][39m   {
+ │      [90m[ ][39m     "Key": "a",
+ │      [1m[31m[-][39m [31m    "Value": "b"[39m[22m
+ │      [1m[32m[+][39m [32m    "Value": "c"[39m[22m
+ │      [90m[ ][39m   }
+ │      [90m[ ][39m ]
+ └─ [33m[~][39m WebsiteConfiguration
+     ├─ [31m[-][39m Removed: [34m.ErrorDocument[39m
+     ├─ [33m[~][39m [34m.IndexDocument[39m:
+     │   ├─ [31m[-][39m [31ma[39m
+     │   └─ [32m[+][39m [32mb[39m
+     └─ [32m[+][39m Added: [34m.RedirectAllRequestsTo[39m
+[33m[~][39m [36mAWS::EC2::Instance[39m Instance [3m[33mmay be replaced[39m[23m
+ └─ [33m[~][39m AdditionalInfo (may cause replacement)
+     ├─ [31m[-][39m [31mold[39m
+     └─ [32m[+][39m [32mnew[39m
+[33m[~][39m [36mAWS::EC2::SecurityGroup[39m SG
+ └─ [33m[~][39m SecurityGroupIngress
+     └─ [35m@@ -1,8 +1,8 @@[39m
+        [90m[ ][39m [
+        [90m[ ][39m   {
+        [90m[ ][39m     "IpProtocol": "tcp",
+        [1m[31m[-][39m [31m    "FromPort": 22,[39m[22m
+        [1m[31m[-][39m [31m    "ToPort": 22,[39m[22m
+        [1m[31m[-][39m [31m    "CidrIp": "10.0.0.0/8"[39m[22m
+        [1m[32m[+][39m [32m    "FromPort": 443,[39m[22m
+        [1m[32m[+][39m [32m    "ToPort": 443,[39m[22m
+        [1m[32m[+][39m [32m    "CidrIp": "0.0.0.0/0"[39m[22m
+        [90m[ ][39m   }
+        [90m[ ][39m ]
+

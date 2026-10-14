@@ -1,0 +1,37 @@
+{
+  "Resources": {
+    "Replaced": {
+      "Type": "AWS::S3::Bucket",
+      "Properties": {
+        "BucketName": "new-name"
+      }
+    },
+    "MaybeReplaced": {
+      "Type": "AWS::EC2::Instance",
+      "Properties": {
+        "AdditionalInfo": "new"
+      }
+    },
+    "Created": {
+      "Type": "AWS::SQS::Queue",
+      "Properties": {}
+    },
+    "Updated": {
+      "Type": "AWS::SNS::Topic",
+      "Properties": {
+        "DisplayName": "new",
+        "TopicName": "topic"
+      },
+      "DeletionPolicy": "Retain"
+    },
+    "TypeChanged": {
+      "Type": "AWS::SNS::Topic",
+      "Properties": {}
+    },
+    "Untyped": {
+      "Properties": {
+        "A": 1
+      }
+    }
+  }
+}

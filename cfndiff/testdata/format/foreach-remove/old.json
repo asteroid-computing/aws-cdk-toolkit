@@ -1,0 +1,18 @@
+{
+  "Resources": {
+    "Fn::ForEach::Env": [
+      [
+        "dev",
+        "prod"
+      ],
+      {
+        "Bucket${Env}": {
+          "Type": "AWS::S3::Bucket",
+          "Properties": {
+            "BucketName": "app-${Env}"
+          }
+        }
+      }
+    ]
+  }
+}

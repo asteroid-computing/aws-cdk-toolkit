@@ -1,0 +1,21 @@
+Resources
+[-] AWS::SQS::Queue Destroyed destroy
+[-] AWS::SQS::Queue Orphaned orphan
+[+] AWS::SQS::Queue Created
+[~] AWS::S3::Bucket Replaced replace
+ └─ [~] BucketName (requires replacement)
+     ├─ [-] old-name
+     └─ [+] new-name
+[~] AWS::EC2::Instance MaybeReplaced may be replaced
+ └─ [~] AdditionalInfo (may cause replacement)
+     ├─ [-] old
+     └─ [+] new
+[~] AWS::SNS::Topic Updated
+ ├─ [~] DisplayName
+ │   ├─ [-] old
+ │   └─ [+] new
+ └─ [~] DeletionPolicy
+     ├─ [-] Delete
+     └─ [+] Retain
+[~] AWS::SNS::Topic TypeChanged replace
+

@@ -1,0 +1,7 @@
+Resources
+[-] Fn::ForEach::Env (expands to 2 resources at deploy time)
+    Loop variable: Env
+    Collection: ["dev","prod"]
+    └── Bucket${Env} AWS::S3::Bucket
+        BucketName: app-${Env}
+

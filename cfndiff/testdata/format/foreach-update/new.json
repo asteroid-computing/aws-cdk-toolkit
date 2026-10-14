@@ -1,0 +1,23 @@
+{
+  "Resources": {
+    "Fn::ForEach::Env": [
+      [
+        "dev",
+        "staging",
+        "prod"
+      ],
+      {
+        "Bucket${Env}": {
+          "Type": "AWS::S3::Bucket",
+          "Properties": {
+            "BucketName": "new-${Env}",
+            "Same": "s",
+            "Added": {
+              "a": true
+            }
+          }
+        }
+      }
+    ]
+  }
+}

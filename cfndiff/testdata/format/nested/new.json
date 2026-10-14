@@ -1,0 +1,37 @@
+{
+  "Resources": {
+    "Site": {
+      "Type": "AWS::S3::Bucket",
+      "Properties": {
+        "WebsiteConfiguration": {
+          "IndexDocument": "main.html",
+          "Port": 81,
+          "RedirectAllRequestsTo": {
+            "HostName": "example.com"
+          },
+          "Nested": {
+            "Deep": {
+              "A": 2,
+              "B": "same",
+              "C": "added"
+            }
+          },
+          "RoutingRules": [
+            {
+              "RedirectRule": {
+                "HostName": "example.com"
+              }
+            }
+          ],
+          "Legacy": "flat"
+        },
+        "AccelerateConfiguration": {
+          "AccelerationStatus": "Enabled"
+        }
+      },
+      "Metadata": {
+        "Note": "added"
+      }
+    }
+  }
+}

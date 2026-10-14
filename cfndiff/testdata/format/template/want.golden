@@ -1,0 +1,5 @@
+Template
+[-] AWSTemplateFormatVersion AWSTemplateFormatVersion: 2010-09-09
+[+] Transform Transform: AWS::Serverless-2016-10-31
+[~] Description Description: old description to new description
+

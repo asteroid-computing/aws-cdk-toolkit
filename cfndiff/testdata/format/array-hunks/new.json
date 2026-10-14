@@ -1,0 +1,59 @@
+{
+  "Resources": {
+    "Tagged": {
+      "Type": "AWS::S3::Bucket",
+      "Properties": {
+        "Tags": [
+          {
+            "Key": "key-0",
+            "Value": "value-0"
+          },
+          {
+            "Key": "key-1",
+            "Value": "value-1"
+          },
+          {
+            "Key": "key-2",
+            "Value": "changed-2"
+          },
+          {
+            "Key": "key-3",
+            "Value": "value-3"
+          },
+          {
+            "Key": "key-4",
+            "Value": "changed-4"
+          },
+          {
+            "Key": "key-5",
+            "Value": "value-5"
+          },
+          {
+            "Key": "key-6",
+            "Value": "value-6"
+          },
+          {
+            "Key": "key-7",
+            "Value": "value-7"
+          },
+          {
+            "Key": "key-8",
+            "Value": "value-8"
+          },
+          {
+            "Key": "key-9",
+            "Value": "value-9"
+          },
+          {
+            "Key": "key-10",
+            "Value": "changed-10"
+          },
+          {
+            "Key": "key-11",
+            "Value": "value-11"
+          }
+        ]
+      }
+    }
+  }
+}
