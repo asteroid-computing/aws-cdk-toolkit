@@ -12,6 +12,9 @@
 //   - [ParseJSON] and [FormatJSON] read and write JSON as JSON.parse and JSON.stringify do, with the key order and number formatting of internal/jsonjs.
 //     Strings are as JSON.stringify writes them, except that a lone UTF-16 surrogate escape becomes U+FFFD, where JavaScript keeps the escape.
 //   - [ParseYAML] reads YAML or JSON as upstream's deserializeStructure does, with CloudFormation's short-form tags, using go.yaml.in/yaml/v4's node API; [FormatYAML] writes YAML as upstream's toYAML does, byte for byte, with an emitter of its own, since no Go library writes what upstream's yaml package writes.
+//   - [StringToNumber], [CompareStrings] and [Clone] are the JavaScript the diff's rules are written in: Number(string), the default sort's order of strings, and a deep copy (EJ-4).
+//     [Object.MarshalJSON] writes an object as [FormatJSON] does, so that a template value in a payload encodes as the template it is (EJ-2).
+//     Their tests compare them with Node, through testdata/js/oracle.mjs and the table it writes.
 //
 // [Object] is a separate type from internal/jsonjs's, whose members hold raw JSON: settings files such as cdk.context.json are merged and written back without being decoded, while a template's values are compared, rewritten and written as YAML, which needs them decoded.
 // Both share jsonjs's key order.
