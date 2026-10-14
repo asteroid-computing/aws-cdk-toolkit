@@ -35,11 +35,7 @@ func diffThroughFake(t *testing.T, deployed, new string, changes []types.Change)
 	if len(cs.Changes) != len(changes) {
 		t.Fatalf("the description has %d changes, want %d", len(cs.Changes), len(changes))
 	}
-	d, err := cfndiff.FullDiff(parseTemplate(t, deployed), parseTemplate(t, new), cfndiff.Options{ChangeSet: cs})
-	if err != nil {
-		t.Fatal(err)
-	}
-	return d
+	return cfndiff.FullDiff(parseTemplate(t, deployed), parseTemplate(t, new), cfndiff.Options{ChangeSet: cs})
 }
 
 func parseTemplate(t *testing.T, s string) *cfndiff.Object {

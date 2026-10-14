@@ -1,7 +1,7 @@
 // Package cfndiff computes and renders the difference between two CloudFormation templates, as `cdk diff` does.
 //
 // It holds what upstream's @aws-cdk/cloudformation-diff holds (EJ-1): the model, the diff, and, as their items are built, the change-set overlay (J.3), IAM and security-group changes (J.4), the renderer (J.5) and the table of moved resources (J.8).
-// So far it has the model, [FullDiff], [DiffTemplate] and [Equal] (J.2), and the change-set overlay (J.3).
+// So far it has the model, [FullDiff], [DiffTemplate] and [Equal] (J.2), the change-set overlay (J.3), and the IAM and security-group changes (J.4).
 // It imports only internal/spec, for the resource facts, internal/cfntemplate, for template values, and the AWS SDK's CloudFormation types, for the change set, and never iohost, cloudassembly or toolkit, which import it.
 // It never calls AWS: creating and describing the change set is the caller's, with internal/diagnose's Describer (EJ-5).
 //
@@ -78,4 +78,38 @@
 // Upstream's templates are plain JavaScript objects, which inherit Object.prototype's members, and its code reads keys from them: a member named hasOwnProperty in two compared objects makes its diff throw, and a property or section named constructor or toString is misread.
 // Mirroring that would mean writing code that fails on those names, so the package does what Go does naturally (J.2-D8, approved on #72): every key is only a key, a value that isn't an object where an object belongs (a section, a resource, Properties) reads as an empty object, a Type that isn't a string reads as no type, and a section that is null on one side and missing on the other makes no difference, where upstream's would throw.
 // Only the first of these arises in templates CloudFormation accepts.
+//
+// # IAM and security-group changes
+//
+// [TemplateDiff.IAM] and [TemplateDiff.SecurityGroups] hold the IAM statements, managed-policy attachments, IAM Identity Center resources and security-group rules a diff adds and removes, upstream's iamChanges and securityGroupChanges (J.4-D1).
+// [TemplateDiff.PermissionsBroadened], [TemplateDiff.PermissionsAnyChanges] and [TemplateDiff.PermissionChange], toolkit-lib's permission-change type, which J.6's diff and J.7's approval read, are computed from them (J.4-D3).
+//
+//   - [DiffTemplate] reads them once, from the changed resources of its first pass, as upstream's TemplateDiff constructor does: before replacement propagation is copied back, before a change-set overlay, and before anything filters Resources, none of which changes them (J.4-D2).
+//   - Only changed resources are read: for each, in the collection's order, every property of its type the specification marks for scrutiny, in internal/spec's order, sorted by name (J.4-D9), then the resource itself if its type is marked; a resource whose type changed counts as the removal of its old type and the addition of its new, and has no property scrutiny.
+//   - Every value goes through renderIntrinsics first, which writes Ref, Fn::GetAtt and Fn::Join as text and any other intrinsic as JSON, so an Fn::If around a statement makes it an unparsed statement, whose effect is unknown.
+//   - Statements, IAM Identity Center records and conditions compare as fast-deep-equal compares them, without [Equal]'s coercions, but with a null Condition equal to a missing one; rule groups, ports and peers compare with JavaScript's ===, and managed-policy ARNs as JSON text (J.4-D4, J.4-D10).
+//   - What is added is what is on the new side and equal to nothing on the old, and what is removed the reverse, in the order found.
+//   - The Summarize methods return each table's rows as plain text, a header first, then one row per addition or removal, marked "+" or "-" in the first cell, sorted by the second (J.4-D5); J.5 colours and lays them out.
+//   - Where upstream turns a value into text, the language's rules apply, through cfntemplate.ToString: an object inside Fn::Join is "[object Object]", a Ref to a list is "${a,b}", and a rule without ports is "ICMP undefined" (J.4-D10).
+//
+// Kept as upstream's, as limitations: an inline security-group rule that doesn't render to an object, such as one inside an Fn::If, is dropped, and so is a conditional list of rules, and a conditional policy document yields no statements, since its text has no Statement; each is no change at all (J.4-D7).
+// A resource-policy target that isn't a string is held as its text, where upstream holds the value; IpProtocol is upper-cased by Go's simple case mapping, where JavaScript writes "ß" as "SS"; neither arises from a template CloudFormation accepts.
+//
+// # IAM and security-group defects fixed
+//
+// Four upstream defects in the extraction are fixed, each in small functions whose tests show what upstream gets wrong (#74):
+//
+//   - J.4-D6, sortRows: the tables' rows are sorted on their plain text, before anything colours them, so their order is the same with colour on or off: upstream's colour-off order.
+//     Upstream sorts its tables after colouring them, so with colour on every removal comes before every addition.
+//   - J.4-D7, broadens: a statement whose effect is unknown, such as one inside an Fn::If or one whose Effect is a Ref, broadens permissions whether it is added or removed; otherwise an addition broadens when it isn't negative, and a removal when it is.
+//     Upstream reads such a statement as negative unless it has a Not… target, so adding one doesn't broaden permissions and removing one does, and under the CLI's default approval level a deploy that adds one isn't stopped for approval.
+//     [Statement.IsNegative] is still upstream's answer.
+//   - J.4-D8, identityPolicyPrincipals: an identity policy's principals are its Groups, Users and Roles, then its GroupName, UserName and RoleName, each written "AWS:" and the value, so AWS::IAM::RolePolicy, UserPolicy and GroupPolicy yield statements and can broaden permissions, a Ref to a role reading as AWS:${Role}.
+//     Upstream reads only Groups, Users and Roles, the properties of AWS::IAM::Policy, so the three yield no statements, and adding one that grants everything doesn't broaden permissions.
+//   - J.4-D10, where upstream's extraction throws a TypeError and fails its whole diff, the value it can't read is read here as holding nothing, so [DiffTemplate] and [FullDiff] never fail: a null policy, statement or inline rule, a statement that is a number or a boolean, a missing or null PolicyDocument of an identity-policy resource, a missing or null policy of a resource-policy resource, a ManagedPolicyArns that renders to neither a string nor a list, Properties that render to null or nothing, and a Groups that is neither a list nor a string each yield no statement, rule, attachment, record or principal, and the values beside them are read as usual (parseStatements, readInlineRules and each reader); Fn::GetAtt and Fn::Join of null are read as of a value without elements, so Fn::GetAtt of null is "${undefined.undefined}" (jsIndex).
+//     A managed-policy ARN is compared as JSON text, so a list or an object equals the same ARN on the other side, where upstream compares with ===, so such an ARN is added and removed, broadening, on every diff of its resource (managedPolicyARNsEqual); a null Condition equals a missing one, which fast-deep-equal tells apart (conditionsEqual).
+//     The SSO tables write a CustomerManagedPolicyReferences or AccessControlAttributes that isn't a list, as an Fn::If around the list makes it, as its text, and an attribute's Value.Source that isn't a list as its text, "undefined" when it is missing, where upstream's printing of the table throws (summaryList, formatAccessControlAttribute).
+//     The language's conversions to text, which the tables show, are still upstream's, as above.
+//
+// Groups that renders to a string, as a Ref to a list parameter does, string-concatenates with Users and Roles in JavaScript and is read character by character, each a principal; that is mirrored, and is an upstream defect no decision covers yet.
 package cfndiff
