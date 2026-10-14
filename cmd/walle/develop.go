@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/asteroid-computing/aws-cdk-toolkit/cmd/walle/internal/codes"
+	"github.com/asteroid-computing/aws-cdk-toolkit/cmd/walle/internal/spec"
 	"github.com/asteroid-computing/aws-cdk-toolkit/cmd/walle/internal/upstream"
 )
 
@@ -75,7 +76,7 @@ func gofmtCheck(r *repo) error {
 }
 
 // generatedCheck fails if a generated file differs from what its generator produces from the inputs checked into the repository.
-// It needs no network: the generators' upstream inputs are kept in the repository.
+// It needs no network: the generators' upstream inputs are kept in the repository, except the resource table's, whose header alone is checked.
 func generatedCheck(r *repo) error {
 	fmt.Fprintln(os.Stderr, "==> repository: generated code")
 	src, err := os.ReadFile(filepath.Join(r.root, filepath.FromSlash(codes.SnapshotPath)))
@@ -95,7 +96,12 @@ func generatedCheck(r *repo) error {
 			return fmt.Errorf("%s is out of date; run ./walle upstream codes", path)
 		}
 	}
-	return nil
+	// The resource table's input is megabytes, so it isn't kept here; its header is checked against the pin, and CI regenerates it over the network when it might have changed (J.1-D5).
+	table, err := os.ReadFile(filepath.Join(r.root, filepath.FromSlash(spec.TablePath)))
+	if err != nil {
+		return err
+	}
+	return spec.CheckHeader(table, upstream.Repository, upstream.Commit)
 }
 
 // toolPath returns the path of a tool pinned by a tool directive in walle's go.mod, building it if it is not already in the build cache.

@@ -18,6 +18,8 @@ When asking how something should behave, read the upstream source at that commit
   Both are generated; never edit them by hand.
 - `iohost/codes_gen.go` and `internal/iohelper/spans_gen.go`: the message codes and span definitions, generated from upstream's registry by `./walle upstream codes`.
   Never edit them by hand.
+- `internal/spec/resources.tsv`: the CloudFormation resource facts the diff reads, generated from `@aws-cdk/aws-service-spec` by `./walle upstream spec`.
+  Never edit it by hand.
 - `cmd/walle/`: the developer task runner, its own Go module.
   `internal/upstream` holds the upstream pin.
 - `docs/getting-started/`: ADRs (`adr-NNNN-slug.md`) and developer documentation.
