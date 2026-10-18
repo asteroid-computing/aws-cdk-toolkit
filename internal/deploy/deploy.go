@@ -1,11 +1,41 @@
 // Package deploy deploys, destroys and rolls back one stack at a time, as upstream's api/deployments does (EG-2).
 //
-// So far it has the rules for what a deployment sends CloudFormation besides the template (G.5): the stack's parameters, resolved from the values given, the deployed values and the template's defaults; its tags; its notification ARNs; its capabilities; and whether its termination protection changes.
+// It has the rules for what a deployment sends CloudFormation besides the template (G.5): the stack's parameters, resolved from the values given, the deployed values and the template's defaults; its tags; its notification ARNs; its capabilities; and whether its termination protection changes.
 //
-// Four of upstream's defects are fixed:
+// Four of upstream's defects there are fixed:
 //
 //   - parameters that a deployment doesn't set keep their deployed values, as upstream documents and as the CDK CLI behaves, where upstream's library sets them to the template's defaults (G.5-D2); see [StackParameters];
 //   - a parameter key such as "Stack:Param:x" is split at its first colon only, so that CloudFormation rejects the parameter "Param:x" by name, where upstream drops the ":x" and sets "Param" (G.5-D5);
 //   - an SNS topic ARN in any partition is accepted, where upstream accepts only "aws" (G.5-D6);
 //   - a template's default that isn't a string, such as the number 5, is compared with the deployed value as JavaScript's String() writes it, where upstream compares the number with a string and always finds a change (G.5-D7).
+//
+// # Change-set deployment
+//
+// Upstream's deployStack deploys a stack in one call, with a method switch, and its deploy action calls it twice: once to prepare a change set, and again, after approval, to execute it.
+// Here the deployment is steps on a handle (G.1-D1), which K.3's deploy action runs in upstream's order:
+//
+//  1. [Lookup] looks the stack up, deleting it first if its creation failed;
+//  2. the caller resolves the parameters against the stack Lookup returned, decides whether to skip the deployment (G.6), and builds the template body and publishes it if it was uploaded (F.3);
+//  3. [Prepare] creates the change set, waits for it and has it diagnosed, returning a [ChangeSet];
+//  4. after approval, [ChangeSet.Execute] executes it, monitors the deployment and waits for it; on any other way out, [ChangeSet.Cleanup] removes it.
+//
+// [DescribeExisting] is the handle for a change set an earlier command prepared, as for the CLI's --method=execute-change-set.
+// Lookup is a step of its own, though G.1-D1 put it in Prepare, because the parameters, the skip decision and the template body all depend on the stack as it is after a failed creation is cleaned up (G.1-D1, amended).
+//
+// Every request mirrors upstream's, field for field, as do the messages; the change set's name is the CLI's, [DefaultChangeSetName], and the express-mode and rollback checks are upstream's.
+// Every wait is bounded by its context rather than a timeout, so upstream's ChangeSetTimeout can't happen (G.1-D10).
+//
+// Upstream's defects here that are fixed:
+//
+//   - rollback has three states, [Rollback], so that an express deployment can turn rollback on explicitly, and an express deployment with the default is diagnosed as one that didn't roll back, where upstream tells the diagnoser it did (G.1-D4);
+//   - an old change set of the same name that fails to delete fails the deployment with its reason, where upstream counts it as gone and then fails to create the new one (G.1-D5);
+//   - Execute executes the change set Prepare created, by its ARN, where upstream finds it again by name and executes whichever change set another deployment has put there meanwhile (G.1-D6);
+//   - termination protection is set when the change set is executed, where upstream sets it when it creates the change set, which protects the empty stack of a new one, so that declining fails to clean it up, and changes the stack under --no-execute (G.1-D7);
+//   - a change set left unexecuted, because it failed, because the deployment was cancelled, or because the caller stopped, is deleted, with the stack it created when that holds no other change sets, where upstream cleans up only after a declined approval, and then deletes any REVIEW_IN_PROGRESS stack (G.1-D8); one cancelled while CloudFormation is still computing it can't be deleted, and Prepare warns that it is left;
+//   - a stack being deleted is waited for and then created, where upstream treats it as one to update, which CloudFormation refuses (G.1-D9).
+//
+// A stack that describes assets in its metadata, as CDK v1 apps do, is refused, because publishing those assets isn't ported; the CDK CLI deploys it (EE-3).
+//
+// Deleting a stack whose creation failed still happens before approval, as upstream's does, since no change set can be created on it.
+// A replacement is looked for among the stack's own resources only, as upstream does: one inside a nested stack doesn't ask for a rollback first.
 package deploy

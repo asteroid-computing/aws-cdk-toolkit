@@ -1,0 +1,198 @@
+// Command deploycheck runs the toolkit's change-set deployment steps against a real AWS account, one step per invocation, so that `./walle compare deploy` can interleave them with the CDK CLI's (G.1-D11).
+//
+// Run it from the repository root, with credentials for the account to deploy to:
+//
+//	go run ./internal/tools/deploycheck [-profile name] [-region name] [-v] <command> <assembly dir> <stack> [change set]
+//
+// The commands are:
+//
+//   - prepare: create the named change set for the stack, and leave it for someone else to execute;
+//   - execute: execute the named change set, which someone else created, and wait for the deployment;
+//   - status: print the stack's status and the logical IDs of its template's resources, as JSON;
+//   - destroy: delete the stack, if it exists, and wait for it to go.
+//
+// The stack's template must be small enough to send inline, since nothing is published.
+package main
+
+import (
+	"context"
+	"encoding/json/v2"
+	"errors"
+	"flag"
+	"fmt"
+	"os"
+
+	"github.com/aws/aws-sdk-go-v2/aws"
+	"github.com/aws/aws-sdk-go-v2/service/cloudformation"
+
+	"github.com/asteroid-computing/aws-cdk-toolkit/cloudassembly"
+	"github.com/asteroid-computing/aws-cdk-toolkit/internal/awsauth"
+	"github.com/asteroid-computing/aws-cdk-toolkit/internal/cfnstack"
+	"github.com/asteroid-computing/aws-cdk-toolkit/internal/cfntemplate"
+	"github.com/asteroid-computing/aws-cdk-toolkit/internal/deploy"
+	"github.com/asteroid-computing/aws-cdk-toolkit/internal/diagnose"
+	"github.com/asteroid-computing/aws-cdk-toolkit/internal/iohelper"
+	"github.com/asteroid-computing/aws-cdk-toolkit/iohost"
+	"github.com/asteroid-computing/aws-cdk-toolkit/iohost/console"
+)
+
+const usage = "usage: deploycheck [-profile name] [-region name] [-v] <prepare|execute|status|destroy> <assembly dir> <stack> [change set]"
+
+func main() {
+	profile := flag.String("profile", "", "AWS profile to use")
+	region := flag.String("region", "", "AWS region to use instead of the profile's")
+	verbose := flag.Bool("v", false, "show debug messages")
+	flag.Parse()
+	args := flag.Args()
+	if len(args) < 3 || (args[0] == "prepare" || args[0] == "execute") != (len(args) == 4) {
+		fmt.Fprintln(os.Stderr, usage)
+		os.Exit(2)
+	}
+	if err := run(context.Background(), args, *profile, *region, *verbose); err != nil {
+		fmt.Fprintln(os.Stderr, "deploycheck:", err)
+		os.Exit(1)
+	}
+}
+
+func run(ctx context.Context, args []string, profile, region string, verbose bool) error {
+	command, dir, name := args[0], args[1], args[2]
+	host := console.Default()
+	if verbose {
+		host.Level = iohost.LevelDebug
+	}
+	io := iohelper.New(host, iohost.ActionDeploy)
+
+	a, err := cloudassembly.Load(dir, cloudassembly.LoadOptions{})
+	if err != nil {
+		return err
+	}
+	var stack *cloudassembly.Stack
+	for _, s := range a.Stacks() {
+		if s.StackName == name {
+			stack = s
+		}
+	}
+	if stack == nil {
+		return fmt.Errorf("no stack %s in %s", name, dir)
+	}
+
+	p, err := awsauth.NewProvider(ctx, io, awsauth.Options{Profile: profile, Region: region})
+	if err != nil {
+		return err
+	}
+	env, err := p.ResolveEnvironment(ctx, stack.Environment)
+	if err != nil {
+		return err
+	}
+	cfg, _, err := p.ForEnvironment(ctx, env, awsauth.ForWriting, nil)
+	if err != nil {
+		return err
+	}
+	cfn := cloudformation.NewFromConfig(cfg)
+
+	deployed, err := deploy.Lookup(ctx, cfn, io, name, 0)
+	if err != nil {
+		return err
+	}
+	target := deploy.Target{
+		CFN:                   cfn,
+		IO:                    io,
+		Deployed:              deployed,
+		Artifact:              stack,
+		TerminationProtection: stack.TerminationProtection,
+		Diagnoser:             diagnose.New(diagnose.Options{CFN: cfn, IO: io, Tracer: diagnose.NewStackTracer(stack), TopLevelStackHierarchicalID: stack.HierarchicalID()}),
+	}
+
+	switch command {
+	case "prepare":
+		return prepare(ctx, io, target, stack, env, args[3])
+	case "execute":
+		cs, err := deploy.DescribeExisting(ctx, target, args[3])
+		if err != nil {
+			return err
+		}
+		res, err := cs.Execute(ctx)
+		if err != nil {
+			return err
+		}
+		if _, ok := res.(*deploy.Deployed); !ok {
+			return fmt.Errorf("change set not executed: %#v", res)
+		}
+		return nil
+	case "status":
+		return status(ctx, deployed)
+	case "destroy":
+		id, err := deployed.StackID()
+		if err != nil {
+			return nil // nothing to delete
+		}
+		if _, err := cfn.DeleteStack(ctx, &cloudformation.DeleteStackInput{StackName: aws.String(id)}); err != nil {
+			return err
+		}
+		_, err = cfnstack.WaitForDelete(ctx, io, cfn, id, 0)
+		return err
+	}
+	return errors.New(usage)
+}
+
+func prepare(ctx context.Context, io *iohelper.Helper, t deploy.Target, stack *cloudassembly.Stack, env cloudassembly.Environment, changeSet string) error {
+	noToolkit := func(context.Context) (cfnstack.ToolkitInfo, error) {
+		return nil, errors.New("the template is too large to send inline, and deploycheck publishes nothing")
+	}
+	body, err := cfnstack.BodyParameter(ctx, io, stack, env, nil, noToolkit, nil)
+	if err != nil {
+		return err
+	}
+	template, err := cfntemplate.ReadTemplateFile(stack.TemplatePath())
+	if err != nil {
+		return err
+	}
+	params, err := deploy.StackParameters{}.Resolve(deploy.NewTemplateParameters(template), stack.StackName, nil, t.Deployed.Parameters())
+	if err != nil {
+		return err
+	}
+	arns, err := deploy.NotificationARNs(nil, false, stack.NotificationARNs)
+	if err != nil {
+		return err
+	}
+	cs, err := deploy.Prepare(ctx, deploy.PrepareOptions{
+		Target: t,
+		StackInputs: deploy.StackInputs{
+			Template:         body,
+			Parameters:       params.API,
+			Tags:             deploy.StackTags(nil, stack.Tags),
+			NotificationARNs: arns,
+		},
+		ChangeSet: deploy.ChangeSetOptions{Name: changeSet},
+		NoExecute: true,
+	})
+	if err != nil {
+		return err
+	}
+	if cs.HasNoChanges() {
+		return fmt.Errorf("change set %s has no changes", cs.ARN())
+	}
+	return nil
+}
+
+func status(ctx context.Context, s *cfnstack.Stack) error {
+	template, err := s.Template(ctx)
+	if err != nil {
+		return err
+	}
+	out := struct {
+		Status    string   `json:"status"`
+		Resources []string `json:"resources"`
+	}{Status: s.Status().Name, Resources: []string{}}
+	if r, ok := template.Get("Resources"); ok {
+		if r, ok := r.(*cfntemplate.Object); ok {
+			out.Resources = r.Keys()
+		}
+	}
+	b, err := json.Marshal(out)
+	if err != nil {
+		return err
+	}
+	fmt.Println(string(b))
+	return nil
+}

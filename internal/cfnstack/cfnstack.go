@@ -61,6 +61,11 @@ func Lookup(ctx context.Context, cfn CloudFormation, name string, processed bool
 	return s, nil
 }
 
+// DoesNotExist returns the named stack as one that doesn't exist, without asking CloudFormation, as after it was deleted: upstream's CloudFormationStack.doesNotExist.
+func DoesNotExist(cfn CloudFormation, name string) *Stack {
+	return &Stack{cfn: cfn, name: name}
+}
+
 // Name returns the name the stack was looked up by.
 func (s *Stack) Name() string {
 	return s.name

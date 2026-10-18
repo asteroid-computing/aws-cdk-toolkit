@@ -14,6 +14,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/cloudformation"
 	"github.com/aws/aws-sdk-go-v2/service/cloudformation/types"
 
+	"github.com/asteroid-computing/aws-cdk-toolkit/cdkerr"
 	"github.com/asteroid-computing/aws-cdk-toolkit/internal/awsfake"
 	"github.com/asteroid-computing/aws-cdk-toolkit/internal/diagnose"
 	"github.com/asteroid-computing/aws-cdk-toolkit/internal/iohelper"
@@ -331,6 +332,15 @@ func TestDescriberWaits(t *testing.T) {
 		e.f.OnError("DescribeChangeSet", http.StatusBadRequest, "<ErrorResponse><Error><Type>Sender</Type><Code>ChangeSetNotFound</Code><Message>ChangeSet [my-change-set] does not exist</Message></Error><RequestId>1</RequestId></ErrorResponse>")
 		if err := e.describer().WaitForGone(t.Context()); err != nil {
 			t.Errorf("WaitForGone() of a missing change set = %v", err)
+		}
+	})
+	t.Run("WaitForGone fails for a change set that failed to delete", func(t *testing.T) {
+		// Upstream counts it as gone (G.1-D5).
+		e := newDescriberEnv(t)
+		statuses(e.f, "DescribeChangeSet", types.ChangeSetStatusDeleteFailed)
+		err := e.describer().WaitForGone(t.Context())
+		if e, ok := errors.AsType[*cdkerr.Error](err); !ok || e.DeploymentCode != "ChangeSetDeleteFailed" || e.Msg != "Change set my-change-set on stack my-stack failed to delete: reason" {
+			t.Errorf("WaitForGone() error = %#v, want ChangeSetDeleteFailed", err)
 		}
 	})
 }
