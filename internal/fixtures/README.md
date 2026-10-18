@@ -50,7 +50,9 @@ To regenerate it after changing the app or its pins, run the command below and r
 ```
 
 It needs Node, because `aws-cdk-go` runs `aws-cdk-lib` through jsii; `mise install` provides it.
-Nothing else in the repository needs Node, other than two opt-in tests, and neither `./walle check` nor CI builds the app.
+Nothing else in the repository needs Node, other than two opt-in tests, and `./walle check` doesn't build the app.
+
+The one CI job that builds it is the Fixtures workflow (B.6): Dependabot opens a pull request for each new `aws-cdk-go` release, and the workflow regenerates `synth/` with it, runs `./walle check`, and commits the fixtures to the pull request when the check passes; a red pull request means the loader can't read that release's assemblies.
 
 The fixtures:
 
