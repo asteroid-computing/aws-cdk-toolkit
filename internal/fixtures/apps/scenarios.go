@@ -16,6 +16,7 @@ import (
 
 func init() {
 	fixtures["cross-stack-references"] = crossStackReferences
+	fixtures["feature-flags"] = featureFlags
 	fixtures["nested-stack"] = nestedStack
 	fixtures["stack-with-file-and-image-assets"] = stackWithFileAndImageAssets
 	fixtures["stages"] = stages
@@ -34,6 +35,15 @@ func crossStackReferences(app awscdk.App) {
 		StackName: jsii.String("consumer-with-its-own-name"),
 	})
 	awsssm.NewStringParameter(consumer, jsii.String("BucketName"), &awsssm.StringParameterProps{StringValue: bucket.BucketName()})
+}
+
+// featureFlags configures two feature flags, so its feature flag report has user values (M.6-D5): one set to the value aws-cdk-lib recommends, and one against it, whose unconfigured value is the recommended one.
+// Neither changes the template of its stack, which holds a queue so that template validation finds nothing.
+func featureFlags(app awscdk.App) {
+	app.Node().SetContext(jsii.String("@aws-cdk/aws-iam:minimizePolicies"), jsii.Bool(true))
+	app.Node().SetContext(jsii.String("@aws-cdk/aws-apigateway:usagePlanKeyOrderInsensitiveId"), jsii.Bool(false))
+	stack := awscdk.NewStack(app, jsii.String("Flags"), &awscdk.StackProps{Env: env("us-east-1")})
+	awssqs.NewQueue(stack, jsii.String("Queue"), nil)
 }
 
 // nestedStack has a stack holding a nested stack, whose template is a separate file in the assembly.

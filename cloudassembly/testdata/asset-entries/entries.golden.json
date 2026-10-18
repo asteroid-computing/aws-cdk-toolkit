@@ -58,6 +58,26 @@
       }
     }
   ],
+  "synth/feature-flags/cdk.out/Flags.assets.json": [
+    {
+      "id": "114750277656ac0292a958ae9f9e1977e3304f4050e9575e8fa1c11f20d03742:123456789012-us-east-1-11fe7859",
+      "assetId": "114750277656ac0292a958ae9f9e1977e3304f4050e9575e8fa1c11f20d03742",
+      "destinationId": "123456789012-us-east-1-11fe7859",
+      "type": "file",
+      "label": "Flags Template",
+      "labelWithDestination": "Flags Template (123456789012-us-east-1-11fe7859)",
+      "source": {
+        "path": "Flags.template.json",
+        "packaging": "file"
+      },
+      "destination": {
+        "bucketName": "cdk-hnb659fds-assets-123456789012-us-east-1",
+        "objectKey": "114750277656ac0292a958ae9f9e1977e3304f4050e9575e8fa1c11f20d03742.json",
+        "region": "us-east-1",
+        "assumeRoleArn": "arn:${AWS::Partition}:iam::123456789012:role/cdk-hnb659fds-file-publishing-role-123456789012-us-east-1"
+      }
+    }
+  ],
   "synth/multiple-environments/cdk.out/Stack1.assets.json": [
     {
       "id": "1ab78a06d15c60e77fd06955946a021eb97d21e23b7b634ecdef33df62f4aa5e:123456789012-us-east-1-78761209",

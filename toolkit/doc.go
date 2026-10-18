@@ -29,4 +29,13 @@
 // [AppContext] keeps it as the CLI does, in an app directory's cdk.json and cdk.context.json, and writes cdk.context.json byte for byte as the TypeScript CLI writes it, so the two can take turns on one app without needless changes to the file.
 // It differs from upstream's CdkAppMultiContext in one way: it reads the user's ~/.cdk.json only when the caller names the file, because the library never reads process globals such as the home directory.
 // [FileContext] writes a final newline, which upstream's does not, so that every file this package writes has the same form.
+//
+// # Flags
+//
+// [Toolkit.Flags] returns the feature flags an app's libraries report in the cloud assembly, with the values the app configures, as upstream's flags does.
+// Upstream marks the action unstable, and refuses it unless the toolkit enables the unstable feature "flags"; this package has no unstable features, so Flags runs for any caller, but its result may change as upstream's does (M.6-D3).
+//
+// Only the top-level assembly's feature flag reports are read, not those of nested assemblies, such as a Stage's, as upstream reads them.
+// The flags keep the order the reports list them in (M.6-D2), and their values are raw JSON (M.6-D1).
+// How the CDK CLI shows them, sorted, with an effective value, and how it sets them in cdk.json, belong to the CLI, not to this package.
 package toolkit

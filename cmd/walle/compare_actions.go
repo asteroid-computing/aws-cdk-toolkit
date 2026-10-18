@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -22,6 +23,9 @@ import (
 // Given an assembly directory as its app, the CLI synthesizes nothing and needs no credentials.
 //
 // Both check the assembly's validation report and the stacks' annotations as they synthesize: the two must pass or fail alike, by default, with the CLI's --strict, and with its --ignore-errors.
+//
+// The CLI's `flags --unstable=flags --all` prints a table of the flags toolkit-lib's flags returns, with their recommended, user and effective values; the toolkit's Flags must give the same rows (M.6-D5).
+// The CLI sorts the rows, so they are compared as a multiset, and the order Flags returns them in is left to its tests.
 //
 // Each fixture is copied to a temporary directory first, because the CLI can leave a lock file behind in the assembly's directory.
 type compareActionsCmd struct{}
@@ -44,6 +48,17 @@ type actionCheck struct {
 		StrictError       string `json:"strictError"`
 		IgnoreErrorsError string `json:"ignoreErrorsError"`
 	} `json:"stacks"`
+	Flags      []flagRow `json:"flags"`
+	FlagsError string    `json:"flagsError"`
+}
+
+// flagRow is a feature flag as a row of the CLI's flags table, with the module named by the row above it.
+type flagRow struct {
+	Module      string `json:"module"`
+	Name        string `json:"name"`
+	Recommended string `json:"recommended"`
+	User        string `json:"user"`
+	Effective   string `json:"effective"`
 }
 
 func (c *compareActionsCmd) Run(r *repo) error {
@@ -89,12 +104,15 @@ func (c *compareActionsCmd) Run(r *repo) error {
 		return fmt.Errorf("actioncheck's output: %w (kept %s)", err, work)
 	}
 
-	fmt.Fprintf(os.Stderr, "==> cdk %s ls and synth\n", upstream.CLIVersion)
+	fmt.Fprintf(os.Stderr, "==> cdk %s flags, ls and synth\n", upstream.CLIVersion)
 	var diffs []string
-	compared, comparedYAML, failing := 0, 0, 0
+	compared, comparedYAML, failing, comparedFlags := 0, 0, 0, 0
 	for i, name := range names {
 		app := copies[i]
 		got := ours[app]
+		d, n := compareFlags(work, cdk, name, app, got)
+		diffs, comparedFlags = append(diffs, d...), comparedFlags+n
+
 		theirs, stderr, err := cdkOutput(work, cdk, "ls", "--long", "--show-dependencies", "--json", "--no-notices", "--app", app)
 		switch {
 		case err != nil && got.ListError != "":
@@ -153,8 +171,90 @@ func (c *compareActionsCmd) Run(r *repo) error {
 		return fmt.Errorf("%d differences between the CLI and the toolkit; the fixture copies are in %s", len(diffs), work)
 	}
 	os.RemoveAll(work)
-	fmt.Fprintf(os.Stderr, "walle: the CLI and the toolkit list the same stacks for %d fixtures, synthesize the same %d templates, and the same %d as YAML, both fail on %d stacks, and agree with --strict and --ignore-errors\n", len(names), compared, comparedYAML, failing)
+	fmt.Fprintf(os.Stderr, "walle: the CLI and the toolkit list the same stacks for %d fixtures, synthesize the same %d templates, and the same %d as YAML, both fail on %d stacks, agree with --strict and --ignore-errors, and report the same %d feature flags\n", len(names), compared, comparedYAML, failing, comparedFlags)
 	return nil
+}
+
+// compareFlags compares the feature flags the toolkit's Flags returns for one assembly with the table the CLI's `flags --unstable=flags --all` prints.
+// It returns a description of each difference, and the number of flags that agree.
+//
+// The rows are compared as a multiset, because the CLI sorts them; an assembly without a feature flag report gives no rows on either side.
+func compareFlags(work, cdk, name, app string, got actionCheck) ([]string, int) {
+	stdout, stderr, err := cdkOutput(work, cdk, "flags", "--unstable=flags", "--all", "--no-notices", "--app", app)
+	switch {
+	case err != nil && got.FlagsError != "":
+		fmt.Fprintf(os.Stderr, "%s: both fail to report feature flags (CLI: %s; toolkit: %s)\n", name, lastLine(stderr), got.FlagsError)
+		return nil, 0
+	case err != nil:
+		return []string{fmt.Sprintf("%s: the CLI fails to report feature flags, the toolkit doesn't: %s", name, lastLine(stderr))}, 0
+	case got.FlagsError != "":
+		return []string{fmt.Sprintf("%s: the toolkit fails to report feature flags, the CLI doesn't: %s", name, got.FlagsError)}, 0
+	}
+	theirs, err := parseFlagsTable(stdout + stderr)
+	if err != nil {
+		return []string{fmt.Sprintf("%s: reading the CLI's feature flags table: %v", name, err)}, 0
+	}
+	onlyCLI, onlyToolkit := flagRowsDiff(theirs, got.Flags)
+	if len(onlyCLI) > 0 || len(onlyToolkit) > 0 {
+		return []string{fmt.Sprintf("%s: the feature flags differ\n  only the CLI's:     %v\n  only the toolkit's: %v", name, onlyCLI, onlyToolkit)}, 0
+	}
+	return nil, len(theirs)
+}
+
+// ansiEscape matches the ANSI escape sequences the CLI colours its output with when it thinks it can.
+var ansiEscape = regexp.MustCompile("\x1b\\[[0-9;]*m")
+
+// parseFlagsTable reads the rows of the flags table in the CLI's output: each row between "│" borders, after the header, under the "Module:" row above it.
+// Output without a table, as for an assembly without a feature flag report, gives no rows.
+func parseFlagsTable(out string) ([]flagRow, error) {
+	var rows []flagRow
+	module := ""
+	for line := range strings.Lines(ansiEscape.ReplaceAllString(out, "")) {
+		line = strings.TrimSpace(line)
+		if !strings.HasPrefix(line, "│") {
+			continue
+		}
+		cells := strings.Split(line, "│")
+		if len(cells) != 6 {
+			return nil, fmt.Errorf("a row without four cells: %s", line)
+		}
+		c := cells[1:5]
+		for i := range c {
+			c[i] = strings.TrimSpace(c[i])
+		}
+		if c[0] == "Feature Flag" && c[1] == "Recommended" {
+			continue
+		}
+		if m, ok := strings.CutPrefix(c[0], "Module: "); ok && c[1] == "" && c[2] == "" && c[3] == "" {
+			module = m
+			continue
+		}
+		rows = append(rows, flagRow{Module: module, Name: c[0], Recommended: c[1], User: c[2], Effective: c[3]})
+	}
+	return rows, nil
+}
+
+// flagRowsDiff returns the rows only the CLI has and those only the toolkit has, counting repeats, with the toolkit's cells trimmed as the table trims them.
+func flagRowsDiff(theirs, ours []flagRow) (onlyCLI, onlyToolkit []flagRow) {
+	count := map[flagRow]int{}
+	for _, r := range theirs {
+		count[r]++
+	}
+	for _, r := range ours {
+		r = flagRow{Module: strings.TrimSpace(r.Module), Name: strings.TrimSpace(r.Name), Recommended: strings.TrimSpace(r.Recommended), User: strings.TrimSpace(r.User), Effective: strings.TrimSpace(r.Effective)}
+		if count[r] > 0 {
+			count[r]--
+		} else {
+			onlyToolkit = append(onlyToolkit, r)
+		}
+	}
+	for _, r := range theirs {
+		if count[r] > 0 {
+			count[r]--
+			onlyCLI = append(onlyCLI, r)
+		}
+	}
+	return onlyCLI, onlyToolkit
 }
 
 // writeYAMLCorpus writes an assembly in work whose one stack, Corpus, has the yamlCorpus template, and returns its directory.
@@ -174,10 +274,11 @@ func writeYAMLCorpus(r *repo, work string) (string, error) {
 	return dir, os.WriteFile(filepath.Join(dir, "Corpus.template.json"), template, 0o644)
 }
 
-// cdkOutput runs the CLI in dir and returns its standard output and standard error.
+// cdkOutput runs the CLI in dir, with its telemetry off, and returns its standard output and standard error.
 func cdkOutput(dir, cdk string, args ...string) (string, string, error) {
 	cmd := exec.Command(cdk, args...)
 	cmd.Dir = dir
+	cmd.Env = append(os.Environ(), "CDK_DISABLE_CLI_TELEMETRY=true")
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	err := cmd.Run()
