@@ -22,6 +22,7 @@ const lookupAppDir = "internal/fixtures/apps/lookups"
 // compareCmd groups the commands that compare the toolkit with the TypeScript CDK CLI against a real AWS account.
 type compareCmd struct {
 	Lookups compareLookupsCmd `cmd:"" help:"Synthesize the lookup fixture app with the CDK CLI and with the toolkit's context providers, against a real account, and compare the context values they find. Needs credentials, a bootstrapped region, and the CDK CLI and Node that mise.toml pins."`
+	Interop compareInteropCmd `cmd:"" help:"Catch the toolkit and the CDK CLI each holding the lock on a cloud assembly directory while the other tries to take it, with an app that blocks. Needs the CDK CLI and Node that mise.toml pins, but no AWS."`
 	Actions compareActionsCmd `cmd:"" help:"Run the CDK CLI's ls and synth and the toolkit's List and Synth on every fixture assembly, and compare what they report. Needs the CDK CLI and Node that mise.toml pins, but no AWS credentials."`
 }
 

@@ -92,6 +92,19 @@ It needs the CLI release `mise.toml` pins: the one built from the [upstream base
   The `feature-flags` fixture configures two flags, so the user and effective values are exercised.
 - It runs on copies of the fixtures in a temporary directory, because the CLI can leave a lock file behind; on a mismatch, walle keeps the directory and prints its path.
 
+`./walle compare interop` catches each tool holding the lock on a cloud assembly directory while the other tries to take it:
+
+```bash
+./walle compare interop
+```
+
+- Each case runs an app that blocks, a shell script that waits for walle to release it: while the CLI's `cdk synth` runs it, the toolkit's `Synth` must be refused, from the directory and from an app into it; while the toolkit's `Synth` runs it, `cdk ls --app <dir>` and `cdk synth --output <dir>` must be refused; and while the toolkit holds an assembly read from the directory, `cdk synth --output <dir>` must be refused, and `cdk ls --app <dir>` must succeed.
+- A refusal must name the other tool's PID, the refused tool must not run its app, and no lock file may be left afterwards.
+- It needs no AWS: both tools run without any of the machine's AWS settings, with empty configuration and credentials files and instance metadata off, because the CLI looks up the default account even for an assembly directory.
+- `--cli-reads-only` runs only the cases in which the CLI reads an assembly directory, so the CLI never runs an app.
+- It runs in a temporary directory; on a failure, walle keeps it and prints its path.
+- POSIX only, since the apps are shell scripts.
+
 `./walle compare lookups` needs credentials for a real AWS account.
 
 `./walle compare lookups` synthesizes the lookup fixture app in `internal/fixtures/apps/lookups` twice, once with the CLI and once with the toolkit's context providers, and fails if the context values they find differ:

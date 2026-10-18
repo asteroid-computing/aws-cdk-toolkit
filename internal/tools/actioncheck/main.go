@@ -13,6 +13,8 @@
 //   - flags: each flag Flags returns, as a row of the table `cdk flags --unstable=flags --all` prints, or flagsError when Flags fails (M.6-D5).
 //
 // Nothing is written to the assembly directories but the toolkit's lock files, which it removes again.
+//
+// `actioncheck lock` is the toolkit's side of `./walle compare interop` instead, which catches the toolkit and the CLI holding a lock on one directory; see [lockCheck].
 package main
 
 import (
@@ -31,6 +33,13 @@ import (
 )
 
 func main() {
+	if len(os.Args) > 1 && os.Args[1] == "lock" {
+		if err := lockCheck(context.Background(), os.Args[2:], os.Stdin, os.Stdout); err != nil {
+			fmt.Fprintln(os.Stderr, "actioncheck lock:", err)
+			os.Exit(1)
+		}
+		return
+	}
 	if len(os.Args) < 2 {
 		fmt.Fprintln(os.Stderr, "usage: actioncheck <assembly dir>...")
 		os.Exit(2)
