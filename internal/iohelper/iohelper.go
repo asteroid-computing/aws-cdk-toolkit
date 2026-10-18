@@ -29,6 +29,13 @@ func New(host iohost.Host, action iohost.Action) *Helper {
 	return &Helper{host: host, action: action}
 }
 
+// WithHost returns a Helper with h's action and span that sends to wrap(h's Host), such as a Host that marks its errors.
+func (h *Helper) WithHost(wrap func(iohost.Host) iohost.Host) *Helper {
+	c := *h
+	c.host = wrap(h.host)
+	return &c
+}
+
 // Notify sends msg with the Helper's action and span, and with the current time if msg has none.
 // It returns the Host's error, which fails the action.
 func (h *Helper) Notify(ctx context.Context, msg iohost.Message) error {

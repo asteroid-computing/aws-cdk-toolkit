@@ -39,6 +39,12 @@
 // Deleting a stack whose creation failed still happens before approval, as upstream's does, since no change set can be created on it.
 // A replacement is looked for among the stack's own resources only, as upstream does: one inside a nested stack doesn't ask for a rollback first.
 //
+// # Validation change set
+//
+// [ValidationChangeSet] creates the change set of the validate action's online validation, which is never executed, and returns its diagnosis, as upstream's createValidationChangeSet does (M.10).
+// Its request is upstream's, field for field, and its cleanup is upstream's validation cleanup, not [ChangeSet.Cleanup]: it deletes the change set, and the stack only when no stack existed before, in any state, each failure a warning (M.10-D3).
+// What it reads of the stack before creating the change set, whether it exists for an UPDATE and whether it existed at all, is the part of upstream's prepareChangeSetEnv that J.6's diff change set will share (M.10-D2); the rest of that preparation, the roles, the template's publishing and its body, is the toolkit's, which the caller passes in [Target] and [StackInputs].
+//
 // # Skipping unchanged deployments
 //
 // [CanSkip] makes upstream's checks, in its order and with its messages, before anything is prepared, so that an unchanged deployment makes no change to the stack, not even an empty change set.

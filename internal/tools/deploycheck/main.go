@@ -1,4 +1,4 @@
-// Command deploycheck runs the toolkit's deployment steps against a real AWS account, one step per invocation, so that `./walle compare deploy` can interleave them with the CDK CLI's (G.1-D11, G.2-D6, G.6-D6, G.7-D8, K.3-D13, K.5-D11).
+// Command deploycheck runs the toolkit's deployment steps against a real AWS account, one step per invocation, so that `./walle compare deploy` and `./walle compare validate` can interleave them with the CDK CLI's (G.1-D11, G.2-D6, G.6-D6, G.7-D8, K.3-D13, K.5-D11, M.10-D9).
 //
 // Run it from the repository root, with credentials for the account to deploy to:
 //
@@ -20,7 +20,8 @@
 //   - rollback-app: roll back every stack of the assembly with Toolkit.Rollback, which takes no stack, with -force and -orphan as for rollback, and prints {"stacks": [{"name": ..., "result": ...}], "error": ...}, exiting with status 1 when the rollback failed (K.3-D13);
 //   - toolkit-stack: print the status of the bootstrap stack named in place of the assembly directory, and its bootstrap version, as JSON, {"status": ..., "version": ...}, reading it without changing it, which status, whose lookup deletes a stack whose creation failed, can't promise;
 //   - drift-app: check every stack of the assembly for drift with Toolkit.Drift, which takes no stack, and print what came of it as JSON, {"stacks": [{"name": ..., "drifted": ..., "unchecked": ..., "records": ...}], "codes": [codes], "error": ...}, the number of drift records CloudFormation returned beside the counts, exiting with status 1 when the action failed (K.5-D11);
-//   - drift-tamper: change an SSM parameter outside CloudFormation, overwriting the value of the parameter named in place of the assembly directory, and delete the parameter named in place of the stack, so that a drift check finds one modified and one deleted (K.5-D11).
+//   - drift-tamper: change an SSM parameter outside CloudFormation, overwriting the value of the parameter named in place of the assembly directory, and delete the parameter named in place of the stack, so that a drift check finds one modified and one deleted (K.5-D11);
+//   - validate-app: validate every stack of the assembly online with Toolkit.Validate, which takes no stack, and print what came of it as JSON, {"conclusion": ..., "reports": [{"plugin": ..., "violations": [{"rule": ..., "description": ..., "logicalId": ...}]}], "codes": [codes], "error": ...}, exiting with status 1 when the action failed, but not when the report concludes in failure (M.10-D9).
 //
 // For the commands that take a stack, its template must be small enough to send inline, since they publish nothing; deploy-app publishes the assets, as Toolkit.Deploy does (K.7).
 package main
@@ -52,7 +53,7 @@ import (
 	"github.com/asteroid-computing/aws-cdk-toolkit/toolkit"
 )
 
-const usage = "usage: deploycheck [-profile name] [-region name] [-no-rollback] [-force] [-orphan ids] [-concurrency n] [-outputs-file path] [-method name] [-change-set name] [-v] <prepare|execute|direct|rollback|skip|delete-change-set|status|destroy|destroy-app|deploy-app|rollback-app|toolkit-stack|drift-app|drift-tamper> <assembly dir> [stack] [change set]"
+const usage = "usage: deploycheck [-profile name] [-region name] [-no-rollback] [-force] [-orphan ids] [-concurrency n] [-outputs-file path] [-method name] [-change-set name] [-v] <prepare|execute|direct|rollback|skip|delete-change-set|status|destroy|destroy-app|deploy-app|rollback-app|toolkit-stack|drift-app|drift-tamper|validate-app> <assembly dir> [stack] [change set]"
 
 func main() {
 	profile := flag.String("profile", "", "AWS profile to use")
@@ -78,9 +79,11 @@ func main() {
 		}
 		return
 	}
-	if len(args) == 2 && (args[0] == "destroy-app" || args[0] == "deploy-app" || args[0] == "rollback-app" || args[0] == "toolkit-stack" || args[0] == "drift-app") {
+	if len(args) == 2 && (args[0] == "destroy-app" || args[0] == "deploy-app" || args[0] == "rollback-app" || args[0] == "toolkit-stack" || args[0] == "drift-app" || args[0] == "validate-app") {
 		var err error
 		switch args[0] {
+		case "validate-app":
+			err = validateApp(context.Background(), args[1], *profile, *region, *verbose)
 		case "drift-app":
 			err = driftApp(context.Background(), args[1], *profile, *region, *verbose)
 		case "toolkit-stack":
@@ -476,6 +479,47 @@ func driftApp(ctx context.Context, dir, profile, region string, verbose bool) er
 	if res != nil {
 		for _, s := range res.Stacks {
 			out.Stacks = append(out.Stacks, stack{Name: s.StackName, Drifted: s.NumResourcesWithDrift, Unchecked: s.NumResourcesUnchecked, Records: len(s.ResourceDrifts)})
+		}
+	}
+	return printJSON(out, err)
+}
+
+// validateApp validates every stack of the assembly in dir online with Toolkit.Validate, and prints what came of it (M.10-D9).
+func validateApp(ctx context.Context, dir, profile, region string, verbose bool) error {
+	tk, host, err := appToolkit(profile, region, verbose)
+	if err != nil {
+		return err
+	}
+	res, err := tk.Validate(ctx, toolkit.FromAssemblyDirectory(dir, toolkit.AssemblyDirectoryOptions{}), toolkit.ValidateOptions{})
+	type violation struct {
+		Rule        string `json:"rule"`
+		Description string `json:"description"`
+		LogicalID   string `json:"logicalId"`
+	}
+	type report struct {
+		Plugin     string      `json:"plugin"`
+		Violations []violation `json:"violations"`
+	}
+	out := struct {
+		Conclusion string   `json:"conclusion"`
+		Reports    []report `json:"reports"`
+		Codes      []string `json:"codes"`
+		Error      string   `json:"error"`
+	}{Reports: []report{}, Codes: host.codes, Error: errorText(err)}
+	if res != nil {
+		out.Conclusion = res.Conclusion
+		for _, r := range res.PluginReports {
+			rep := report{Plugin: r.PluginName, Violations: []violation{}}
+			for _, v := range r.Violations {
+				for _, c := range v.ViolatingConstructs {
+					var id string
+					if c.CloudFormationResource != nil {
+						id = c.CloudFormationResource.LogicalID
+					}
+					rep.Violations = append(rep.Violations, violation{Rule: v.RuleName, Description: v.Description, LogicalID: id})
+				}
+			}
+			out.Reports = append(out.Reports, rep)
 		}
 	}
 	return printJSON(out, err)
