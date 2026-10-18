@@ -103,6 +103,34 @@ func (a *Access) ForLookup(ctx context.Context, s *cloudassembly.Stack) (Target,
 	return t, nil
 }
 
+// ForLookupBestEffort returns the access for looking things up in s's environment through its lookup role, or, when that fails, a warning with the failure's message and the access for reading s through its deploy role: upstream's accessStackForLookupBestEffort (M.9-D6).
+// The access it gives may have only the lookup role's read-only permissions, so it is for reading the stack, not for anything only the deploy role may do.
+//
+// Upstream first fails a stack without an environment; a stack can't have none here, because [cloudassembly.Load] refuses one.
+// When the lookup fails and ctx is done, the lookup's error is returned without the warning or the fallback, which could only fail the same way.
+// It fails with the errors of [Access.ForStack] when the fallback fails too.
+func (a *Access) ForLookupBestEffort(ctx context.Context, s *cloudassembly.Stack) (Target, error) {
+	t, err := a.ForLookup(ctx, s)
+	if err == nil {
+		return t, nil
+	}
+	if ctx.Err() != nil {
+		return Target{}, err
+	}
+	if err := a.io.Warnf(ctx, "%s", formatErrorMessage(err)); err != nil {
+		return Target{}, err
+	}
+	return a.ForStack(ctx, s, ForReading)
+}
+
+// formatErrorMessage returns err's message as upstream's formatErrorMessage does: a toolkit error's message followed, on the next line, by its cause's, and an AWS error's message without its code.
+func formatErrorMessage(err error) string {
+	if e, ok := err.(*cdkerr.Error); ok && e.Err != nil && e.Msg != "" {
+		return e.Msg + "\n" + formatErrorMessage(e.Err)
+	}
+	return errorMessage(err)
+}
+
 // prepare returns the access to env, resolved, through the role roleARN names, with its placeholders resolved: upstream's prepareSdk.
 func (a *Access) prepare(ctx context.Context, env cloudassembly.Environment, mode Mode, roleARN, externalID string, additional map[string]any) (Target, error) {
 	env, err := a.p.ResolveEnvironment(ctx, env)

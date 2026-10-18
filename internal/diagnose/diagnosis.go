@@ -8,6 +8,7 @@ import (
 	"unicode/utf16"
 
 	"github.com/asteroid-computing/aws-cdk-toolkit/cdkerr"
+	"github.com/asteroid-computing/aws-cdk-toolkit/iohost"
 )
 
 // Kind is the outcome of a diagnosis.
@@ -70,6 +71,17 @@ func (d Diagnosis) Err() error {
 		code = defaultErrorCodes[d.Problem.Source.Kind]
 	}
 	return &cdkerr.Error{Kind: cdkerr.KindDeployment, Code: "DeploymentError", Msg: Format(d.Problem), DeploymentCode: code, Diagnosis: d.Problem}
+}
+
+// StackDiagnosis returns d as the diagnose action reports it, with its cause as Err (M.9-D1).
+func (d Diagnosis) StackDiagnosis() iohost.StackDiagnosis {
+	switch d.Kind {
+	case NoProblem:
+		return iohost.StackDiagnosis{Kind: iohost.DiagnosisNoProblem}
+	case Problem:
+		return iohost.StackDiagnosis{Kind: iohost.DiagnosisProblem, Problem: d.Problem}
+	}
+	return iohost.StackDiagnosis{Kind: iohost.DiagnosisError, Message: d.Message, Err: d.Cause}
 }
 
 var defaultErrorCodes = map[cdkerr.ProblemSourceKind]string{

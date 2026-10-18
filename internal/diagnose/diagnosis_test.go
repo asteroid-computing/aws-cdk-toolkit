@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/asteroid-computing/aws-cdk-toolkit/cdkerr"
+	"github.com/asteroid-computing/aws-cdk-toolkit/iohost"
 )
 
 // The tests from upstream's diagnosis-formatting.test.ts, comparing the formatted diagnosis without the "❌ Stack MyStack:" line the diagnose action adds; the action's messages for a stack with no problem and one that couldn't be diagnosed are M.9's (G.9-D3).
@@ -193,6 +194,27 @@ func TestErr(t *testing.T) {
 			t.Errorf("code for an error diagnosing = %q, want ErrorDiagnosisFailed", got)
 		}
 	})
+}
+
+func TestStackDiagnosis(t *testing.T) {
+	cause := errors.New("access denied")
+	p := problem(deploymentSource("UPDATE_FAILED", "failed"), []cdkerr.ResourceProblem{tracedError(nil)})
+	for _, tt := range []struct {
+		name string
+		d    Diagnosis
+		want iohost.StackDiagnosis
+	}{
+		{"no problem", noProblem(), iohost.StackDiagnosis{Kind: iohost.DiagnosisNoProblem}},
+		{"a problem", p, iohost.StackDiagnosis{Kind: iohost.DiagnosisProblem, Problem: p.Problem}},
+		{"an error diagnosing", errorDiagnosingErr(cause), iohost.StackDiagnosis{Kind: iohost.DiagnosisError, Message: "access denied", Err: cause}},
+		{"an error diagnosing without a cause", errorDiagnosing("not found"), iohost.StackDiagnosis{Kind: iohost.DiagnosisError, Message: "not found"}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := tt.d.StackDiagnosis(); got != tt.want {
+				t.Errorf("StackDiagnosis() = %+v, want %+v", got, tt.want)
+			}
+		})
+	}
 }
 
 func TestCompareLocale(t *testing.T) {

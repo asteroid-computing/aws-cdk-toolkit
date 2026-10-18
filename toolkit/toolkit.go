@@ -22,9 +22,10 @@ import (
 // A Toolkit holds nothing that needs releasing, so it has no Close.
 // It is safe for concurrent use.
 type Toolkit struct {
-	host   iohost.Host
-	aws    AWSOptions
-	failAt validation.FailAt
+	host             iohost.Host
+	aws              AWSOptions
+	failAt           validation.FailAt
+	toolkitStackName string
 
 	mu       sync.Mutex
 	provider *awsauth.Provider // the AWS access, once an action has needed it
@@ -46,6 +47,9 @@ type Options struct {
 
 	// AWS says how the toolkit reaches AWS.
 	AWS AWSOptions
+
+	// ToolkitStackName is the name of the bootstrap stack in each environment; empty means CDKToolkit, the CDK CLI's.
+	ToolkitStackName string
 
 	// AssemblyFailureAt is the least severe finding in a cloud assembly's validation report, or among its stacks' annotations, that fails an action: upstream's assemblyFailureAt.
 	// The zero value means [SeverityError].
@@ -111,9 +115,10 @@ func New(opts Options) (*Toolkit, error) {
 		return nil, &cdkerr.Error{Kind: cdkerr.KindToolkit, Msg: fmt.Sprintf("unknown AssemblyFailureAt %q", opts.AssemblyFailureAt)}
 	}
 	return &Toolkit{
-		host:   textHost{host: host, noEmojis: opts.NoEmojis, noColor: opts.NoColor},
-		aws:    opts.AWS,
-		failAt: failAt,
+		host:             textHost{host: host, noEmojis: opts.NoEmojis, noColor: opts.NoColor},
+		aws:              opts.AWS,
+		failAt:           failAt,
+		toolkitStackName: opts.ToolkitStackName,
 	}, nil
 }
 

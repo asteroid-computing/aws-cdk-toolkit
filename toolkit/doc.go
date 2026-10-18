@@ -38,4 +38,20 @@
 // Only the top-level assembly's feature flag reports are read, not those of nested assemblies, such as a Stage's, as upstream reads them.
 // The flags keep the order the reports list them in (M.6-D2), and their values are raw JSON (M.6-D1).
 // How the CDK CLI shows them, sorted, with an effective value, and how it sets them in cdk.json, belong to the CLI, not to this package.
+//
+// # Diagnose
+//
+// [Toolkit.Diagnose] finds why stacks' deployments failed, from their state in CloudFormation, with the diagnosis a failed deployment's error carries as [cdkerr.Error.Diagnosis].
+// Upstream marks it unstable, and refuses it unless the toolkit enables the unstable feature diagnose; here it needs no opt-in, as unstable features need none, so its results and messages may still change (M.9-D2).
+// It works best on a source whose [AppSynthOptions] set Debug, which records the stack traces of the constructs that define the failed resources; the CDK CLI turns debug mode on for cdk diagnose, and the library leaves that to the caller.
+// The CloudTrail sweep and the resource investigations, upstream's additional diagnostic context, are not ported yet.
+//
+// It departs from upstream in these places:
+//
+//   - a zero Concurrency means 10, upstream's default, since Go can't tell an unset field from zero, where upstream's explicit 0 fails after synthesis (M.9-D4);
+//   - a negative Concurrency is refused before synthesis, where upstream fails after it (M.9-D5);
+//   - when a stack's environment can't be accessed, no further stack is started, those started finish, and the stacks diagnosed are returned beside the errors, joined, where upstream rejects with the first error while the other stacks run on and their results are lost; a cancelled context does the same, and a diagnosis that finishes once the context is done is neither sent nor returned (M.9-D7);
+//   - the result's diagnoses keep the error that stopped a diagnosis, beside its message (M.9-D1).
+//
+// It fixes an upstream defect, as the owner approved: the bootstrap stack whose version a diagnosis reads, for its warning when DescribeEvents is denied, is the toolkit's [Options.ToolkitStackName], as upstream's deploy, rollback, bootstrap and destroy name it, and DiagnoseOptions has no name of its own, where upstream's diagnose ignores the toolkit's toolkitStackName and reads CDKToolkit unless each call repeats the name in its own option (M.9-D3, #101).
 package toolkit
