@@ -124,6 +124,7 @@ Decided so far:
   - Bootstrapping warns that a deployed permissions boundary is removed only when it is, because no boundary was given and the other parameters take the template's defaults; upstream warns of it whenever no boundary is given, though the parameter keeps its previous value (E.2-D2, as amended, #39).
   - A deployment executes the change set it prepared, by its ARN; upstream finds it again by name after approval, so it executes whatever another deployment of the stack has put there meanwhile (G.1-D6, #47).
   - A direct deployment of a stack paused in a failed state asks for a rollback first, as a change-set deployment does, rather than sending an update CloudFormation refuses; and one onto an empty REVIEW_IN_PROGRESS stack, which a change set left, deletes it and creates the stack, where upstream fails (G.2-D2, G.2-D3, #48).
+  - An unchanged deployment through a change set is skipped, with no change-set calls; upstream prepares every change set with execute false, which its skip check refuses, so cdk deploy never skips, and a stack with nested stacks is updated every time (G.6-D2, #52).
   - Termination protection is set when the change set is executed; upstream sets it when the change set is created, which protects the empty stack of a new one, so that declining the deployment can't clean it up (G.1-D7, #47).
   - The 50 KiB limit on a template passed inline is measured in bytes, as CloudFormation measures it, not in UTF-16 code units, so a template with enough text outside ASCII is uploaded rather than rejected (F.3-D2, #44).
 

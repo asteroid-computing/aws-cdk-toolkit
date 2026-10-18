@@ -1196,6 +1196,39 @@ func TestDirectDeploymentExtensions(t *testing.T) {
 	}
 }
 
+// The parameters a stack records, as G.6's skip check reads them.
+func TestStackParameters(t *testing.T) {
+	const withDefaults = `{"Parameters": {"A": {"Type": "String"}, "B": {"Type": "String", "Default": "b"}, "N": {"Type": "Number", "Default": 5}}, "Resources": {"Res": {"Type": "Test::Fake::Resource"}}}`
+	t.Run("a stack records the defaults of the parameters not sent", func(t *testing.T) {
+		run(t, func(t *testing.T, m *awsfake.CloudFormation, cfn *cloudformation.Client) {
+			if _, err := cfn.CreateStack(t.Context(), &cloudformation.CreateStackInput{StackName: aws.String("S"), TemplateBody: aws.String(withDefaults), Parameters: []types.Parameter{{ParameterKey: aws.String("A"), ParameterValue: aws.String("a")}}}); err != nil {
+				t.Fatal(err)
+			}
+			flush()
+			got := map[string]string{}
+			for _, p := range describeStack(t, cfn, "S").Parameters {
+				got[aws.ToString(p.ParameterKey)] = aws.ToString(p.ParameterValue)
+			}
+			if len(got) != 3 || got["A"] != "a" || got["B"] != "b" || got["N"] != "5" {
+				t.Errorf("parameters = %v, want A=a, B=b and N=5", got)
+			}
+		})
+	})
+	t.Run("parameters sent in another order change nothing", func(t *testing.T) {
+		run(t, func(t *testing.T, m *awsfake.CloudFormation, cfn *cloudformation.Client) {
+			if _, err := cfn.CreateStack(t.Context(), &cloudformation.CreateStackInput{StackName: aws.String("S"), TemplateBody: aws.String(withDefaults), Parameters: []types.Parameter{{ParameterKey: aws.String("A"), ParameterValue: aws.String("a")}}}); err != nil {
+				t.Fatal(err)
+			}
+			flush()
+			previous := func(k string) types.Parameter {
+				return types.Parameter{ParameterKey: aws.String(k), UsePreviousValue: aws.Bool(true)}
+			}
+			_, err := cfn.UpdateStack(t.Context(), &cloudformation.UpdateStackInput{StackName: aws.String("S"), TemplateBody: aws.String(withDefaults), Parameters: []types.Parameter{previous("N"), previous("B"), previous("A")}})
+			wantAPIError(t, err, "ValidationError", "No updates are to be performed")
+		})
+	})
+}
+
 func TestHandle(t *testing.T) {
 	t.Run("a handler answers an operation", func(t *testing.T) {
 		f := awsfake.New(t)

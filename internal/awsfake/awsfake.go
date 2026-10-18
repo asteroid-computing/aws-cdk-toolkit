@@ -15,6 +15,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -104,6 +105,13 @@ func (f *Server) Handle(op string, h func(Call) Response) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.handlers[op] = h
+}
+
+// Calls returns every call made so far, in the order they were made.
+func (f *Server) Calls() []Call {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.calls)
 }
 
 // CallsTo returns the calls to op.

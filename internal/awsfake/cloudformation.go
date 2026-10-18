@@ -57,6 +57,7 @@ import (
 //   - DescribeEvents: only with a change set and Filters.FailedEvents, else ValidationError; the change set's failure events, then its early-validation errors as VALIDATION_ERROR events.
 //
 // A parameter sent with UsePreviousValue, to UpdateStack or CreateChangeSet, takes the stack's value before it is compared or applied, as CloudFormation resolves it (G.2-D6).
+// A template's parameter that an operation sending parameters leaves out takes its default, and the stack records it, as DescribeStacks shows CloudFormation's; and parameters compare by key, whatever their order (G.6).
 //
 // Every operation that changes a stack has an OperationId, recorded on every event it emits.
 // A resource fails when its Properties have Fail: true, of any type, when every resource is set to fail, or on the first deploy when that is set to fail.
@@ -300,6 +301,7 @@ type StackSetup struct {
 
 // CreateStackSync sets up a stack in its final state, at once, and returns its ID: upstream's createStackSync.
 // Unlike upstream's, it can give the stack outputs (L.1-D5).
+// The stack records the defaults of its template's parameters that s.Parameters leaves out, as a deployed stack does.
 func (m *CloudFormation) CreateStackSync(s StackSetup) string {
 	m.f.t.Helper()
 	tpl, err := parseTemplate(s.TemplateBody)
@@ -314,7 +316,7 @@ func (m *CloudFormation) CreateStackSync(s StackSetup) string {
 		Status:                cmp.Or(s.Status, "CREATE_COMPLETE"),
 		StatusReason:          s.StatusReason,
 		Template:              tpl,
-		Parameters:            s.Parameters,
+		Parameters:            effectiveParameters(tpl, append([]types.Parameter{}, s.Parameters...), nil),
 		Tags:                  s.Tags,
 		Capabilities:          s.Capabilities,
 		NotificationARNs:      s.NotificationARNs,
@@ -531,7 +533,7 @@ func (m *CloudFormation) createStack(r cfnRequest) (any, *cfnError) {
 		ID:                    m.stackARN(r.region, name),
 		Status:                "CREATE_IN_PROGRESS",
 		Template:              tpl,
-		Parameters:            r.parameters("Parameters"),
+		Parameters:            effectiveParameters(tpl, r.parameters("Parameters"), nil),
 		Tags:                  r.tags("Tags"),
 		Capabilities:          r.list("Capabilities"),
 		TerminationProtection: r.Get("EnableTerminationProtection") == "true",
@@ -578,7 +580,7 @@ func (m *CloudFormation) updateStack(r cfnRequest) (any, *cfnError) {
 			return nil, err
 		}
 	}
-	params, tags := resolvePrevious(r.parameters("Parameters"), st.Parameters), r.tags("Tags")
+	params, tags := effectiveParameters(tpl, r.parameters("Parameters"), st.Parameters), r.tags("Tags")
 	byURL := r.Get("TemplateURL") != ""
 	if !byURL && templateJSON(tpl) == templateJSON(st.Template) && parametersEqual(orCurrent(params, st.Parameters), st.Parameters) && tagsEqual(orCurrent(tags, st.Tags), st.Tags) {
 		return nil, validationError("No updates are to be performed.")
@@ -703,7 +705,7 @@ func (m *CloudFormation) createChangeSet(r cfnRequest) (any, *cfnError) {
 		Type:            csType,
 		Template:        tpl,
 		TemplateURL:     r.Get("TemplateURL"),
-		Parameters:      resolvePrevious(r.parameters("Parameters"), st.Parameters),
+		Parameters:      effectiveParameters(tpl, r.parameters("Parameters"), st.Parameters),
 		Tags:            r.tags("Tags"),
 		Capabilities:    r.list("Capabilities"),
 		Description:     r.Get("Description"),
@@ -1315,10 +1317,19 @@ func field(o *cfntemplate.Object, key string) any {
 	return v
 }
 
+// parametersEqual reports whether a and b hold the same parameters, by key, whatever their order, as CloudFormation compares them.
 func parametersEqual(a, b []types.Parameter) bool {
-	return slices.EqualFunc(a, b, func(x, y types.Parameter) bool {
-		return aws.ToString(x.ParameterKey) == aws.ToString(y.ParameterKey) && aws.ToString(x.ParameterValue) == aws.ToString(y.ParameterValue) && aws.ToBool(x.UsePreviousValue) == aws.ToBool(y.UsePreviousValue)
-	})
+	if len(a) != len(b) {
+		return false
+	}
+	for _, x := range a {
+		if !slices.ContainsFunc(b, func(y types.Parameter) bool {
+			return aws.ToString(x.ParameterKey) == aws.ToString(y.ParameterKey) && aws.ToString(x.ParameterValue) == aws.ToString(y.ParameterValue) && aws.ToBool(x.UsePreviousValue) == aws.ToBool(y.UsePreviousValue)
+		}) {
+			return false
+		}
+	}
+	return true
 }
 
 func tagsEqual(a, b []types.Tag) bool {
@@ -1341,6 +1352,35 @@ func pageOf[T any](items []T, token string, size int) ([]T, string) {
 }
 
 // orCurrent returns s, or current when s is nil: upstream's input ?? current.
+// effectiveParameters returns the parameters a stack has after an operation that sends sent with the template tpl: sent, with UsePreviousValue resolved against current, then each other parameter tpl declares with a default, given its default, as CloudFormation records them.
+// It is nil when nothing was sent, which the model takes as leaving the stack's parameters as they are.
+func effectiveParameters(tpl *cfntemplate.Object, sent, current []types.Parameter) []types.Parameter {
+	if sent == nil {
+		return nil
+	}
+	out := resolvePrevious(sent, current)
+	declared, _ := field(tpl, "Parameters").(*cfntemplate.Object)
+	if declared == nil {
+		return out
+	}
+	for _, name := range declared.Keys() {
+		if slices.ContainsFunc(out, func(p types.Parameter) bool { return aws.ToString(p.ParameterKey) == name }) {
+			continue
+		}
+		decl, _ := declared.Get(name)
+		d, ok := decl.(*cfntemplate.Object)
+		if !ok {
+			continue
+		}
+		def, ok := d.Get("Default")
+		if !ok {
+			continue
+		}
+		out = append(out, types.Parameter{ParameterKey: aws.String(name), ParameterValue: aws.String(jsonText(def))})
+	}
+	return out
+}
+
 // resolvePrevious returns params with each one sent with UsePreviousValue given the value of the same key in current, as CloudFormation resolves it; one with no current value keeps the flag.
 func resolvePrevious(params, current []types.Parameter) []types.Parameter {
 	if params == nil {

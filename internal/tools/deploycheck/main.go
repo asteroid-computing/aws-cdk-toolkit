@@ -1,4 +1,4 @@
-// Command deploycheck runs the toolkit's deployment steps against a real AWS account, one step per invocation, so that `./walle compare deploy` can interleave them with the CDK CLI's (G.1-D11, G.2-D6).
+// Command deploycheck runs the toolkit's deployment steps against a real AWS account, one step per invocation, so that `./walle compare deploy` can interleave them with the CDK CLI's (G.1-D11, G.2-D6, G.6-D6).
 //
 // Run it from the repository root, with credentials for the account to deploy to:
 //
@@ -9,6 +9,7 @@
 //   - prepare: create the named change set for the stack, and leave it for someone else to execute;
 //   - execute: execute the named change set, which someone else created, and wait for the deployment;
 //   - direct: deploy the stack directly, without a change set, and print what came of it as JSON: {"result": "deployed"}, "no-op" or "needs-rollback-first";
+//   - skip: print whether a deployment of the stack would be skipped, as JSON: {"skip": true} or false;
 //   - delete-change-set: delete the named change set, leaving the stack, as a REVIEW_IN_PROGRESS stack whose last change set goes is left;
 //   - status: print the stack's status and the logical IDs of its template's resources, as JSON;
 //   - destroy: delete the stack, if it exists, and wait for it to go.
@@ -38,7 +39,7 @@ import (
 	"github.com/asteroid-computing/aws-cdk-toolkit/iohost/console"
 )
 
-const usage = "usage: deploycheck [-profile name] [-region name] [-no-rollback] [-v] <prepare|execute|direct|delete-change-set|status|destroy> <assembly dir> <stack> [change set]"
+const usage = "usage: deploycheck [-profile name] [-region name] [-no-rollback] [-v] <prepare|execute|direct|skip|delete-change-set|status|destroy> <assembly dir> <stack> [change set]"
 
 func main() {
 	profile := flag.String("profile", "", "AWS profile to use")
@@ -127,6 +128,8 @@ func run(ctx context.Context, args []string, profile, region string, noRollback,
 		return nil
 	case "direct":
 		return direct(ctx, io, target, stack, env)
+	case "skip":
+		return skip(ctx, io, target, stack)
 	case "delete-change-set":
 		id, err := deployed.StackID()
 		if err != nil {
@@ -212,6 +215,31 @@ func direct(ctx context.Context, io *iohelper.Helper, t deploy.Target, stack *cl
 		return fmt.Errorf("unexpected result %#v", res)
 	}
 	b, err := json.Marshal(map[string]string{"result": result})
+	if err != nil {
+		return err
+	}
+	fmt.Println(string(b))
+	return nil
+}
+
+func skip(ctx context.Context, io *iohelper.Helper, t deploy.Target, stack *cloudassembly.Stack) error {
+	template, err := cfntemplate.ReadTemplateFile(stack.TemplatePath())
+	if err != nil {
+		return err
+	}
+	params, err := deploy.StackParameters{}.Resolve(deploy.NewTemplateParameters(template), stack.StackName, nil, t.Deployed.Parameters())
+	if err != nil {
+		return err
+	}
+	arns, err := deploy.NotificationARNs(nil, false, stack.NotificationARNs)
+	if err != nil {
+		return err
+	}
+	d, err := deploy.CanSkip(ctx, deploy.PrepareOptions{Target: t, StackInputs: deploy.StackInputs{Parameters: params.API, Tags: deploy.StackTags(nil, stack.Tags), NotificationARNs: arns}}, template, params)
+	if err != nil {
+		return err
+	}
+	b, err := json.Marshal(map[string]bool{"skip": d != nil})
 	if err != nil {
 		return err
 	}

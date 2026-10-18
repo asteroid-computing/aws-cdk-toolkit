@@ -16,6 +16,7 @@ import (
 // compareDeployCmd checks the toolkit's deployments against a real account, beside the CLI's: G.1's interoperability check, which replaces its sandbox suite (G.1-D11), and G.2's checks of direct deployment (G.2-D6).
 //
 // First the toolkit prepares a change set that creates a stack and the CLI executes it, with --method=execute-change-set; then the CLI prepares one that updates it, with --method=prepare-change-set, and the toolkit executes it.
+// The toolkit must then find the stack unchanged, and skip deploying it again, reading the template CloudFormation holds (G.6-D6).
 //
 // Then a second stack is deployed directly: an empty REVIEW_IN_PROGRESS stack, which the CLI's direct deployment fails on, is replaced (G.2-D3); the stack is created, redeployed as a no-op, and updated; an update that fails with rollback disabled leaves it UPDATE_FAILED, which the CLI's direct deployment, with rollback, fails on, and the toolkit's says needs a rollback first (G.2-D2); and an update with rollback disabled then deploys.
 //
@@ -132,7 +133,20 @@ func (c *compareDeployCmd) Run(r *repo) (err error) {
 	if err := want(second, stack, "UPDATE_COMPLETE", "First", "Second"); err != nil {
 		return err
 	}
-	fmt.Fprintln(os.Stderr, "walle: change sets prepared by either tool deploy with the other")
+	out, err := deploycheck("skip", second, stack)
+	if err != nil {
+		return err
+	}
+	var skip struct {
+		Skip bool `json:"skip"`
+	}
+	if err := json.Unmarshal([]byte(out), &skip); err != nil {
+		return fmt.Errorf("deploycheck skip: %w", err)
+	}
+	if !skip.Skip {
+		return fmt.Errorf("the toolkit would deploy %s again, unchanged, where it should skip it", stack)
+	}
+	fmt.Fprintln(os.Stderr, "walle: change sets prepared by either tool deploy with the other, and the toolkit skips the unchanged stack")
 
 	if err := c.direct(work, directStack, directFirst, deploycheck, cli, cliFails, want); err != nil {
 		return err

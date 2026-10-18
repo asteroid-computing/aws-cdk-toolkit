@@ -472,6 +472,20 @@ func TestDeployStack(t *testing.T) {
 		if r := e.mustDeploy(t, withParameters(Parameters{CloudFormationExecutionPolicies: policies})); !r.NoOp {
 			t.Error("NoOp = false, want true")
 		}
+		// The unchanged stack is skipped, with no change set (G.6).
+		if n := len(e.f.CallsTo("CreateChangeSet")); n != 1 {
+			t.Errorf("%d change sets created, want only the first deployment's", n)
+
+		}
+	})
+	runDeploy(t, "bootstrapping again with force creates a change set", func(t *testing.T, e *deployEnv) {
+		e.mustDeploy(t, withParameters(Parameters{CloudFormationExecutionPolicies: policies}))
+		if r := e.mustDeploy(t, func(o *DeployOptions) { o.Force = true; o.Parameters.CloudFormationExecutionPolicies = policies }); !r.NoOp {
+			t.Error("NoOp = false, want true, since the change set has no changes")
+		}
+		if n := len(e.f.CallsTo("CreateChangeSet")); n != 2 {
+			t.Errorf("%d change sets created, want 2", n)
+		}
 	})
 	runDeploy(t, "even if the bootstrap stack is in a rollback state, can still retry bootstrapping it", func(t *testing.T, e *deployEnv) {
 		e.givenToolkitStack(func(s *awsfake.StackSetup) { s.Status = "UPDATE_ROLLBACK_COMPLETE" })

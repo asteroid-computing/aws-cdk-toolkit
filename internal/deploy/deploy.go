@@ -15,7 +15,7 @@
 // Here the deployment is steps on a handle (G.1-D1), which K.3's deploy action runs in upstream's order:
 //
 //  1. [Lookup] looks the stack up, deleting it first if its creation failed;
-//  2. the caller resolves the parameters against the stack Lookup returned, decides whether to skip the deployment (G.6), and builds the template body and publishes it if it was uploaded (F.3);
+//  2. the caller resolves the parameters against the stack Lookup returned, asks [CanSkip] whether the deployment would change nothing (G.6), and only if it would builds the template body and publishes it if it was uploaded (F.3);
 //  3. [Prepare] creates the change set, waits for it and has it diagnosed, returning a [ChangeSet];
 //  4. after approval, [ChangeSet.Execute] executes it, monitors the deployment and waits for it; on any other way out, [ChangeSet.Cleanup] removes it.
 //
@@ -38,6 +38,17 @@
 //
 // Deleting a stack whose creation failed still happens before approval, as upstream's does, since no change set can be created on it.
 // A replacement is looked for among the stack's own resources only, as upstream does: one inside a nested stack doesn't ask for a rollback first.
+//
+// # Skipping unchanged deployments
+//
+// [CanSkip] makes upstream's checks, in its order and with its messages, before anything is prepared, so that an unchanged deployment makes no change to the stack, not even an empty change set.
+// Upstream's defects there that are fixed:
+//
+//   - a change-set deployment is skipped, where upstream prepares every change set with execute false, which its skip check refuses, so cdk deploy never skips one, and a stack with nested stacks, whose change set always shows them changed, goes through approval and an update every time (G.6-D2);
+//   - notification ARNs left alone aren't compared, so a stack whose topics are managed elsewhere can be skipped (G.6-D3);
+//   - a REVIEW_IN_PROGRESS stack counts as none (G.6-D4).
+//
+// The CDK CLI's hotswap template cache isn't read; [InvalidateHotswapCache] deletes it when a deployment executed a change set, where upstream deletes it when a deployment starts, before approval (G.6-D5).
 //
 // # Direct deployment
 //
