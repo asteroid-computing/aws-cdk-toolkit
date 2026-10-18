@@ -180,16 +180,25 @@ func TestUploadPartLengths(t *testing.T) {
 }
 
 // At most 4 parts are uploaded at once, and 4 are.
+// Each part waits until 4 are in flight, so the overlap doesn't depend on timing; the timeout fails a limit below 4 rather than hanging.
 func TestUploadPartConcurrency(t *testing.T) {
 	f := multipartFake(t)
 	var mu sync.Mutex
 	active, most := 0, 0
+	full := make(chan struct{})
+	fill := sync.OnceFunc(func() { close(full) })
 	f.Handle("UploadPart", func(c awsfake.Call) awsfake.Response {
 		mu.Lock()
 		active++
 		most = max(most, active)
+		if active == partConcurrency {
+			fill()
+		}
 		mu.Unlock()
-		time.Sleep(50 * time.Millisecond)
+		select {
+		case <-full:
+		case <-time.After(10 * time.Second):
+		}
 		mu.Lock()
 		active--
 		mu.Unlock()
