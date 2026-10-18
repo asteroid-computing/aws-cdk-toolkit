@@ -28,6 +28,8 @@ const DefaultChangeSetName = "cdk-deploy-change-set"
 type CloudFormation interface {
 	cfnstack.CloudFormation
 	diagnose.CloudFormation
+	CreateStack(ctx context.Context, in *cloudformation.CreateStackInput, opts ...func(*cloudformation.Options)) (*cloudformation.CreateStackOutput, error)
+	UpdateStack(ctx context.Context, in *cloudformation.UpdateStackInput, opts ...func(*cloudformation.Options)) (*cloudformation.UpdateStackOutput, error)
 	CreateChangeSet(ctx context.Context, in *cloudformation.CreateChangeSetInput, opts ...func(*cloudformation.Options)) (*cloudformation.CreateChangeSetOutput, error)
 	ExecuteChangeSet(ctx context.Context, in *cloudformation.ExecuteChangeSetInput, opts ...func(*cloudformation.Options)) (*cloudformation.ExecuteChangeSetOutput, error)
 	DeleteChangeSet(ctx context.Context, in *cloudformation.DeleteChangeSetInput, opts ...func(*cloudformation.Options)) (*cloudformation.DeleteChangeSetOutput, error)
@@ -238,8 +240,8 @@ func (c *ChangeSet) Unexecuted() *Deployed {
 // A stack that describes assets in its metadata, as CDK v1 apps do, fails with a [cdkerr.KindToolkit] error with Code "LegacyAssetsNotSupported" before anything is sent, because publishing such assets isn't ported; the CDK CLI deploys it (EE-3).
 func Prepare(ctx context.Context, opts PrepareOptions) (*ChangeSet, error) {
 	t := opts.Target
-	if t.Artifact != nil && len(t.Artifact.Assets) > 0 {
-		return nil, &cdkerr.Error{Kind: cdkerr.KindToolkit, Code: "LegacyAssetsNotSupported", Msg: fmt.Sprintf("Stack %s describes its assets in its metadata, as CDK v1 apps do, which this toolkit can't publish; deploy it with the CDK CLI", t.Artifact.DisplayName)}
+	if err := t.refuseLegacyAssets(); err != nil {
+		return nil, err
 	}
 	name := t.Deployed.Name()
 	csName := cmp.Or(opts.ChangeSet.Name, DefaultChangeSetName)
@@ -437,7 +439,7 @@ func (c *ChangeSet) Execute(ctx context.Context) (Result, error) {
 	t := c.t
 	name := t.Deployed.Name()
 	if c.noChanges {
-		if err := c.updateTerminationProtection(ctx); err != nil {
+		if err := t.updateTerminationProtection(ctx); err != nil {
 			return nil, err
 		}
 		c.executed = true
@@ -462,7 +464,7 @@ func (c *ChangeSet) Execute(ctx context.Context) (Result, error) {
 		}
 	}
 
-	if err := c.updateTerminationProtection(ctx); err != nil {
+	if err := t.updateTerminationProtection(ctx); err != nil {
 		return nil, err
 	}
 	if err := t.IO.Debugf(ctx, "Initiating execution of changeset %s on stack %s", c.ARN(), name); err != nil {
@@ -485,14 +487,22 @@ func (c *ChangeSet) Execute(ctx context.Context) (Result, error) {
 	if c.update {
 		expected++
 	}
-	return c.monitor(ctx, aws.ToTime(c.description.CreationTime), expected)
+	return t.monitor(ctx, monitorOptions{stackARN: c.StackARN(), since: aws.ToTime(c.description.CreationTime), expected: expected, update: c.update})
+}
+
+// monitorOptions say what [Target.monitor] monitors.
+type monitorOptions struct {
+	stackARN  string
+	since     time.Time // when the deployment started; the events from then on are reported
+	fromStart bool      // every event of the stack is reported, for a stack the deployment created
+	expected  int       // the number of resources the deployment touches, or 0 when that isn't known
+	update    bool      // the deployment updates a stack, rather than creating it
 }
 
 // monitor monitors the deployment of the stack and waits for it: upstream's monitorDeployment.
-func (c *ChangeSet) monitor(ctx context.Context, since time.Time, expected int) (Result, error) {
-	t := c.t
-	stackARN := c.StackARN()
-	m := stackevents.NewMonitor(t.CFN, t.IO, stackevents.MonitorOptions{Stack: t.Artifact, StackARN: stackARN, ResourcesTotal: expected, Since: since, PollingInterval: t.PollingInterval, IsStackUpdate: c.update})
+func (t Target) monitor(ctx context.Context, o monitorOptions) (Result, error) {
+	stackARN := o.stackARN
+	m := stackevents.NewMonitor(t.CFN, t.IO, stackevents.MonitorOptions{Stack: t.Artifact, StackARN: stackARN, ResourcesTotal: o.expected, Since: o.since, FromStart: o.fromStart, PollingInterval: t.PollingInterval, IsStackUpdate: o.update})
 	if err := m.Start(ctx); err != nil {
 		return nil, err
 	}
@@ -504,7 +514,7 @@ func (c *ChangeSet) monitor(ctx context.Context, since time.Time, expected int) 
 	res, stopErr := m.Stop(ctx)
 	if err != nil {
 		if errors.Is(err, cdkerr.ErrDeployment) {
-			if diagErr := c.diagnose(ctx, stackARN, res); diagErr != nil {
+			if diagErr := t.diagnose(ctx, stackARN, res); diagErr != nil {
 				return nil, diagErr
 			}
 		}
@@ -518,15 +528,14 @@ func (c *ChangeSet) monitor(ctx context.Context, since time.Time, expected int) 
 	}
 	id, _ := final.StackID()
 	d := &Deployed{StackARN: id, Outputs: final.Outputs(), StabilizingResources: res.StabilizingResources}
-	if c.update {
+	if o.update {
 		d.DeleteFailures = res.DeleteFailures
 	}
 	return d, nil
 }
 
 // diagnose returns the error that says why the deployment failed, or nil when no cause was found and the deployment's own error is the better one: upstream's diagnoseDeploymentFailure.
-func (c *ChangeSet) diagnose(ctx context.Context, stackARN string, res stackevents.Result) error {
-	t := c.t
+func (t Target) diagnose(ctx context.Context, stackARN string, res stackevents.Result) error {
 	// The stack as it is now: the description from before the deployment is of a state it has left, or of no stack.
 	out, err := t.CFN.DescribeStacks(ctx, &cloudformation.DescribeStacksInput{StackName: aws.String(stackARN)})
 	if err != nil || len(out.Stacks) == 0 {
@@ -558,8 +567,7 @@ func (c *ChangeSet) hasReplacement() bool {
 }
 
 // updateTerminationProtection sets the stack's termination protection, if it changes.
-func (c *ChangeSet) updateTerminationProtection(ctx context.Context) error {
-	t := c.t
+func (t Target) updateTerminationProtection(ctx context.Context) error {
 	deployed := t.Deployed.TerminationProtection()
 	if !TerminationProtectionChanged(deployed, t.TerminationProtection) {
 		return nil
@@ -633,7 +641,15 @@ func (c *ChangeSet) cleanupAfterFailure(ctx context.Context) {
 	}
 }
 
-// deploymentConfig is the DeploymentConfig every change set is created with: express mode or standard, and express mode's rollback when it is turned on explicitly.
+// refuseLegacyAssets fails for a stack that describes its assets in its metadata, as CDK v1 apps do, because publishing those assets isn't ported (EE-3).
+func (t Target) refuseLegacyAssets() error {
+	if t.Artifact != nil && len(t.Artifact.Assets) > 0 {
+		return &cdkerr.Error{Kind: cdkerr.KindToolkit, Code: "LegacyAssetsNotSupported", Msg: fmt.Sprintf("Stack %s describes its assets in its metadata, as CDK v1 apps do, which this toolkit can't publish; deploy it with the CDK CLI", t.Artifact.DisplayName)}
+	}
+	return nil
+}
+
+// deploymentConfig is the DeploymentConfig every change set and direct deployment is created with: express mode or standard, and express mode's rollback when it is turned on explicitly.
 func (t Target) deploymentConfig() *types.DeploymentConfig {
 	dc := &types.DeploymentConfig{Mode: types.DeploymentConfigModeStandard}
 	if t.Express {

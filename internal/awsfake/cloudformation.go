@@ -34,7 +34,7 @@ import (
 //   - CreateStack: CREATE_IN_PROGRESS; after the delay, each resource in template order gets CREATE_IN_PROGRESS and CREATE_COMPLETE events, stopping at the first that fails with CREATE_IN_PROGRESS and CREATE_FAILED.
 //     All succeeding is CREATE_COMPLETE; a failure is CREATE_FAILED with DisableRollback, or else ROLLBACK_IN_PROGRESS, a DELETE_COMPLETE event for each created resource in reverse order, and ROLLBACK_COMPLETE, in the same step.
 //     It fails with AlreadyExistsException when a stack of that name exists, other than a deleted one.
-//   - UpdateStack: the stack must exist and not be *_IN_PROGRESS; when the template, parameters and tags are unchanged, it fails with ValidationError "No updates are to be performed.".
+//   - UpdateStack: the stack must exist and not be *_IN_PROGRESS, nor CREATE_FAILED or UPDATE_FAILED without DisableRollback, which CloudFormation updates only with rollback disabled; when the template, parameters and tags are unchanged, it fails with ValidationError "No updates are to be performed.", and a template URL, which the model can't read, counts as a change.
 //     UPDATE_IN_PROGRESS; after the delay, UPDATE_COMPLETE with the new template, parameters, tags, capabilities and role, or on failure UPDATE_FAILED with DisableRollback, or else UPDATE_ROLLBACK_IN_PROGRESS and, after a further delay, UPDATE_ROLLBACK_COMPLETE.
 //     It emits stack events only.
 //   - DeleteStack: nothing for a stack that doesn't exist or is deleted; ValidationError when termination protection is on; DELETE_IN_PROGRESS, then DELETE_COMPLETE after the delay.
@@ -55,6 +55,8 @@ import (
 //   - DescribeStackEvents: newest first, a page at a time; a page's token names the event it starts at, so pages don't shift as events arrive.
 //   - ListChangeSets: the stack's change sets, a page at a time.
 //   - DescribeEvents: only with a change set and Filters.FailedEvents, else ValidationError; the change set's failure events, then its early-validation errors as VALIDATION_ERROR events.
+//
+// A parameter sent with UsePreviousValue, to UpdateStack or CreateChangeSet, takes the stack's value before it is compared or applied, as CloudFormation resolves it (G.2-D6).
 //
 // Every operation that changes a stack has an OperationId, recorded on every event it emits.
 // A resource fails when its Properties have Fail: true, of any type, when every resource is set to fail, or on the first deploy when that is set to fail.
@@ -566,21 +568,26 @@ func (m *CloudFormation) updateStack(r cfnRequest) (any, *cfnError) {
 	if err := requireStable(st); err != nil {
 		return nil, err
 	}
+	disableRollback := r.Get("DisableRollback") == "true"
+	if (st.Status == "CREATE_FAILED" || st.Status == "UPDATE_FAILED") && !disableRollback {
+		return nil, validationError("Stack [%s] is in %s state and can not be updated", st.Name, st.Status)
+	}
 	tpl := st.Template
 	if body := r.Get("TemplateBody"); body != "" {
 		if tpl, err = parseTemplate(body); err != nil {
 			return nil, err
 		}
 	}
-	params, tags := r.parameters("Parameters"), r.tags("Tags")
-	if templateJSON(tpl) == templateJSON(st.Template) && parametersEqual(orCurrent(params, st.Parameters), st.Parameters) && tagsEqual(orCurrent(tags, st.Tags), st.Tags) {
+	params, tags := resolvePrevious(r.parameters("Parameters"), st.Parameters), r.tags("Tags")
+	byURL := r.Get("TemplateURL") != ""
+	if !byURL && templateJSON(tpl) == templateJSON(st.Template) && parametersEqual(orCurrent(params, st.Parameters), st.Parameters) && tagsEqual(orCurrent(tags, st.Tags), st.Tags) {
 		return nil, validationError("No updates are to be performed.")
 	}
 	op := m.operationID()
 	st.Status = "UPDATE_IN_PROGRESS"
 	st.LastUpdatedTime = new(time.Now())
 	m.addEvent(st, "UPDATE_IN_PROGRESS", "User Initiated", op)
-	caps, role, disableRollback := r.list("Capabilities"), r.Get("RoleARN"), r.Get("DisableRollback") == "true"
+	caps, role := r.list("Capabilities"), r.Get("RoleARN")
 	m.after(func() {
 		switch {
 		case !m.shouldFail(tpl):
@@ -696,7 +703,7 @@ func (m *CloudFormation) createChangeSet(r cfnRequest) (any, *cfnError) {
 		Type:            csType,
 		Template:        tpl,
 		TemplateURL:     r.Get("TemplateURL"),
-		Parameters:      r.parameters("Parameters"),
+		Parameters:      resolvePrevious(r.parameters("Parameters"), st.Parameters),
 		Tags:            r.tags("Tags"),
 		Capabilities:    r.list("Capabilities"),
 		Description:     r.Get("Description"),
@@ -1334,6 +1341,24 @@ func pageOf[T any](items []T, token string, size int) ([]T, string) {
 }
 
 // orCurrent returns s, or current when s is nil: upstream's input ?? current.
+// resolvePrevious returns params with each one sent with UsePreviousValue given the value of the same key in current, as CloudFormation resolves it; one with no current value keeps the flag.
+func resolvePrevious(params, current []types.Parameter) []types.Parameter {
+	if params == nil {
+		return nil
+	}
+	out := make([]types.Parameter, len(params))
+	for i, p := range params {
+		out[i] = p
+		if !aws.ToBool(p.UsePreviousValue) {
+			continue
+		}
+		if j := slices.IndexFunc(current, func(c types.Parameter) bool { return aws.ToString(c.ParameterKey) == aws.ToString(p.ParameterKey) }); j >= 0 {
+			out[i] = types.Parameter{ParameterKey: p.ParameterKey, ParameterValue: current[j].ParameterValue}
+		}
+	}
+	return out
+}
+
 func orCurrent[T any](s, current []T) []T {
 	if s == nil {
 		return current

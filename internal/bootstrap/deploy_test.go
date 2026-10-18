@@ -469,8 +469,6 @@ func TestDeployStack(t *testing.T) {
 	})
 	runDeploy(t, "bootstrapping again changes nothing", func(t *testing.T, e *deployEnv) {
 		e.mustDeploy(t, withParameters(Parameters{CloudFormationExecutionPolicies: policies}))
-		// The model counts a parameter sent as UsePreviousValue as a change, where CloudFormation compares the value it resolves to, so the empty change set is scripted.
-		e.m.OverrideNextChangeSetChanges([]types.Change{})
 		if r := e.mustDeploy(t, withParameters(Parameters{CloudFormationExecutionPolicies: policies})); !r.NoOp {
 			t.Error("NoOp = false, want true")
 		}

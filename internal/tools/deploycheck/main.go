@@ -1,13 +1,15 @@
-// Command deploycheck runs the toolkit's change-set deployment steps against a real AWS account, one step per invocation, so that `./walle compare deploy` can interleave them with the CDK CLI's (G.1-D11).
+// Command deploycheck runs the toolkit's deployment steps against a real AWS account, one step per invocation, so that `./walle compare deploy` can interleave them with the CDK CLI's (G.1-D11, G.2-D6).
 //
 // Run it from the repository root, with credentials for the account to deploy to:
 //
-//	go run ./internal/tools/deploycheck [-profile name] [-region name] [-v] <command> <assembly dir> <stack> [change set]
+//	go run ./internal/tools/deploycheck [-profile name] [-region name] [-no-rollback] [-v] <command> <assembly dir> <stack> [change set]
 //
 // The commands are:
 //
 //   - prepare: create the named change set for the stack, and leave it for someone else to execute;
 //   - execute: execute the named change set, which someone else created, and wait for the deployment;
+//   - direct: deploy the stack directly, without a change set, and print what came of it as JSON: {"result": "deployed"}, "no-op" or "needs-rollback-first";
+//   - delete-change-set: delete the named change set, leaving the stack, as a REVIEW_IN_PROGRESS stack whose last change set goes is left;
 //   - status: print the stack's status and the logical IDs of its template's resources, as JSON;
 //   - destroy: delete the stack, if it exists, and wait for it to go.
 //
@@ -36,25 +38,26 @@ import (
 	"github.com/asteroid-computing/aws-cdk-toolkit/iohost/console"
 )
 
-const usage = "usage: deploycheck [-profile name] [-region name] [-v] <prepare|execute|status|destroy> <assembly dir> <stack> [change set]"
+const usage = "usage: deploycheck [-profile name] [-region name] [-no-rollback] [-v] <prepare|execute|direct|delete-change-set|status|destroy> <assembly dir> <stack> [change set]"
 
 func main() {
 	profile := flag.String("profile", "", "AWS profile to use")
 	region := flag.String("region", "", "AWS region to use instead of the profile's")
+	noRollback := flag.Bool("no-rollback", false, "deploy with rollback disabled")
 	verbose := flag.Bool("v", false, "show debug messages")
 	flag.Parse()
 	args := flag.Args()
-	if len(args) < 3 || (args[0] == "prepare" || args[0] == "execute") != (len(args) == 4) {
+	if len(args) < 3 || (args[0] == "prepare" || args[0] == "execute" || args[0] == "delete-change-set") != (len(args) == 4) {
 		fmt.Fprintln(os.Stderr, usage)
 		os.Exit(2)
 	}
-	if err := run(context.Background(), args, *profile, *region, *verbose); err != nil {
+	if err := run(context.Background(), args, *profile, *region, *noRollback, *verbose); err != nil {
 		fmt.Fprintln(os.Stderr, "deploycheck:", err)
 		os.Exit(1)
 	}
 }
 
-func run(ctx context.Context, args []string, profile, region string, verbose bool) error {
+func run(ctx context.Context, args []string, profile, region string, noRollback, verbose bool) error {
 	command, dir, name := args[0], args[1], args[2]
 	host := console.Default()
 	if verbose {
@@ -102,6 +105,9 @@ func run(ctx context.Context, args []string, profile, region string, verbose boo
 		TerminationProtection: stack.TerminationProtection,
 		Diagnoser:             diagnose.New(diagnose.Options{CFN: cfn, IO: io, Tracer: diagnose.NewStackTracer(stack), TopLevelStackHierarchicalID: stack.HierarchicalID()}),
 	}
+	if noRollback {
+		target.Rollback = deploy.RollbackDisabled
+	}
 
 	switch command {
 	case "prepare":
@@ -119,6 +125,17 @@ func run(ctx context.Context, args []string, profile, region string, verbose boo
 			return fmt.Errorf("change set not executed: %#v", res)
 		}
 		return nil
+	case "direct":
+		return direct(ctx, io, target, stack, env)
+	case "delete-change-set":
+		id, err := deployed.StackID()
+		if err != nil {
+			return err
+		}
+		if _, err := cfn.DeleteChangeSet(ctx, &cloudformation.DeleteChangeSetInput{StackName: aws.String(id), ChangeSetName: aws.String(args[3])}); err != nil {
+			return err
+		}
+		return diagnose.NewDescriber(cfn, io, id, args[3]).WaitForGone(ctx)
 	case "status":
 		return status(ctx, deployed)
 	case "destroy":
@@ -135,43 +152,70 @@ func run(ctx context.Context, args []string, profile, region string, verbose boo
 	return errors.New(usage)
 }
 
-func prepare(ctx context.Context, io *iohelper.Helper, t deploy.Target, stack *cloudassembly.Stack, env cloudassembly.Environment, changeSet string) error {
+// stackInputs returns what a deployment of stack sends, as K.3 will build it.
+func stackInputs(ctx context.Context, io *iohelper.Helper, t deploy.Target, stack *cloudassembly.Stack, env cloudassembly.Environment) (deploy.StackInputs, error) {
 	noToolkit := func(context.Context) (cfnstack.ToolkitInfo, error) {
 		return nil, errors.New("the template is too large to send inline, and deploycheck publishes nothing")
 	}
 	body, err := cfnstack.BodyParameter(ctx, io, stack, env, nil, noToolkit, nil)
 	if err != nil {
-		return err
+		return deploy.StackInputs{}, err
 	}
 	template, err := cfntemplate.ReadTemplateFile(stack.TemplatePath())
 	if err != nil {
-		return err
+		return deploy.StackInputs{}, err
 	}
 	params, err := deploy.StackParameters{}.Resolve(deploy.NewTemplateParameters(template), stack.StackName, nil, t.Deployed.Parameters())
 	if err != nil {
-		return err
+		return deploy.StackInputs{}, err
 	}
 	arns, err := deploy.NotificationARNs(nil, false, stack.NotificationARNs)
 	if err != nil {
+		return deploy.StackInputs{}, err
+	}
+	return deploy.StackInputs{Template: body, Parameters: params.API, Tags: deploy.StackTags(nil, stack.Tags), NotificationARNs: arns}, nil
+}
+
+func prepare(ctx context.Context, io *iohelper.Helper, t deploy.Target, stack *cloudassembly.Stack, env cloudassembly.Environment, changeSet string) error {
+	in, err := stackInputs(ctx, io, t, stack, env)
+	if err != nil {
 		return err
 	}
-	cs, err := deploy.Prepare(ctx, deploy.PrepareOptions{
-		Target: t,
-		StackInputs: deploy.StackInputs{
-			Template:         body,
-			Parameters:       params.API,
-			Tags:             deploy.StackTags(nil, stack.Tags),
-			NotificationARNs: arns,
-		},
-		ChangeSet: deploy.ChangeSetOptions{Name: changeSet},
-		NoExecute: true,
-	})
+	cs, err := deploy.Prepare(ctx, deploy.PrepareOptions{Target: t, StackInputs: in, ChangeSet: deploy.ChangeSetOptions{Name: changeSet}, NoExecute: true})
 	if err != nil {
 		return err
 	}
 	if cs.HasNoChanges() {
 		return fmt.Errorf("change set %s has no changes", cs.ARN())
 	}
+	return nil
+}
+
+func direct(ctx context.Context, io *iohelper.Helper, t deploy.Target, stack *cloudassembly.Stack, env cloudassembly.Environment) error {
+	in, err := stackInputs(ctx, io, t, stack, env)
+	if err != nil {
+		return err
+	}
+	res, err := deploy.Direct(ctx, deploy.DirectOptions{Target: t, StackInputs: in})
+	if err != nil {
+		return err
+	}
+	result := "deployed"
+	switch r := res.(type) {
+	case *deploy.Deployed:
+		if r.NoOp {
+			result = "no-op"
+		}
+	case *deploy.NeedsRollbackFirst:
+		result = "needs-rollback-first"
+	default:
+		return fmt.Errorf("unexpected result %#v", res)
+	}
+	b, err := json.Marshal(map[string]string{"result": result})
+	if err != nil {
+		return err
+	}
+	fmt.Println(string(b))
 	return nil
 }
 

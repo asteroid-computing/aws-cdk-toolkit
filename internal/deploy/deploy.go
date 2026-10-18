@@ -39,6 +39,17 @@
 // Deleting a stack whose creation failed still happens before approval, as upstream's does, since no change set can be created on it.
 // A replacement is looked for among the stack's own resources only, as upstream does: one inside a nested stack doesn't ask for a rollback first.
 //
+// # Direct deployment
+//
+// [Direct] deploys a stack without a change set, by CreateStack or UpdateStack, as upstream's direct method does (G.2): it is the step after Lookup that takes the place of Prepare and Execute, and shares their inputs, [StackInputs], and their monitoring and diagnosis.
+// Upstream's defects there that are fixed:
+//
+//   - a stack paused in a failed state, which CloudFormation updates only with rollback disabled, needs a rollback first when the deployment would roll back, as on the change-set path, where upstream sends UpdateStack and fails (G.2-D2);
+//   - an empty REVIEW_IN_PROGRESS stack is deleted and then created, and one holding change sets is refused, naming them, where upstream sends CreateStack, which CloudFormation refuses (G.2-D3);
+//   - the events of a stack Direct creates are all reported, where upstream reports those from its local clock's start time, which skew can lose (G.2-D5); an update still reads from the local clock, as upstream's does.
+//
+// Refusing an import with the direct method belongs to the importer, G.13, which can refuse before anything changes, where upstream refuses after deleting a failed stack and publishing assets (G.2-D4).
+//
 // # Outputs
 //
 // [OutputsFile] writes the outputs of the stacks a deployment deploys in the format of upstream's outputs file, which the CDK CLI, the integ-runner and scripts read, and [OutputsText] is the text of the message that lists them (G.11).

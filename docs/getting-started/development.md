@@ -151,7 +151,12 @@ It needs the CLI release `mise.toml` pins: the one built from the [upstream base
 
 - The toolkit prepares a change set that creates a stack named `walle-compare-deploy-<random>`, and the CLI executes it; then the CLI prepares one that updates the stack, and the toolkit executes it.
   After each, the stack must be `CREATE_COMPLETE` or `UPDATE_COMPLETE`, with the resources its template declares.
-- The stack holds only `AWS::CloudFormation::WaitConditionHandle` resources, which cost nothing, and has no assets, so the region needn't be bootstrapped.
-- The stack is deleted at the end, whatever happened; if deleting it fails, walle says so, and it must be deleted by hand.
+- Then it checks direct deployment on a second stack, `walle-compare-direct-<random>` (G.2-D6):
+  - an empty `REVIEW_IN_PROGRESS` stack, which the CLI's `--method=direct` fails on, is replaced by the toolkit (G.2-D3);
+  - the stack is created, redeployed as a no-op, and updated;
+  - an update that fails with rollback disabled leaves it `UPDATE_FAILED`, which the CLI's `--method=direct`, with rollback, fails on, and which the toolkit says needs a rollback first (G.2-D2);
+  - an update with rollback disabled then deploys.
+- The stacks hold only `AWS::CloudFormation::WaitConditionHandle` and `AWS::CloudFormation::WaitCondition` resources, which cost nothing, and have no assets, so the region needn't be bootstrapped.
+- The stacks are deleted at the end, whatever happened; if deleting one fails, walle says so, and it must be deleted by hand.
 - The toolkit's steps run through `internal/tools/deploycheck`, which can also be run on its own.
 - Credentials and the region are found as for `./walle compare lookups`.
