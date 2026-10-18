@@ -99,6 +99,9 @@ type AWSOptions struct {
 	// AccountCacheFile, when set, caches the default account by access key ID, in the CDK CLI's format, so a short-lived process saves an STS call.
 	// The CDK CLI uses ~/.cdk/cache/accounts_partitions.json; the toolkit uses no file unless it is named here.
 	AccountCacheFile string
+
+	// CredentialPlugins supply credentials for accounts the default credentials aren't for, asked in order; see [CredentialPlugin].
+	CredentialPlugins []CredentialPlugin
 }
 
 // New returns a toolkit with the given options.
@@ -152,11 +155,12 @@ func (t *Toolkit) awsProvider(ctx context.Context, io *iohelper.Helper) (*awsaut
 		return t.provider, nil
 	}
 	p, err := awsauth.NewProvider(ctx, io, awsauth.Options{
-		Profile:          t.aws.Profile,
-		Region:           t.aws.Region,
-		Config:           t.aws.Config,
-		HTTPClient:       t.aws.HTTPClient,
-		AccountCacheFile: t.aws.AccountCacheFile,
+		Profile:           t.aws.Profile,
+		Region:            t.aws.Region,
+		Config:            t.aws.Config,
+		HTTPClient:        t.aws.HTTPClient,
+		AccountCacheFile:  t.aws.AccountCacheFile,
+		CredentialPlugins: adaptPlugins(t.aws.CredentialPlugins),
 	})
 	if err != nil {
 		return nil, err
