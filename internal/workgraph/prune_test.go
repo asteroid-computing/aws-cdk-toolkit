@@ -143,7 +143,11 @@ func TestRemovePublishedStopsChecking(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		var mu sync.Mutex
+		var (
+			mu         sync.Mutex
+			bothFailed sync.WaitGroup
+		)
+		bothFailed.Add(2)
 		running, most, calls := 0, 0, 0
 		err := g.RemovePublished(t.Context(), testIO(), func(_ context.Context, n *AssetPublishNode) (bool, error) {
 			mu.Lock()
@@ -151,8 +155,10 @@ func TestRemovePublishedStopsChecking(t *testing.T) {
 			running++
 			most = max(most, running)
 			mu.Unlock()
-			// The first two fail at once; the others take a second.
+			// The first two fail once both have started, so neither failure can stop the other starting; the others take a second.
 			if n.ID == "publish-a" || n.ID == "publish-b" {
+				bothFailed.Done()
+				bothFailed.Wait()
 				mu.Lock()
 				running--
 				mu.Unlock()
