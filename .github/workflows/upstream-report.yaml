@@ -1,0 +1,50 @@
+name: Upstream Report
+
+# Report each toolkit-lib release upstream has made since the pin, one issue per release, with what changed in the areas the port mirrors (L.7, #105).
+# The work is in ./walle upstream report, which a laptop runs too; this workflow only provisions Go and calls it.
+# It reads upstream's public releases and tarballs, and opens issues in this repository; it never moves the pin, which stays a deliberate pull request.
+# Nothing here touches AWS.
+
+on:
+  # Weekly, Fridays at 06:00 UTC, after upstream's usual mid-week release; enabled by the owner on 2026-10-06 (L.7-D7).
+  schedule:
+    - cron: "0 6 * * 5"
+  workflow_dispatch:
+    inputs:
+      release:
+        description: "A toolkit-lib tag to report alone, such as @aws-cdk/toolkit-lib@v1.42.1; empty for every release not yet reported."
+        required: false
+        default: ""
+
+# The GITHUB_TOKEN reads upstream's public repository at a higher rate limit than no token, and opens and closes this repository's issues; no other secret is used.
+permissions:
+  contents: read
+  issues: write
+
+# One run at a time, so two runs can't open the same release's issue.
+concurrency:
+  group: upstream-report
+  cancel-in-progress: false
+
+jobs:
+  report:
+    name: Report
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        # https://github.com/actions/checkout
+        uses: actions/checkout@v7
+
+      # The same setup as pull-request.yaml: the minor version mise.toml pins, resolved to its latest patch.
+      - name: Setup Go
+        # https://github.com/actions/setup-go
+        uses: actions/setup-go@v6
+        with:
+          go-version: "1.27"
+          cache-dependency-path: "**/go.sum"
+
+      - name: Report
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          RELEASE: ${{ inputs.release }}
+        run: ./walle upstream report --open-issues --repo "$GITHUB_REPOSITORY" ${RELEASE:+--release "$RELEASE"}

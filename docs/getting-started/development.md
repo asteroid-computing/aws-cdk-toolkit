@@ -69,6 +69,27 @@ When the fixtures change, regenerate it from the repository root:
 node cloudassembly/testdata/asset-entries/expand.mjs
 ```
 
+## Upstream releases
+
+`./walle upstream report` compares each toolkit-lib release since the [upstream baseline](upstream-baseline.md) with the release before it, the first with the pinned commit, and prints the issue it would open for each:
+
+```bash
+GITHUB_TOKEN=$(gh auth token) ./walle upstream report
+```
+
+- It lists upstream's releases through GitHub's API, downloads each release's source tarball, and compares the two locally.
+- Each issue is titled `Upstream toolkit-lib <version> (CLI <version>, schema package <version>)` and labelled `upstream-release`.
+  The body covers the message registry's codes, the cloud assembly schema's revision and files, the bootstrap template's version and diff, the changed files of the packages the port draws on, with diffs of toolkit-lib's public areas, the fixtures `./walle upstream fixtures` would change, the resource database's and mime's versions in `yarn.lock`, the licence files, and the release's changelog.
+- `--open-issues` opens the issues; without it, nothing is written.
+  A release a labelled issue's title already names is never opened again, and the next run starts after the newest one reported.
+  A release that changes nothing watched is opened closed.
+- `--release <tag>` reports one release, such as `@aws-cdk/toolkit-lib@v1.42.1`, even if it is already reported; it is printed, but not opened again.
+- The token comes from `GITHUB_TOKEN` or `GH_TOKEN`; reading this repository's issues needs one, and listing upstream's releases goes further with one.
+- It never moves the baseline.
+
+The [Upstream Report](../../.github/workflows/upstream-report.yaml) workflow runs it with `--open-issues` and the workflow's `GITHUB_TOKEN`, which has `issues: write`.
+It runs every Friday at 06:00 UTC, and by hand with an optional release.
+
 ## Comparing with the CDK CLI
 
 `./walle compare` checks the toolkit against the TypeScript CDK CLI.

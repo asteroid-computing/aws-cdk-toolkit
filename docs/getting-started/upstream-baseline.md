@@ -79,4 +79,8 @@ Moving the baseline is a deliberate change, made in one pull request:
    If the schema changed, update `cloudassembly`'s types and `SchemaVersion` until its tests pass, and regenerate our own fixtures with `./walle fixtures synth` against an `aws-cdk-go` release that writes the new version.
 3. Review the upstream changes between the old and new commits in areas already ported, and record what was carried over or deliberately not.
 
-A weekly job that reports upstream changes against the baseline is planned, but not built yet.
+## Upstream releases
+
+`./walle upstream report` reports each toolkit-lib release since the baseline, one issue per release labelled `upstream-release`, which step 3 above starts from.
+[Development](development.md#upstream-releases) describes it.
+It never moves the baseline.

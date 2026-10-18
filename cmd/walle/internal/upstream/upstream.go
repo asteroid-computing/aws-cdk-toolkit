@@ -61,7 +61,13 @@ func TarballURL() string {
 // Download fetches the source tarball at [Commit].
 // The caller must close the returned body.
 func Download(ctx context.Context, client *http.Client) (io.ReadCloser, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, TarballURL(), nil)
+	return DownloadURL(ctx, client, TarballURL())
+}
+
+// DownloadURL fetches a source tarball of [Repository] from url, such as a release's tarball_url, which redirects to the same kind of tarball [TarballURL] names.
+// The caller must close the returned body.
+func DownloadURL(ctx context.Context, client *http.Client, url string) (io.ReadCloser, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -71,9 +77,15 @@ func Download(ctx context.Context, client *http.Client) (io.ReadCloser, error) {
 	}
 	if resp.StatusCode != http.StatusOK {
 		resp.Body.Close()
-		return nil, fmt.Errorf("GET %s: %s", TarballURL(), resp.Status)
+		return nil, fmt.Errorf("GET %s: %s", url, resp.Status)
 	}
 	return resp.Body, nil
+}
+
+// InCorpus reports whether a file of the upstream repository, named by its slash-separated path from the repository root, is one `./walle upstream fixtures` copies into the fixture corpus.
+func InCorpus(name string) bool {
+	_, _, ok := fixturePath(name)
+	return ok
 }
 
 // fixturePath maps a path inside the upstream repository to its place in the fixture corpus, and names the source it came from; ok reports whether the path belongs to the corpus at all.
