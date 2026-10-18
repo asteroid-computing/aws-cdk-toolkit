@@ -69,8 +69,8 @@ func ecrCredentials(ctx context.Context, client *ecr.Client, emit emitter) (ecrL
 
 // decodeToken decodes an ECR authorization token from base64.
 //
-// H.4, divergence pending review: the decoding is strict, so a token that isn't valid base64 fails, where upstream's Buffer.from decodes what it can of it.
-// ECR's tokens are always valid base64.
+// H.3, a divergence the owner approved (#64): the decoding is strict, so a token that isn't valid base64 fails, where upstream's Buffer.from, Node's lenient decoding, decodes what it can of it.
+// ECR's real tokens are always valid base64, so the two never decode one differently.
 // It is the docker credential helper's decodeToken, so that the two decode alike.
 func decodeToken(s string) ([]byte, error) {
 	return base64.StdEncoding.DecodeString(s)

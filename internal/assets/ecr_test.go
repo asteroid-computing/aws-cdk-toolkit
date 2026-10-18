@@ -74,7 +74,7 @@ func TestECRCredentialsErrors(t *testing.T) {
 	}
 }
 
-// TestDecodeToken pins the strict decoding, a divergence pending review that the docker credential helper shares.
+// TestDecodeToken pins the strict decoding, an approved divergence that the docker credential helper shares (H.3, #64).
 func TestDecodeToken(t *testing.T) {
 	if got, err := decodeToken("bXlGb286bXlCYXI="); err != nil || string(got) != "myFoo:myBar" {
 		t.Errorf("decodeToken(valid) = %q, %v, want %q", got, err, "myFoo:myBar")
