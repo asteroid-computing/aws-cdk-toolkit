@@ -379,7 +379,8 @@ type Deployed struct {
 	// StackARN is the stack's ARN.
 	StackARN string
 
-	// Outputs are the stack's outputs, by key, as deployed.
+	// Outputs are the stack's outputs, by key, as deployed; for a result that changed nothing, such as a no-op or an unexecuted change set, they are the stack's from before the deployment, as upstream's are, and an outputs file records them (G.11).
+	// A nested stack's outputs aren't included.
 	Outputs map[string]string
 
 	// ChangeSet is the change set, when it was prepared and not executed.
