@@ -190,5 +190,17 @@ It needs the CLI release `mise.toml` pins: the one built from the [upstream base
 - The toolkit's steps run through `internal/tools/assetcheck`, which can also be run on its own.
 - Credentials and the region are found as for `./walle compare lookups`.
 
+`./walle compare images` checks that a container image asset published by either tool is found published by the other (H.3-D10); it needs the same account and region, and docker running, and pushes and deletes images in the container assets repository:
+
+```bash
+./walle compare images --profile <profile> --region eu-west-2
+```
+
+- It writes an assembly with one stack, `walle-compare-images-<random>`, which is never deployed, holding one container image asset built from a Dockerfile, `FROM scratch` with one file copied in.
+- The toolkit publishes the image, and the CLI's `cdk publish-assets --unstable=publish-assets` must then succeed and push nothing, so that the image's push time in ECR is unchanged.
+- Then the image changes, and the CLI publishes it; the toolkit must find it published, and publishing it must push nothing.
+- The pushed images are deleted from the repository at the end, whatever happened; the local images both tools built are left for `docker image prune`.
+- The toolkit's steps run through `internal/tools/assetcheck`, as for `./walle compare assets`.
+
 The content types file assets are uploaded with come from a table, `internal/assets/mime_gen.go`, generated from the type lists of the mime package upstream's cdk-assets-lib uses, at the version its `yarn.lock` resolves.
 `./walle upstream mime` downloads that package from the npm registry, keeps its lists in `cmd/walle/internal/mimetypes`, and regenerates the table, which `./walle check` verifies against them; until it has run, the table is empty, and every file asset but a zip is uploaded as `application/octet-stream`.

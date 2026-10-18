@@ -8,17 +8,33 @@ import (
 	"os/exec"
 	"regexp"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"time"
 )
 
-// run runs argv as a command, never through a shell, in the process's directory, and returns its standard output, as upstream's shell does; H.3's docker commands run through it too.
+// run runs argv as a command, never through a shell, in the process's directory, and returns its standard output, as upstream's shell does; docker commands and container image executables run through [runWith], which adds a working directory, an environment, standard input and redaction.
 // Each line of its output, standard output and error alike, goes to onLine as it comes, from the calling goroutine (Epic H's EH-2); an error from onLine stops the command and is returned.
 //
 // The command runs in a process group of its own, killed when ctx is done, with a grace period for its pipes to close, as a CDK app runs (G.10).
 // A command that can't start fails with the system's error, as upstream rethrows it; one that fails fails with upstream's text, "<command> exited with error code <n>", followed by its standard error, trimmed, when it wrote any.
 func run(ctx context.Context, argv []string, onLine func(stderr bool, line string) error) (string, error) {
+	return runWith(ctx, argv, runOptions{}, onLine)
+}
+
+// runOptions are what [runWith] adds to [run]: upstream's ShellOptions.
+type runOptions struct {
+	dir   string   // the working directory; empty for the process's
+	env   []string // the environment; nil for the process's
+	stdin string   // written to the command's standard input, which is empty otherwise
+
+	// redact names the flags whose following argument is masked wherever the command line is shown, its failure message included, as upstream's redactFlags; the command still gets the real value.
+	redact []string
+}
+
+// runWith is [run] with o's working directory, environment, standard input and redaction.
+func runWith(ctx context.Context, argv []string, o runOptions, onLine func(stderr bool, line string) error) (string, error) {
 	if len(argv) == 0 || argv[0] == "" {
 		return "", textError("run() requires a non-empty argv")
 	}
@@ -26,6 +42,10 @@ func run(ctx context.Context, argv []string, onLine func(stderr bool, line strin
 	defer cancel()
 	cmd := command(runCtx, argv)
 	cmd.WaitDelay = 5 * time.Second
+	cmd.Dir, cmd.Env = o.dir, o.env
+	if o.stdin != "" {
+		cmd.Stdin = strings.NewReader(o.stdin)
+	}
 
 	lines := make(chan outputLine)
 	var stdout, stderr bytes.Buffer
@@ -54,7 +74,7 @@ func run(ctx context.Context, argv []string, onLine func(stderr bool, line strin
 	if lineErr != nil {
 		return "", lineErr
 	}
-	display := renderForDisplay(argv)
+	display := renderForDisplay(redactArgs(argv, o.redact))
 	if err := ctx.Err(); err != nil {
 		return "", fmt.Errorf("%s: %w", display, err)
 	}
@@ -72,8 +92,16 @@ func run(ctx context.Context, argv []string, onLine func(stderr bool, line strin
 	if s := strings.TrimSpace(stderr.String()); s != "" {
 		msg += ": " + s
 	}
-	return "", textError(msg)
+	return "", &processFailed{exitCode: exitErr.ExitCode(), msg: msg}
 }
+
+// processFailed is a command's failure, with upstream's text: upstream's ProcessFailed.
+type processFailed struct {
+	exitCode int // -1 when a signal ended the command
+	msg      string
+}
+
+func (e *processFailed) Error() string { return e.msg }
 
 // outputLine is one line of a command's output.
 type outputLine struct {
@@ -119,6 +147,22 @@ func (w *lineWriter) flush() {
 
 func (w *lineWriter) send(line []byte) {
 	w.ch <- outputLine{text: strings.ToValidUTF8(string(line), "�"), stderr: w.stderr}
+}
+
+// redactArgs returns a copy of argv with the argument after each of flags masked, as upstream's redactSensitiveArgs does: the key of a key=value argument is kept, and everything after its first =, or the whole argument when it has none, is replaced with <redacted>.
+func redactArgs(argv, flags []string) []string {
+	out := slices.Clone(argv)
+	for i := 0; i < len(out)-1; i++ {
+		if slices.Contains(flags, out[i]) {
+			i++
+			if k, _, ok := strings.Cut(out[i], "="); ok {
+				out[i] = k + "=<redacted>"
+			} else {
+				out[i] = "<redacted>"
+			}
+		}
+	}
+	return out
 }
 
 // displaySafe matches an argument that needs no quoting to be read back, on any platform: upstream's DISPLAY_SAFE.

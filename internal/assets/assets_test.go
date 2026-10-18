@@ -47,7 +47,7 @@ func newEnv(t *testing.T) *testEnv {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return &testEnv{f: f, rec: rec, p: New(io, awsauth.NewAccess(prov, io, nil)), dir: t.TempDir()}
+	return &testEnv{f: f, rec: rec, p: New(io, awsauth.NewAccess(prov, io, nil), Docker{Command: "docker"}), dir: t.TempDir()}
 }
 
 // file writes content to name in the manifest directory.

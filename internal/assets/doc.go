@@ -1,8 +1,8 @@
-// Package assets builds and publishes the assets of a cloud assembly: upstream's cdk-assets-lib, which toolkit-lib publishes with, and toolkit-lib's glue around it (H.2).
+// Package assets builds and publishes the assets of a cloud assembly: upstream's cdk-assets-lib, which toolkit-lib publishes with, and toolkit-lib's glue around it (H.2, H.3).
 //
 // A [Publisher] serves one action; the work graph's asset nodes call [Publisher.Build] and [Publisher.Publish], and its pruning calls [Publisher.IsPublished] (I.2).
 // [AllowCrossAccount] reads whether an environment's toolkit stack lets assets go to another account's bucket, and [Manifest] collects the assets a deployment adds itself, such as a large template (F.3).
-// File assets are published here; container images arrive with H.3.
+// File assets go to S3, and container images to ECR, through the docker CLI that [Docker] names.
 //
 // # Design
 //
@@ -18,13 +18,26 @@
 // The zip is deterministic within Go, and has the same entries as the CLI's, but not its bytes, whose deflate is zlib's (H.2-D3, ADR 0001): regular files only, symbolic links followed, dotfiles included, each with its mode, deflated, and dated 1980-01-01 00:00 with no extended timestamp, so that an empty directory gives the 22-byte empty zip.
 // Both tools check and upload the key the asset manifest names, which synthesis hashes from the source, so each finds the other's object published whatever its bytes.
 //
+// Publishing a container image follows upstream's container image handler, once per entry: the destination's repository is found with DescribeRepositories, failing when there is none, which a build, a publish and IsPublished of the entry share, and a publish and IsPublished check its tag with DescribeImages, ImageNotFoundException meaning absent.
+// A build logs in to the destination's registry, so that a Dockerfile can pull from it, and makes the local image, which it records for every destination of the asset; unless the destination has the image, a publish logs in, tags the recorded local image with the destination's URI, and pushes it.
+// The local image is cdkasset-<asset ID in lower case>, built with docker build unless docker inspect finds it, its exit codes 1 (Docker) and 125 (Podman) meaning absent, or else the name an executable source prints, run in the manifest's directory.
+// docker build's flags are upstream's, in its order, with map-valued options in sorted key order, and the platform passed through as it is (H.3-D6).
+// Logging in runs docker login with an ECR authorization token, the password on its standard input, so that it lands where the user's Docker configuration keeps credentials, once per registry for the action, a failed login being tried again (H.3-D3); the token is decoded as the docker credential helper decodes it, strictly, a divergence the owner approved (#64): upstream's Node decoding is lenient, but ECR's real tokens are always valid base64, so the two never differ.
+// Publish's Force doesn't apply to images, as upstream's handler ignores it: the bootstrap repository's tags are immutable.
+//
+// The docker CLI is a subprocess, never a Docker SDK, so that a docker-compatible CLI such as finch or podman works, with the user's contexts, builders and credential stores (H.3-D1).
+// The toolkit names it, from CDK_DOCKER, and passes the environment it and executable sources run with, the process's, so that the toolkit is the only reader of process globals (H.3-D2); docker build adds BUILDX_NO_DEFAULT_ATTESTATIONS=1, as upstream does.
+// The values of --build-arg and --secret are masked wherever a command line is shown, its failure included, but not in its output, as upstream's are (H.3-D8).
+// A docker CLI that can't be found fails with upstream's advice to install it or set CDK_DOCKER; a working directory that doesn't exist fails with the system's error, where Node reports it as the command's ENOENT, and upstream gives the same advice.
+//
 // The content types come from a table generated from mime 2.6.0's type lists, which `./walle upstream mime` copies from the npm registry and `./walle check` verifies; until it has run, the table is empty, and every file but a zip is uploaded as application/octet-stream.
 //
 // Messages are upstream's progress events as toolkit-lib turns them into messages: start, success and fail are CDK_ASSETS_I5270, I5275 and E5279, and the rest CDK_ASSETS_I5271, each "<stack name>: <type>: <text>", in plain text, where upstream's stack name is bold.
 // They are sent with the host's Notify, whose error fails the action, where upstream doesn't wait for them.
-// An executable's command line and each line of its output are sent too, where upstream discards them, and a failure carries its standard error (Epic H's EH-2).
+// An executable's command line and each line of its output are sent too, where upstream discards them, and a failure carries its standard error (Epic H's EH-2); so are the command lines of docker build, tag and push and each line of their output, where upstream writes the output to the process's streams, and a container image's executable's command line and each line of its standard error (H.3-D5), while docker login and docker inspect send nothing, as upstream ignores them.
 //
-// Every S3 call and command takes ctx; a zip that fails or is cancelled removes its temporary file, a cancelled command's process group is killed, and a failed multipart upload is aborted under context.WithoutCancel, as cleanup (G.10).
+// Every S3 and ECR call and command takes ctx; a zip that fails or is cancelled removes its temporary file, a cancelled command's process group is killed, docker build's included, and a failed multipart upload is aborted under context.WithoutCancel, as cleanup (G.10).
+// A cancelled build leaves no local tag, as docker writes it only when the build finishes, and ECR writes a tag only when a push's manifest is put (both inferred, not run against a real daemon or registry).
 // No upload starts anything the next run can't see: an object exists only once a PutObject or CompleteMultipartUpload completes, and the existence check finds one whose outcome cancellation hid.
 //
 // Upstream's defects that are fixed:
@@ -36,7 +49,11 @@
 //   - each event's payload carries its entry as the asset, which upstream never sets; the entry's own progress, 0 until it finishes and 100 once it has, where upstream counts builds and publishes over the manifest's entries, passing 100; and the stack name of the call's own entry, where upstream's is the first caller's for the whole manifest (H.2-D8, publishEvent);
 //   - the zip's entries are sorted by name, where upstream's are in fast-glob's order, breadth first, though its comment says they are sorted; and a symbolic link that makes a cycle fails the zip, naming the link, where upstream follows the cycle as deep as the system resolves links (H.2-D3, zipEntries);
 //   - a zip that fails, for any reason, removes its temporary file, where upstream's leaves it beside the target (H.2-D3, zipDirectory);
-//   - a cancelled context is IsPublished's error, where upstream, which has no cancellation, counts any failure to check as not published (H.2-D9, notPublishedAfter).
+//   - a cancelled context is IsPublished's error, where upstream, which has no cancellation, counts any failure to check as not published (H.2-D9, notPublishedAfter);
+//   - logins to a registry are remembered for the action, where upstream's DockerFactory belongs to a publisher per manifest and environment, so that an app with three stacks logs in to one registry three times (H.3-D3, loginOnce);
+//   - a build always makes the local image, and every destination's publish tags it and pushes it, where upstream's build does nothing when the destination its node carries has the image, so that another destination's publish tags whatever local image docker images finds with the same tag, if any, and its push fails without one, as on a fresh CI runner (H.3-D4, buildImage and publishImage);
+//   - a container image's executable sends its command line and each line of its standard error, and one that prints no image name, or more than one line, fails naming the command, where upstream sends nothing and fails later, at docker tag (H.3-D5, runImageExecutable);
+//   - a build's docker messages carry their type and text, where upstream's are debug messages whose text is their event type, such as "debug: shell_open" (H.3-D9, buildImage); a missing repository's error names the stack environment's account, where upstream's names the base credentials' (H.3-D9, repository); and an executable's message renders its argv as a command line, where upstream's joins it with commas (H.3-D9, executableMessage).
 //
 // The existence check's 22-byte rule is upstream's, approved as a mirror: an object of 22 bytes or less counts as missing, whatever the asset's packaging (H.2-D5).
 //
