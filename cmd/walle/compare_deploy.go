@@ -5,10 +5,13 @@ import (
 	"encoding/hex"
 	"encoding/json/v2"
 	"fmt"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
+	"strings"
 
 	"github.com/asteroid-computing/aws-cdk-toolkit/cmd/walle/internal/upstream"
 )
@@ -25,8 +28,12 @@ import (
 //
 // Then the toolkit destroys an app of two stacks, deployed by the CLI, in which walle-compare-consumer-<random> imports an output that walle-compare-producer-<random> exports, and so depends on it: Toolkit.Destroy, two stacks at once, must delete the consumer first, since CloudFormation refuses to delete an export in use (G.8-D7).
 //
+// Then the toolkit's deploy and rollback actions run on stacks of their own (K.3-D13): Toolkit.Deploy deploys an app like the destroy check's, two stacks at once, writing an outputs file that must parse to what the CLI's --outputs-file writes for the same stacks, and a redeploy reports both unchanged, with no approval asked; a stack, walle-compare-loop-<random>, gets a change that replaces a resource, deployed with rollback disabled, which asks to roll back and deploys with rollback enabled (K.3-D5); and, when the region is bootstrapped at version 23 or later, which rolling back needs, the stack is left UPDATE_FAILED by a deployment with rollback disabled, then deployed with rollback, which asks, rolls back and deploys, left UPDATE_FAILED again and rolled back by Toolkit.Rollback, which a second time finds nothing to roll back; then the stack's template loses its resources, and the deployment deletes it (CDK_TOOLKIT_W5022).
+// Last, when the region is bootstrapped, the CLI prepares the change set of a stack from the fixture corpus's two-empty-stacks, whose template is an asset, with --method=prepare-change-set, which publishes it, and Toolkit.Deploy executes it with ExecuteChangeSetDeployment.
+//
 // After each step, the stack must be in the status the deployment leaves it in, with the resources its template declares.
 // The stacks are named walle-compare-deploy-<random>, walle-compare-direct-<random>, walle-compare-rollback-<random>, walle-compare-producer-<random> and walle-compare-consumer-<random>; the first two hold only wait conditions and their handles, the last two only wait condition handles, and the third a Lambda function, its role, which has no permissions, and the custom resource, all of which cost nothing at rest; and they are deleted at the end, whatever happened.
+// The actions' stacks, walle-compare-app-producer-<random>, walle-compare-app-consumer-<random>, walle-compare-loop-<random> and walle-compare-asset-<random>, hold wait conditions, their handles, a standard SSM parameter and the CDK's metadata resource, which cost nothing at rest either, and are deleted at the end too.
 type compareDeployCmd struct {
 	Profile string `help:"AWS profile to use; empty means the default credentials, which may come from instance metadata."`
 	Region  string `help:"AWS region to use; empty means AWS_REGION or AWS_DEFAULT_REGION, one of which must then be set."`
@@ -203,7 +210,311 @@ func (c *compareDeployCmd) Run(r *repo) (err error) {
 		}
 	}
 	fmt.Fprintln(os.Stderr, "walle: the toolkit destroys a stack before the stack it depends on")
+
+	// appCmd runs a deploycheck command that prints what came of it as JSON, whether it succeeded or not, and returns what it printed.
+	appCmd := func(args ...string) (appResult, error) {
+		flags := []string{"run", "./internal/tools/deploycheck", "-region", region}
+		if c.Profile != "" {
+			flags = append(flags, "-profile", c.Profile)
+		}
+		cmd := exec.Command("go", append(flags, args...)...)
+		cmd.Dir = r.root
+		cmd.Env = append(os.Environ(), env...)
+		cmd.Stderr = os.Stderr
+		// The exit status says only whether the action failed, which the JSON says too, with why.
+		out, _ := cmd.Output()
+		var res appResult
+		if err := json.Unmarshal(out, &res); err != nil {
+			return res, fmt.Errorf("deploycheck %v printed %q: %w", args, out, err)
+		}
+		return res, nil
+	}
+	if err := c.actions(r, work, hex.EncodeToString(suffix), deploycheck, appCmd, cli, want); err != nil {
+		return err
+	}
+	fmt.Fprintln(os.Stderr, "walle: the deploy and rollback actions behave as K.3 says")
 	return nil
+}
+
+// appResult is what deploycheck's deploy-app and rollback-app commands print.
+type appResult struct {
+	Stacks []struct {
+		Name   string `json:"name"`
+		NoOp   bool   `json:"noOp"`
+		Result string `json:"result"`
+	} `json:"stacks"`
+	Requests []string `json:"requests"`
+	Codes    []string `json:"codes"`
+	Error    string   `json:"error"`
+}
+
+// asked reports whether the host was asked the request code.
+func (a appResult) asked(code string) bool {
+	return slices.Contains(a.Requests, code)
+}
+
+// actions runs the steps of the toolkit's deploy and rollback actions (K.3-D13), on stacks of their own, named with suffix, which it deletes at the end, whatever happened.
+func (c *compareDeployCmd) actions(r *repo, work, suffix string, deploycheck func(...string) (string, error), app func(...string) (appResult, error), cli func(string, string, ...string) error, want func(string, string, string, ...string) error) (err error) {
+	producer, consumer := "walle-compare-app-producer-"+suffix, "walle-compare-app-consumer-"+suffix
+	loop, asset := "walle-compare-loop-"+suffix, "walle-compare-asset-"+suffix
+	appDir, err := writeDestroyAssembly(work, "actions-app", producer, consumer)
+	if err != nil {
+		return err
+	}
+	loopFirst, err := writeDeployAssembly(work, "loop-first", loop, "First")
+	if err != nil {
+		return err
+	}
+	// Each stack is deleted through an assembly that holds it; the consumer before the producer whose export it imports, since deferred calls run last first.
+	cleanup := func(dir, stack string) {
+		fmt.Fprintf(os.Stderr, "==> deleting stack %s\n", stack)
+		if _, derr := deploycheck("destroy", dir, stack); derr != nil {
+			err = fmt.Errorf("%w; and deleting stack %s failed, so delete it yourself: %v", err, stack, derr)
+		}
+	}
+	defer cleanup(appDir, producer)
+	defer cleanup(appDir, consumer)
+	defer cleanup(loopFirst, loop)
+
+	// ok runs a deploycheck app command that must succeed.
+	ok := func(args ...string) (appResult, error) {
+		res, err := app(args...)
+		if err == nil && res.Error != "" {
+			err = fmt.Errorf("deploycheck %v failed: %s", args, res.Error)
+		}
+		return res, err
+	}
+
+	fmt.Fprintln(os.Stderr, "==> toolkit deploys an app, two stacks at once, writing an outputs file")
+	toolkitOutputs, cliOutputs := filepath.Join(work, "toolkit-outputs.json"), filepath.Join(work, "cli-outputs.json")
+	if _, err := ok("-concurrency", "2", "-outputs-file", toolkitOutputs, "deploy-app", appDir); err != nil {
+		return err
+	}
+	for _, s := range []string{producer, consumer} {
+		if err := want(appDir, s, "CREATE_COMPLETE", "Handle"); err != nil {
+			return err
+		}
+	}
+	if err := cli(appDir, "--all", "--outputs-file", cliOutputs); err != nil {
+		return err
+	}
+	if err := sameOutputs(toolkitOutputs, cliOutputs); err != nil {
+		return err
+	}
+	res, err := ok("deploy-app", appDir)
+	if err != nil {
+		return err
+	}
+	if len(res.Stacks) != 2 || !res.Stacks[0].NoOp || !res.Stacks[1].NoOp || res.asked("CDK_TOOLKIT_I5060") {
+		return fmt.Errorf("redeploying the app gave %+v, want both stacks unchanged, with no approval asked", res)
+	}
+	fmt.Fprintln(os.Stderr, "walle: the toolkit's outputs file matches the CLI's, and a redeploy changes nothing")
+
+	fmt.Fprintln(os.Stderr, "==> a replacement deployed with rollback disabled (K.3-D5)")
+	parameter := func(name string) map[string]any {
+		return map[string]any{
+			"First": map[string]any{"Type": "AWS::CloudFormation::WaitConditionHandle"},
+			// A parameter's name can't change without replacing it.
+			"Param": map[string]any{"Type": "AWS::SSM::Parameter", "Properties": map[string]any{"Type": "String", "Value": "walle", "Name": "/walle-compare/" + suffix + "/" + name}},
+		}
+	}
+	replFirst, err := writeDeployTemplate(work, "loop-replace-first", loop, parameter("first"))
+	if err != nil {
+		return err
+	}
+	replSecond, err := writeDeployTemplate(work, "loop-replace-second", loop, parameter("second"))
+	if err != nil {
+		return err
+	}
+	if _, err := ok("deploy-app", loopFirst); err != nil {
+		return err
+	}
+	if _, err := ok("deploy-app", replFirst); err != nil {
+		return err
+	}
+	if res, err = ok("-no-rollback", "deploy-app", replSecond); err != nil {
+		return err
+	}
+	if !res.asked("CDK_TOOLKIT_I5050") {
+		return fmt.Errorf("the replacement with rollback disabled gave %+v, want the question whether to roll back", res)
+	}
+	if err := want(replSecond, loop, "UPDATE_COMPLETE", "First", "Param"); err != nil {
+		return err
+	}
+
+	out, err := deploycheck("toolkit-stack", "CDKToolkit")
+	if err != nil {
+		return err
+	}
+	var toolkit struct {
+		Status  string `json:"status"`
+		Version string `json:"version"`
+	}
+	if err := json.Unmarshal([]byte(out), &toolkit); err != nil {
+		return fmt.Errorf("deploycheck toolkit-stack: %w", err)
+	}
+	version, _ := strconv.Atoi(toolkit.Version)
+	// Any status of a deployed stack, rolled back updates included, but not a failed creation, ROLLBACK_COMPLETE.
+	bootstrapped := strings.HasSuffix(toolkit.Status, "_COMPLETE") && toolkit.Status != "ROLLBACK_COMPLETE" && !strings.HasPrefix(toolkit.Status, "DELETE")
+	if !bootstrapped || version < 23 {
+		fmt.Fprintf(os.Stderr, "walle: the region's bootstrap stack is %s, version %q, so the steps that roll back, which need version 23, and the default synthesizer's are skipped\n", toolkit.Status, toolkit.Version)
+	} else {
+		if err := c.rollbackActions(work, loop, app, ok, want); err != nil {
+			return err
+		}
+	}
+
+	fmt.Fprintln(os.Stderr, "==> a stack whose template loses its resources is deleted")
+	empty, err := writeDeployTemplate(work, "loop-empty", loop, map[string]any{})
+	if err != nil {
+		return err
+	}
+	if res, err = ok("deploy-app", empty); err != nil {
+		return err
+	}
+	if !slices.Contains(res.Codes, "CDK_TOOLKIT_W5022") || len(res.Stacks) != 0 {
+		return fmt.Errorf("deploying %s with no resources gave %+v, want it deleted", loop, res)
+	}
+	if err := want(empty, loop, "NOT_FOUND"); err != nil {
+		return err
+	}
+
+	if !bootstrapped || version < 23 {
+		return nil
+	}
+	fmt.Fprintln(os.Stderr, "==> the CLI prepares a default synthesizer's stack, and the toolkit executes its change set")
+	assetDir, err := writeAssetAssembly(r, work, "asset-app", asset)
+	if err != nil {
+		return err
+	}
+	defer cleanup(assetDir, asset)
+	if err := cli(assetDir, "Stack1", "--method=prepare-change-set", "--change-set-name", "walle-cli-prepared"); err != nil {
+		return err
+	}
+	if _, err := ok("-method", "execute-change-set", "-change-set", "walle-cli-prepared", "deploy-app", assetDir); err != nil {
+		return err
+	}
+	return want(assetDir, asset, "CREATE_COMPLETE")
+}
+
+// rollbackActions runs the steps that roll the stack named loop back, which the region's bootstrap stack must allow: a deployment that rolls back first, and Toolkit.Rollback.
+func (c *compareDeployCmd) rollbackActions(work, loop string, app, ok func(...string) (appResult, error), want func(string, string, string, ...string) error) error {
+	fmt.Fprintln(os.Stderr, "==> a stack paused in UPDATE_FAILED, deployed with rollback")
+	failing, err := writeDeployTemplate(work, "loop-failing", loop, map[string]any{
+		"First":  map[string]any{"Type": "AWS::CloudFormation::WaitConditionHandle"},
+		"Second": map[string]any{"Type": "AWS::CloudFormation::WaitConditionHandle"},
+		// Never signalled, so it fails once its timeout of a second is up.
+		"Wait": map[string]any{"Type": "AWS::CloudFormation::WaitCondition", "Properties": map[string]any{"Handle": map[string]string{"Ref": "Second"}, "Timeout": "1"}},
+	})
+	if err != nil {
+		return err
+	}
+	second, err := writeDeployAssembly(work, "loop-second", loop, "First", "Second")
+	if err != nil {
+		return err
+	}
+	fail := func() error {
+		res, err := app("-no-rollback", "deploy-app", failing)
+		if err != nil {
+			return err
+		}
+		if res.Error == "" {
+			return fmt.Errorf("deploying %s's failing template succeeded, want it to fail", loop)
+		}
+		return want(failing, loop, "UPDATE_FAILED")
+	}
+	if err := fail(); err != nil {
+		return err
+	}
+	res, err := ok("deploy-app", second)
+	if err != nil {
+		return err
+	}
+	if !res.asked("CDK_TOOLKIT_I5050") || len(res.Stacks) != 1 || res.Stacks[0].NoOp {
+		return fmt.Errorf("deploying %s paused gave %+v, want the question whether to roll back, and the stack deployed", loop, res)
+	}
+	if err := want(second, loop, "UPDATE_COMPLETE", "First", "Second"); err != nil {
+		return err
+	}
+
+	fmt.Fprintln(os.Stderr, "==> Toolkit.Rollback on a stack paused in UPDATE_FAILED")
+	if err := fail(); err != nil {
+		return err
+	}
+	if res, err = ok("rollback-app", second); err != nil {
+		return err
+	}
+	if len(res.Stacks) != 1 || res.Stacks[0].Result != "rolled-back" {
+		return fmt.Errorf("rolling %s back gave %+v, want it rolled back", loop, res)
+	}
+	if err := want(second, loop, "UPDATE_ROLLBACK_COMPLETE", "First", "Second"); err != nil {
+		return err
+	}
+	if res, err = app("rollback-app", second); err != nil {
+		return err
+	}
+	if res.Error != "NoRollbackableStacks" {
+		return fmt.Errorf("rolling %s back again gave %+v, want NoRollbackableStacks", loop, res)
+	}
+	fmt.Fprintln(os.Stderr, "walle: the deploy action rolls back first, and the rollback action rolls back")
+	return nil
+}
+
+// sameOutputs fails unless two outputs files parse to the same stacks and outputs.
+func sameOutputs(a, b string) error {
+	parse := func(path string) (map[string]map[string]string, error) {
+		data, err := os.ReadFile(path)
+		if err != nil {
+			return nil, err
+		}
+		var out map[string]map[string]string
+		if err := json.Unmarshal(data, &out); err != nil {
+			return nil, fmt.Errorf("parsing %s: %w", path, err)
+		}
+		return out, nil
+	}
+	got, err := parse(a)
+	if err != nil {
+		return err
+	}
+	want, err := parse(b)
+	if err != nil {
+		return err
+	}
+	if !maps.EqualFunc(got, want, maps.Equal) {
+		return fmt.Errorf("the toolkit's outputs file holds %v, the CLI's %v", got, want)
+	}
+	return nil
+}
+
+// writeAssetAssembly writes, in the directory name under work, the fixture corpus's two-empty-stacks assembly with only its first stack, Stack1, deployed as stack, whose template is an asset, as aws-cdk-lib's default synthesizer writes it, and returns the directory.
+func writeAssetAssembly(r *repo, work, name, stack string) (string, error) {
+	dir := filepath.Join(work, name)
+	if err := os.CopyFS(dir, os.DirFS(filepath.Join(r.root, "internal", "fixtures", "testdata", "two-empty-stacks", "cdk.out"))); err != nil {
+		return "", err
+	}
+	path := filepath.Join(dir, "manifest.json")
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return "", err
+	}
+	var manifest map[string]any
+	if err := json.Unmarshal(data, &manifest); err != nil {
+		return "", err
+	}
+	artifacts, _ := manifest["artifacts"].(map[string]any)
+	delete(artifacts, "Stack2")
+	delete(artifacts, "Stack2.assets")
+	s1, _ := artifacts["Stack1"].(map[string]any)
+	props, _ := s1["properties"].(map[string]any)
+	if props == nil {
+		return "", fmt.Errorf("%s has no stack Stack1", path)
+	}
+	props["stackName"] = stack
+	if data, err = json.Marshal(manifest); err != nil {
+		return "", err
+	}
+	return dir, os.WriteFile(path, data, 0o644)
 }
 
 // rollback runs the rollback steps (G.7-D8): on stack, left UPDATE_COMPLETE with the resources First and Second by the direct steps, and on custom, a new stack whose assembly is customFirst.

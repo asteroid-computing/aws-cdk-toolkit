@@ -90,7 +90,7 @@ func TestSlogHostRequest(t *testing.T) {
 	var resp any
 	records := logRecords(t, false, func(h *iohost.SlogHost) {
 		var err error
-		resp, err = h.Request(t.Context(), iohost.ToolkitI5060.Req("Do you wish to deploy these changes?", nil))
+		resp, err = h.Request(t.Context(), iohost.ToolkitI5060.Req("Do you wish to deploy these changes?", iohost.DeployConfirmationRequest{}))
 		if err != nil {
 			t.Fatal(err)
 		}

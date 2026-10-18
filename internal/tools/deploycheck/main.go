@@ -1,8 +1,8 @@
-// Command deploycheck runs the toolkit's deployment steps against a real AWS account, one step per invocation, so that `./walle compare deploy` can interleave them with the CDK CLI's (G.1-D11, G.2-D6, G.6-D6, G.7-D8).
+// Command deploycheck runs the toolkit's deployment steps against a real AWS account, one step per invocation, so that `./walle compare deploy` can interleave them with the CDK CLI's (G.1-D11, G.2-D6, G.6-D6, G.7-D8, K.3-D13).
 //
 // Run it from the repository root, with credentials for the account to deploy to:
 //
-//	go run ./internal/tools/deploycheck [-profile name] [-region name] [-no-rollback] [-force] [-orphan ids] [-v] <command> <assembly dir> [stack] [change set]
+//	go run ./internal/tools/deploycheck [-profile name] [-region name] [-no-rollback] [-force] [-orphan ids] [-concurrency n] [-outputs-file path] [-method name] [-change-set name] [-v] <command> <assembly dir> [stack] [change set]
 //
 // The commands are:
 //
@@ -14,7 +14,11 @@
 //   - delete-change-set: delete the named change set, leaving the stack, as a REVIEW_IN_PROGRESS stack whose last change set goes is left;
 //   - status: print the stack's status and the logical IDs of its template's resources, as JSON;
 //   - destroy: delete the stack, if it exists, and wait for it to go, with deploy.Destroy (G.8);
-//   - destroy-app: destroy every stack of the assembly with Toolkit.Destroy, two at once, which takes no stack (G.8-D7).
+//   - destroy-app: destroy every stack of the assembly with Toolkit.Destroy, two at once, which takes no stack (G.8-D7);
+//   - deploy-app: deploy every stack of the assembly with Toolkit.Deploy, which takes no stack: -concurrency stacks at once, with rollback disabled by -no-rollback, forced by -force, by the method -method names, change-set (the default), direct or execute-change-set, executing the change set -change-set names, and writing -outputs-file;
+//     it prints what came of it as JSON, {"stacks": [{"name": ..., "noOp": ...}], "requests": [codes], "codes": [codes], "error": ...}, the requests and messages the host was sent, by code, and the error's Code, or its text, and exits with status 1 when the deployment failed;
+//   - rollback-app: roll back every stack of the assembly with Toolkit.Rollback, which takes no stack, with -force and -orphan as for rollback, and prints {"stacks": [{"name": ..., "result": ...}], "error": ...}, exiting with status 1 when the rollback failed (K.3-D13);
+//   - toolkit-stack: print the status of the bootstrap stack named in place of the assembly directory, and its bootstrap version, as JSON, {"status": ..., "version": ...}, reading it without changing it, which status, whose lookup deletes a stack whose creation failed, can't promise.
 //
 // The stack's template must be small enough to send inline, since nothing is published.
 package main
@@ -27,10 +31,12 @@ import (
 	"fmt"
 	"os"
 	"strings"
+	"sync"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/cloudformation"
 
+	"github.com/asteroid-computing/aws-cdk-toolkit/cdkerr"
 	"github.com/asteroid-computing/aws-cdk-toolkit/cloudassembly"
 	"github.com/asteroid-computing/aws-cdk-toolkit/internal/awsauth"
 	"github.com/asteroid-computing/aws-cdk-toolkit/internal/cfnstack"
@@ -43,7 +49,7 @@ import (
 	"github.com/asteroid-computing/aws-cdk-toolkit/toolkit"
 )
 
-const usage = "usage: deploycheck [-profile name] [-region name] [-no-rollback] [-v] <prepare|execute|direct|rollback|skip|delete-change-set|status|destroy|destroy-app> <assembly dir> [stack] [change set]"
+const usage = "usage: deploycheck [-profile name] [-region name] [-no-rollback] [-force] [-orphan ids] [-concurrency n] [-outputs-file path] [-method name] [-change-set name] [-v] <prepare|execute|direct|rollback|skip|delete-change-set|status|destroy|destroy-app|deploy-app|rollback-app|toolkit-stack> <assembly dir> [stack] [change set]"
 
 func main() {
 	profile := flag.String("profile", "", "AWS profile to use")
@@ -51,11 +57,46 @@ func main() {
 	noRollback := flag.Bool("no-rollback", false, "deploy with rollback disabled")
 	force := flag.Bool("force", false, "rollback: skip the resources that fail a continued rollback")
 	orphan := flag.String("orphan", "", "rollback: the comma-separated logical IDs of resources a continued rollback skips")
+	concurrency := flag.Int("concurrency", 0, "deploy-app: how many stacks to deploy at once")
+	outputsFile := flag.String("outputs-file", "", "deploy-app: the file to write the stacks' outputs to")
+	method := flag.String("method", "change-set", "deploy-app: change-set, direct or execute-change-set")
+	changeSet := flag.String("change-set", "", "deploy-app: the name of the change set to create or execute")
 	verbose := flag.Bool("v", false, "show debug messages")
 	flag.Parse()
 	args := flag.Args()
-	if len(args) == 2 && args[0] == "destroy-app" {
-		if err := destroyApp(context.Background(), args[1], *profile, *region, *verbose); err != nil {
+	var orphans []string
+	if *orphan != "" {
+		orphans = strings.Split(*orphan, ",")
+	}
+	if len(args) == 2 && (args[0] == "destroy-app" || args[0] == "deploy-app" || args[0] == "rollback-app" || args[0] == "toolkit-stack") {
+		var err error
+		switch args[0] {
+		case "toolkit-stack":
+			err = toolkitStack(context.Background(), args[1], *profile, *region)
+		case "destroy-app":
+			err = destroyApp(context.Background(), args[1], *profile, *region, *verbose)
+		case "deploy-app":
+			opts := toolkit.DeployOptions{Concurrency: *concurrency, OutputsFile: *outputsFile, Force: *force}
+			if *noRollback {
+				opts.Rollback = toolkit.RollbackDisabled
+			}
+			switch *method {
+			case "change-set":
+				opts.Method = &toolkit.ChangeSetDeployment{Name: *changeSet}
+			case "direct":
+				opts.Method = &toolkit.DirectDeployment{}
+			case "execute-change-set":
+				opts.Method = &toolkit.ExecuteChangeSetDeployment{Name: *changeSet}
+			default:
+				err = fmt.Errorf("unknown method %q", *method)
+			}
+			if err == nil {
+				err = deployApp(context.Background(), args[1], *profile, *region, *verbose, opts)
+			}
+		case "rollback-app":
+			err = rollbackApp(context.Background(), args[1], *profile, *region, *verbose, toolkit.RollbackOptions{OrphanFailedResources: *force, OrphanLogicalIDs: orphans})
+		}
+		if err != nil {
 			fmt.Fprintln(os.Stderr, "deploycheck:", err)
 			os.Exit(1)
 		}
@@ -64,10 +105,6 @@ func main() {
 	if len(args) < 3 || (args[0] == "prepare" || args[0] == "execute" || args[0] == "delete-change-set") != (len(args) == 4) {
 		fmt.Fprintln(os.Stderr, usage)
 		os.Exit(2)
-	}
-	var orphans []string
-	if *orphan != "" {
-		orphans = strings.Split(*orphan, ",")
 	}
 	if err := run(context.Background(), args, *profile, *region, *noRollback, *verbose, deploy.RollbackStackOptions{OrphanFailedResources: *force, OrphanLogicalIDs: orphans}); err != nil {
 		fmt.Fprintln(os.Stderr, "deploycheck:", err)
@@ -294,6 +331,138 @@ func destroyApp(ctx context.Context, dir, profile, region string, verbose bool) 
 		fmt.Fprintf(os.Stderr, "deploycheck: destroyed %s, existed %t\n", s.StackName, s.StackExisted)
 	}
 	return nil
+}
+
+// recordingHost sends messages and requests to the console, and records the codes of the requests, of the messages that have one, and each stack's CDK_TOOLKIT_I5900 result, by its ARN.
+type recordingHost struct {
+	iohost.Host
+
+	mu       sync.Mutex
+	requests []string
+	codes    []string
+	noOp     map[string]bool
+}
+
+func (h *recordingHost) Notify(ctx context.Context, msg iohost.Message) error {
+	h.mu.Lock()
+	if msg.Code != "" {
+		h.codes = append(h.codes, msg.Code)
+	}
+	if r, ok := iohost.ToolkitI5900.Data(msg); ok {
+		h.noOp[r.StackARN] = r.NoOp
+	}
+	h.mu.Unlock()
+	return h.Host.Notify(ctx, msg)
+}
+
+func (h *recordingHost) Request(ctx context.Context, req iohost.Request) (any, error) {
+	h.mu.Lock()
+	h.requests = append(h.requests, req.Code)
+	h.codes = append(h.codes, req.Code)
+	h.mu.Unlock()
+	return h.Host.Request(ctx, req)
+}
+
+// appToolkit returns a toolkit whose host records what it is sent.
+func appToolkit(profile, region string, verbose bool) (*toolkit.Toolkit, *recordingHost, error) {
+	c := console.Default()
+	if verbose {
+		c.Level = iohost.LevelDebug
+	}
+	host := &recordingHost{Host: c, noOp: map[string]bool{}}
+	tk, err := toolkit.New(toolkit.Options{Host: host, AWS: toolkit.AWSOptions{Profile: profile, Region: region}})
+	return tk, host, err
+}
+
+// errorText returns err's Code, or its text when it has none, or "" for none.
+func errorText(err error) string {
+	if err == nil {
+		return ""
+	}
+	if ce, ok := errors.AsType[*cdkerr.Error](err); ok && ce.Code != "" {
+		return ce.Code
+	}
+	return err.Error()
+}
+
+// printJSON prints v as JSON, then returns err, so that a command prints what came of it however it ends.
+func printJSON(v any, err error) error {
+	b, merr := json.Marshal(v)
+	if merr != nil {
+		return errors.Join(err, merr)
+	}
+	fmt.Println(string(b))
+	return err
+}
+
+// deployApp deploys every stack of the assembly in dir with Toolkit.Deploy, and prints what came of it (K.3-D13).
+func deployApp(ctx context.Context, dir, profile, region string, verbose bool, opts toolkit.DeployOptions) error {
+	tk, host, err := appToolkit(profile, region, verbose)
+	if err != nil {
+		return err
+	}
+	res, err := tk.Deploy(ctx, toolkit.FromAssemblyDirectory(dir, toolkit.AssemblyDirectoryOptions{}), opts)
+	type stack struct {
+		Name string `json:"name"`
+		NoOp bool   `json:"noOp"`
+	}
+	out := struct {
+		Stacks   []stack  `json:"stacks"`
+		Requests []string `json:"requests"`
+		Codes    []string `json:"codes"`
+		Error    string   `json:"error"`
+	}{Stacks: []stack{}, Requests: host.requests, Codes: host.codes, Error: errorText(err)}
+	if res != nil {
+		for _, s := range res.Stacks {
+			out.Stacks = append(out.Stacks, stack{Name: s.StackName, NoOp: host.noOp[s.StackARN]})
+		}
+	}
+	return printJSON(out, err)
+}
+
+// rollbackApp rolls back every stack of the assembly in dir with Toolkit.Rollback, and prints what came of it (K.3-D13).
+func rollbackApp(ctx context.Context, dir, profile, region string, verbose bool, opts toolkit.RollbackOptions) error {
+	tk, _, err := appToolkit(profile, region, verbose)
+	if err != nil {
+		return err
+	}
+	res, err := tk.Rollback(ctx, toolkit.FromAssemblyDirectory(dir, toolkit.AssemblyDirectoryOptions{}), opts)
+	type stack struct {
+		Name   string `json:"name"`
+		Result string `json:"result"`
+	}
+	out := struct {
+		Stacks []stack `json:"stacks"`
+		Error  string  `json:"error"`
+	}{Stacks: []stack{}, Error: errorText(err)}
+	if res != nil {
+		for _, s := range res.Stacks {
+			out.Stacks = append(out.Stacks, stack{Name: s.StackName, Result: string(s.Result)})
+		}
+	}
+	return printJSON(out, err)
+}
+
+// toolkitStack prints the status of the bootstrap stack named name in the default environment, and its BootstrapVersion output, without changing it.
+func toolkitStack(ctx context.Context, name, profile, region string) error {
+	io := iohelper.New(console.Default(), iohost.ActionDeploy)
+	p, err := awsauth.NewProvider(ctx, io, awsauth.Options{Profile: profile, Region: region})
+	if err != nil {
+		return err
+	}
+	env, err := p.ResolveEnvironment(ctx, cloudassembly.Environment{Name: "aws://unknown-account/unknown-region", Account: "unknown-account", Region: "unknown-region"})
+	if err != nil {
+		return err
+	}
+	cfg, _, err := p.ForEnvironment(ctx, env, awsauth.ForReading, nil)
+	if err != nil {
+		return err
+	}
+	s, err := cfnstack.Lookup(ctx, cloudformation.NewFromConfig(cfg), name, false)
+	if err != nil {
+		return err
+	}
+	return printJSON(map[string]string{"status": s.Status().Name, "version": s.Outputs()["BootstrapVersion"]}, nil)
 }
 
 func status(ctx context.Context, s *cfnstack.Stack) error {

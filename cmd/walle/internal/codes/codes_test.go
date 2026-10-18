@@ -112,7 +112,8 @@ func TestGenerateTypesMappedPayloads(t *testing.T) {
 		"// Its payload is [Operation].\nvar ToolkitI1000 = Code[Operation]{",
 		"// Its payload is [StackSelectionDetails].\nvar ToolkitI1001 = Code[StackSelectionDetails]{",
 		"var ToolkitI1002 = Code[any]{",
-		"var ToolkitI5060 = ConfirmCode[any]{",
+		"// Its payload is [DeployConfirmationRequest].\nvar ToolkitI5060 = ConfirmCode[DeployConfirmationRequest]{",
+		"var ToolkitI3100 = ConfirmCode[any]{",
 		"// Its payload is [MFATokenRequest].\nvar SDKI1100 = QuestionCode[MFATokenRequest]{",
 		"var ToolkitI3110 = QuestionCode[any]{",
 		"var AssemblyI0150 = Code[any]{",
@@ -201,7 +202,7 @@ func TestGenerateSpans(t *testing.T) {
 	for _, want := range []string{
 		"package iohelper\n",
 		"var SpanSynthAssembly = SpanDef[iohost.StackSelectionDetails, iohost.Operation]{Name: \"Synthesis\", Start: iohost.ToolkitI1001, End: iohost.ToolkitI1000}",
-		"var SpanDeployStack = SpanDef[any, iohost.SpanEnd]{",
+		"var SpanDeployStack = SpanDef[iohost.StackDeployProgress, iohost.SpanEnd]{",
 		"// Its start code is shared with SpanDiffStack, as upstream's is.\nvar SpanDriftApp = SpanDef[iohost.StackSelectionDetails, iohost.SpanEnd]{Name: \"Drift\", Start: iohost.ToolkitI4000, End: iohost.ToolkitI4592}",
 		"var SpanHotswap = SpanDef[any, any]{Name: \"hotswap-deployment\",",
 	} {

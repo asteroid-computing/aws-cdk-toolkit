@@ -39,7 +39,7 @@ func TestCodeIsAndData(t *testing.T) {
 }
 
 func TestConfirmCodeDefaultsToYes(t *testing.T) {
-	req := iohost.ToolkitI5060.Req("deploy these changes?", nil)
+	req := iohost.ToolkitI5060.Req("deploy these changes?", iohost.DeployConfirmationRequest{})
 	if req.Default != true {
 		t.Errorf("Default = %v, want true", req.Default)
 	}

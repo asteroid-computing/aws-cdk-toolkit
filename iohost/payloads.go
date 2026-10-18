@@ -4,6 +4,7 @@ import (
 	"encoding/json/jsontext"
 	"time"
 
+	"github.com/aws/aws-sdk-go-v2/service/cloudformation"
 	"github.com/aws/aws-sdk-go-v2/service/cloudformation/types"
 
 	"github.com/asteroid-computing/aws-cdk-toolkit/cloudassembly"
@@ -81,6 +82,74 @@ type StackDestroyProgress struct {
 	Current int
 
 	// Stack is the stack being destroyed.
+	Stack *cloudassembly.Stack
+}
+
+// StackDeployProgress is the payload of the message that starts deploying one stack (CDK_TOOLKIT_I5100): upstream's StackDeployProgress.
+type StackDeployProgress struct {
+	// Total is the number of stacks selected, and Current this one's place among them, from 1, in the order they were selected.
+	Total   int
+	Current int
+
+	// Stack is the stack being deployed.
+	Stack *cloudassembly.Stack
+}
+
+// DeployConfirmationRequest is the payload of the request to confirm a stack's deployment (CDK_TOOLKIT_I5060): upstream's DeployConfirmationRequest, without its template diff and permission change type until the diff is ported (EG-4, K.3-D12).
+type DeployConfirmationRequest struct {
+	ConfirmationRequest
+
+	// ChangeSet is the change set the deployment will execute, as CloudFormation described it, with every page of its changes; it is nil for a direct deployment, which has none.
+	// Upstream's payload has no such field: it carries a template diff instead.
+	ChangeSet *cloudformation.DescribeChangeSetOutput
+}
+
+// DeployStackResult is the payload of the message that reports a stack deployed, or left as it was (CDK_TOOLKIT_I5900): upstream's SuccessfulDeployStackResult.
+type DeployStackResult struct {
+	// NoOp says the deployment changed nothing.
+	NoOp bool
+
+	// StackARN is the stack's ARN.
+	StackARN string
+
+	// Outputs are the stack's outputs, by key.
+	Outputs map[string]string
+
+	// ChangeSet is the change set, when it was prepared and not executed.
+	ChangeSet *cloudformation.DescribeChangeSetOutput
+
+	// DeleteFailures are the resources CloudFormation failed to delete during an update, and skipped.
+	DeleteFailures []ResourceDeleteFailure
+
+	// StabilizingResources are the resources that express mode reported complete while they were still settling.
+	StabilizingResources []StabilizingResource
+}
+
+// ResourceDeleteFailure is a resource CloudFormation failed to delete during a stack update, and skipped: upstream's ResourceDeleteFailure.
+type ResourceDeleteFailure struct {
+	LogicalResourceID string
+
+	// PhysicalResourceID is empty when CloudFormation didn't report one.
+	PhysicalResourceID string
+
+	ResourceType string
+	Reason       string
+}
+
+// StabilizingResource is a resource that express mode reported complete while it was still settling, with the reason CloudFormation gave: upstream's StabilizingResource.
+type StabilizingResource struct {
+	LogicalResourceID string
+	ResourceType      string
+	Reason            string
+}
+
+// StackRollbackProgress is the payload of the message that starts rolling back one stack (CDK_TOOLKIT_I6100): upstream's StackRollbackProgress.
+type StackRollbackProgress struct {
+	// Total is the number of stacks selected, and Current this one's place among them, from 1.
+	Total   int
+	Current int
+
+	// Stack is the stack being rolled back.
 	Stack *cloudassembly.Stack
 }
 

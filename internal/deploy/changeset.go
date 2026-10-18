@@ -224,6 +224,12 @@ func (c *ChangeSet) HasNoChanges() bool {
 	return c.noChanges
 }
 
+// EnableRollback has the next [ChangeSet.Execute] roll back on failure, for the change set Execute returned as [*ReplacementRequiresRollback], so that the change set approved is the one executed (K.3-D5).
+// Outside express mode, rollback is a parameter of ExecuteChangeSet, not of the change set, so the change set needs nothing else.
+func (c *ChangeSet) EnableRollback() {
+	c.t.Rollback = RollbackEnabled
+}
+
 // Unexecuted returns the result of a deployment that leaves the change set unexecuted, as with NoExecute: no change, with the stack as it was, and the change set unless it has no changes.
 func (c *ChangeSet) Unexecuted() *Deployed {
 	d := &Deployed{NoOp: c.noChanges, StackARN: c.StackARN(), Outputs: c.t.Deployed.Outputs()}

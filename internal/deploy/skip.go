@@ -150,7 +150,7 @@ func sameSet(a, b []string) bool {
 var cacheKeyUnsafe = regexp.MustCompile(`[^a-zA-Z0-9_-]`)
 
 // InvalidateHotswapCache deletes the hotswap template cache that the CDK CLI keeps for the stack named stackName in an environment, in the cloud assembly directory assemblyDir: upstream's invalidateHotswapTemplateCache.
-// The deploy action calls it whenever a deployment executed a change set, so that a CLI sharing the assembly directory doesn't hotswap against a template the deployment replaced (G.6-D5).
+// The deploy action calls it whenever a deployment executed a change set, or deployed directly and changed something, so that a CLI sharing the assembly directory doesn't hotswap against a template the deployment replaced (G.6-D5).
 // A cache that doesn't exist is no error.
 func InvalidateHotswapCache(assemblyDir, stackName, account, region string) error {
 	key := cacheKeyUnsafe.ReplaceAllString(account+"/"+region, "_")
