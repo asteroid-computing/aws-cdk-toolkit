@@ -325,3 +325,62 @@ type ValidateResult struct {
 	// PluginReports are the plugin reports for the stacks validated: the app's own, filtered to those stacks, and the stacks' annotations as a plugin report of their own.
 	PluginReports []cloudassembly.PluginReport
 }
+
+// BuildAsset is the payload of the message that starts building one asset (CDK_TOOLKIT_I5210): upstream's BuildAsset.
+type BuildAsset struct {
+	// Asset is the asset being built, with the destination of the entry that asked for the build.
+	Asset cloudassembly.AssetEntry
+}
+
+// PublishAsset is the payload of the message that starts publishing one asset to one destination (CDK_TOOLKIT_I5220): upstream's PublishAsset.
+type PublishAsset struct {
+	// Asset is the asset and the destination it is being published to.
+	Asset cloudassembly.AssetEntry
+}
+
+// AssetEventType is the kind of a [PublishAssetEvent]: upstream's cdk-assets EventType, with its strings.
+type AssetEventType string
+
+// The asset event types.
+const (
+	// AssetEventStart is sent when building or publishing an asset starts (CDK_ASSETS_I5270).
+	AssetEventStart AssetEventType = "start"
+
+	// AssetEventSuccess is sent when building or publishing an asset succeeds (CDK_ASSETS_I5275).
+	AssetEventSuccess AssetEventType = "success"
+
+	// AssetEventFail is sent when building or publishing an asset fails (CDK_ASSETS_E5279).
+	AssetEventFail AssetEventType = "fail"
+
+	// The rest are details, sent as CDK_ASSETS_I5271.
+	AssetEventCheck     AssetEventType = "check"      // checking whether the asset is published already
+	AssetEventFound     AssetEventType = "found"      // the asset is published already
+	AssetEventCached    AssetEventType = "cached"     // the asset is packaged already, from an earlier run
+	AssetEventBuild     AssetEventType = "build"      // the asset is being packaged
+	AssetEventUpload    AssetEventType = "upload"     // the asset is being uploaded
+	AssetEventDebug     AssetEventType = "debug"      // any other detail
+	AssetEventShellOpen AssetEventType = "shell_open" // a command the asset is built with starts
+
+	// AssetEventShellStdout and AssetEventShellStderr carry a line of a command's output, sent as CDK_ASSETS_I5271, where upstream drops them (Epic H's EH-2).
+	AssetEventShellStdout AssetEventType = "shell_stdout"
+	AssetEventShellStderr AssetEventType = "shell_stderr"
+
+	// AssetEventShellClose is a command ending, which is never sent, as upstream drops it.
+	AssetEventShellClose AssetEventType = "shell_close"
+)
+
+// PublishAssetEvent is the payload of the messages that report building and publishing assets (CDK_ASSETS_I5270, CDK_ASSETS_I5271, CDK_ASSETS_I5275 and CDK_ASSETS_E5279): upstream's PublishAssetEvent.
+type PublishAssetEvent struct {
+	// Type is the kind of event.
+	Type AssetEventType
+
+	// Message is the message's text: the stack name, when there is one, the type and the event's own text, as "Stack: upload: Upload s3://bucket/key".
+	Message string
+
+	// ProgressPercentage is how far the asset's build or publish has got: 0 until it finishes, and 100 once it has succeeded or failed.
+	// Upstream counts builds and publishes over the entries of the asset's manifest, so that its figure passes 100 (H.2-D8).
+	ProgressPercentage int
+
+	// Asset is the asset the event is about, with the destination it is being published to, which upstream documents but never sets (H.2-D8).
+	Asset cloudassembly.AssetEntry
+}

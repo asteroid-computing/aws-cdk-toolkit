@@ -1,6 +1,6 @@
 // Package awsfake is an httptest fake of AWS, for tests: real SDK clients talk to it, so tests need no mocks (ADR 0001, Epic D's ED-3).
 //
-// It speaks the protocols the toolkit's clients use: the JSON protocols (by X-Amz-Target), the query protocols (by the form's Action), and Route 53's REST-XML protocol.
+// It speaks the protocols the toolkit's clients use: the JSON protocols (by X-Amz-Target), the query protocols (by the form's Action), and the REST-XML protocols of Route 53 and of S3, path style, by method and query; see s3.go.
 // Each operation is answered with the responses set for it, in turn, repeating the last, or else by the handler set for it with [Server.Handle], and every call is recorded.
 // STS's GetCallerIdentity and AssumeRole, when nothing else is set for them, are answered from a model of identities and roles; see [Server.RegisterUser].
 // CloudFormation can be answered by a model of stacks and change sets; see [NewCloudFormation].
@@ -16,6 +16,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -45,10 +46,11 @@ type response struct {
 	body   string
 }
 
-// Response is a handler's answer to a call: an HTTP status and a body.
+// Response is a handler's answer to a call: an HTTP status, a body, and any headers, such as the ETag of an S3 upload.
 type Response struct {
 	Status int
 	Body   string
+	Header http.Header
 }
 
 // Call is one call the fake received.
@@ -56,7 +58,7 @@ type Call struct {
 	// Op is the operation, such as "GetParameter".
 	Op string
 
-	// Params are the parameters of a query or REST call, from the form or the URL.
+	// Params are the parameters of a query or REST call, from the form or the URL, with an S3 call's Bucket and Key from its path.
 	Params url.Values
 
 	// Body is the request body, which holds a JSON call's parameters.
@@ -182,6 +184,10 @@ func (f *Server) roundTrip(r *http.Request) (*http.Response, error) {
 func (f *Server) serve(w http.ResponseWriter, r *http.Request) {
 	body, _ := io.ReadAll(r.Body)
 	c := Call{Body: string(body), Header: r.Header.Clone()}
+	// A client's request carries its length outside its header.
+	if r.ContentLength > 0 && c.Header.Get("Content-Length") == "" {
+		c.Header.Set("Content-Length", strconv.FormatInt(r.ContentLength, 10))
+	}
 	contentType := "text/xml"
 	switch {
 	case r.Header.Get("X-Amz-Target") != "":
@@ -192,6 +198,9 @@ func (f *Server) serve(w http.ResponseWriter, r *http.Request) {
 		c.Op, c.Params = "ListHostedZonesByName", r.URL.Query()
 	case strings.HasPrefix(r.URL.Path, "/2013-04-01/hostedzone/"):
 		c.Op, c.Params = "GetHostedZone", url.Values{"Id": {strings.TrimPrefix(r.URL.Path, "/2013-04-01/hostedzone/")}}
+	case r.URL.Path != "/" && r.URL.Path != "":
+		// Every other protocol posts to the root, so a path is an S3 bucket, and perhaps a key.
+		c.Op, c.Params = s3Call(r)
 	default:
 		c.Params, _ = url.ParseQuery(string(body))
 		c.Op = c.Params.Get("Action")
@@ -211,6 +220,9 @@ func (f *Server) serve(w http.ResponseWriter, r *http.Request) {
 	f.mu.Unlock()
 	if len(queue) == 0 && handler != nil {
 		h := handler(c)
+		for k, v := range h.Header {
+			w.Header()[k] = v
+		}
 		w.Header().Set("Content-Type", contentType)
 		w.WriteHeader(h.Status)
 		io.WriteString(w, h.Body)

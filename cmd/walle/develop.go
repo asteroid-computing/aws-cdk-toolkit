@@ -2,14 +2,18 @@ package main
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
+	"io/fs"
 	"maps"
 	"os"
+	"path"
 	"path/filepath"
 	"slices"
 	"strings"
 
 	"github.com/asteroid-computing/aws-cdk-toolkit/cmd/walle/internal/codes"
+	"github.com/asteroid-computing/aws-cdk-toolkit/cmd/walle/internal/mimetypes"
 	"github.com/asteroid-computing/aws-cdk-toolkit/cmd/walle/internal/spec"
 	"github.com/asteroid-computing/aws-cdk-toolkit/cmd/walle/internal/upstream"
 )
@@ -101,7 +105,34 @@ func generatedCheck(r *repo) error {
 	if err != nil {
 		return err
 	}
-	return spec.CheckHeader(table, upstream.Repository, upstream.Commit)
+	if err := spec.CheckHeader(table, upstream.Repository, upstream.Commit); err != nil {
+		return err
+	}
+	return mimeCheck(r)
+}
+
+// mimeCheck fails if the content-type table differs from what its generator produces from the copy of mime's type lists, or from none, before `./walle upstream mime` has copied them.
+func mimeCheck(r *repo) error {
+	var lists [2][]byte
+	for i, name := range mimetypes.Files[:2] {
+		b, err := os.ReadFile(filepath.Join(r.root, filepath.FromSlash(mimetypes.SnapshotDir), path.Base(name)))
+		if err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return err
+		}
+		lists[i] = b
+	}
+	want, err := mimetypes.Generate(lists[0], lists[1])
+	if err != nil {
+		return fmt.Errorf("generating code: %w", err)
+	}
+	got, err := os.ReadFile(filepath.Join(r.root, filepath.FromSlash(mimetypes.OutputPath)))
+	if err != nil {
+		return err
+	}
+	if !bytes.Equal(got, want) {
+		return fmt.Errorf("%s is out of date; run ./walle upstream mime", mimetypes.OutputPath)
+	}
+	return nil
 }
 
 // toolPath returns the path of a tool pinned by a tool directive in walle's go.mod, building it if it is not already in the build cache.

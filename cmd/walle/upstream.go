@@ -1,19 +1,25 @@
 package main
 
 import (
+	"archive/tar"
 	"bytes"
 	"cmp"
+	"compress/gzip"
 	"context"
 	"encoding/json/v2"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"net/url"
 	"os"
+	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/asteroid-computing/aws-cdk-toolkit/cmd/walle/internal/codes"
+	"github.com/asteroid-computing/aws-cdk-toolkit/cmd/walle/internal/mimetypes"
 	"github.com/asteroid-computing/aws-cdk-toolkit/cmd/walle/internal/report"
 	"github.com/asteroid-computing/aws-cdk-toolkit/cmd/walle/internal/spec"
 	"github.com/asteroid-computing/aws-cdk-toolkit/cmd/walle/internal/upstream"
@@ -31,6 +37,7 @@ type upstreamCmd struct {
 	Spec      upstreamSpecCmd      `cmd:"" help:"Regenerate internal/spec's resource table from the @aws-cdk/aws-service-spec version yarn.lock resolves at the pinned commit."`
 	Report    upstreamReportCmd    `cmd:"" help:"Compare each toolkit-lib release since the pin with the one before it, and print the issue it would open for each; --open-issues opens them. Never moves the pin."`
 	Bootstrap upstreamBootstrapCmd `cmd:"" help:"Refresh the copy of the bootstrap template at the pinned commit, which package bootstrap embeds."`
+	Mime      upstreamMimeCmd      `cmd:"" help:"Refresh the copy of the mime package's type lists, which upstream's cdk-assets-lib uses, from the npm registry, and regenerate the content-type table package assets embeds."`
 }
 
 // upstreamReportCmd reports upstream's toolkit-lib releases, one issue per release; package report records its design (L.7, #105).
@@ -285,4 +292,76 @@ func (c *upstreamBootstrapCmd) Run(ctx context.Context, r *repo) error {
 	}
 	fmt.Fprintf(os.Stderr, "walle: wrote %s from %s@%s\n", bootstrapTemplate, upstream.Repository, upstream.Commit[:12])
 	return nil
+}
+
+// upstreamMimeCmd refreshes the copy of mime's type lists from the npm registry and regenerates the content-type table from it (H.2).
+// The package isn't in the upstream repository, which takes it from npm, so it is fetched from there, at the version upstream's yarn.lock resolves.
+type upstreamMimeCmd struct{}
+
+func (c *upstreamMimeCmd) Run(ctx context.Context, r *repo) error {
+	url := mimetypes.TarballURL()
+	fmt.Fprintf(os.Stderr, "==> downloading %s\n", url)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	if err != nil {
+		return err
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("GET %s: %s", url, resp.Status)
+	}
+	files, err := readTarball(resp.Body, mimetypes.Files)
+	if err != nil {
+		return err
+	}
+	dir := filepath.Join(r.root, filepath.FromSlash(mimetypes.SnapshotDir))
+	for _, name := range mimetypes.Files {
+		if err := os.WriteFile(filepath.Join(dir, path.Base(name)), files[name], 0o644); err != nil {
+			return err
+		}
+	}
+	out, err := mimetypes.Generate(files[mimetypes.Files[0]], files[mimetypes.Files[1]])
+	if err != nil {
+		return fmt.Errorf("generating code: %w", err)
+	}
+	if err := os.WriteFile(filepath.Join(r.root, filepath.FromSlash(mimetypes.OutputPath)), out, 0o644); err != nil {
+		return err
+	}
+	fmt.Fprintf(os.Stderr, "walle: wrote the type lists in %s, and %s, from %s@%s\n", mimetypes.SnapshotDir, mimetypes.OutputPath, mimetypes.Package, mimetypes.Version)
+	return nil
+}
+
+// readTarball returns the regular files named in a gzipped tarball, by name, failing if any is missing.
+func readTarball(r io.Reader, names []string) (map[string][]byte, error) {
+	gz, err := gzip.NewReader(r)
+	if err != nil {
+		return nil, err
+	}
+	defer gz.Close()
+	out := map[string][]byte{}
+	tr := tar.NewReader(gz)
+	for {
+		hdr, err := tr.Next()
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			return nil, err
+		}
+		if hdr.Typeflag != tar.TypeReg || !slices.Contains(names, hdr.Name) {
+			continue
+		}
+		if out[hdr.Name], err = io.ReadAll(tr); err != nil {
+			return nil, err
+		}
+	}
+	for _, name := range names {
+		if _, ok := out[name]; !ok {
+			return nil, fmt.Errorf("the tarball has no %s", name)
+		}
+	}
+	return out, nil
 }

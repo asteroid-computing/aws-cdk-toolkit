@@ -40,11 +40,11 @@ var SpanBootstrapSingle = SpanDef[iohost.BootstrapEnvironmentProgress, iohost.Sp
 
 // SpanBuildAsset is upstream's BUILD_ASSET span, "Build Asset".
 // It starts with CDK_TOOLKIT_I5210 and ends with CDK_TOOLKIT_I5211.
-var SpanBuildAsset = SpanDef[any, iohost.SpanEnd]{Name: "Build Asset", Start: iohost.ToolkitI5210, End: iohost.ToolkitI5211}
+var SpanBuildAsset = SpanDef[iohost.BuildAsset, iohost.SpanEnd]{Name: "Build Asset", Start: iohost.ToolkitI5210, End: iohost.ToolkitI5211}
 
 // SpanPublishAsset is upstream's PUBLISH_ASSET span, "Publish Asset".
 // It starts with CDK_TOOLKIT_I5220 and ends with CDK_TOOLKIT_I5221.
-var SpanPublishAsset = SpanDef[any, iohost.SpanEnd]{Name: "Publish Asset", Start: iohost.ToolkitI5220, End: iohost.ToolkitI5221}
+var SpanPublishAsset = SpanDef[iohost.PublishAsset, iohost.SpanEnd]{Name: "Publish Asset", Start: iohost.ToolkitI5220, End: iohost.ToolkitI5221}
 
 // SpanHotswap is upstream's HOTSWAP span, "hotswap-deployment".
 // It starts with CDK_TOOLKIT_I5400 and ends with CDK_TOOLKIT_I5410.
