@@ -1,4 +1,4 @@
-// Command deploycheck runs the toolkit's deployment steps against a real AWS account, one step per invocation, so that `./walle compare deploy` can interleave them with the CDK CLI's (G.1-D11, G.2-D6, G.6-D6, G.7-D8, K.3-D13).
+// Command deploycheck runs the toolkit's deployment steps against a real AWS account, one step per invocation, so that `./walle compare deploy` can interleave them with the CDK CLI's (G.1-D11, G.2-D6, G.6-D6, G.7-D8, K.3-D13, K.5-D11).
 //
 // Run it from the repository root, with credentials for the account to deploy to:
 //
@@ -18,7 +18,9 @@
 //   - deploy-app: deploy every stack of the assembly with Toolkit.Deploy, which takes no stack: -concurrency stacks at once, with rollback disabled by -no-rollback, forced by -force, by the method -method names, change-set (the default), direct or execute-change-set, executing the change set -change-set names, and writing -outputs-file;
 //     it prints what came of it as JSON, {"stacks": [{"name": ..., "noOp": ...}], "requests": [codes], "codes": [codes], "error": ...}, the requests and messages the host was sent, by code, and the error's Code, or its text, and exits with status 1 when the deployment failed;
 //   - rollback-app: roll back every stack of the assembly with Toolkit.Rollback, which takes no stack, with -force and -orphan as for rollback, and prints {"stacks": [{"name": ..., "result": ...}], "error": ...}, exiting with status 1 when the rollback failed (K.3-D13);
-//   - toolkit-stack: print the status of the bootstrap stack named in place of the assembly directory, and its bootstrap version, as JSON, {"status": ..., "version": ...}, reading it without changing it, which status, whose lookup deletes a stack whose creation failed, can't promise.
+//   - toolkit-stack: print the status of the bootstrap stack named in place of the assembly directory, and its bootstrap version, as JSON, {"status": ..., "version": ...}, reading it without changing it, which status, whose lookup deletes a stack whose creation failed, can't promise;
+//   - drift-app: check every stack of the assembly for drift with Toolkit.Drift, which takes no stack, and print what came of it as JSON, {"stacks": [{"name": ..., "drifted": ..., "unchecked": ..., "records": ...}], "codes": [codes], "error": ...}, the number of drift records CloudFormation returned beside the counts, exiting with status 1 when the action failed (K.5-D11);
+//   - drift-tamper: change an SSM parameter outside CloudFormation, overwriting the value of the parameter named in place of the assembly directory, and delete the parameter named in place of the stack, so that a drift check finds one modified and one deleted (K.5-D11).
 //
 // The stack's template must be small enough to send inline, since nothing is published.
 package main
@@ -35,6 +37,7 @@ import (
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/cloudformation"
+	"github.com/aws/aws-sdk-go-v2/service/ssm"
 
 	"github.com/asteroid-computing/aws-cdk-toolkit/cdkerr"
 	"github.com/asteroid-computing/aws-cdk-toolkit/cloudassembly"
@@ -49,7 +52,7 @@ import (
 	"github.com/asteroid-computing/aws-cdk-toolkit/toolkit"
 )
 
-const usage = "usage: deploycheck [-profile name] [-region name] [-no-rollback] [-force] [-orphan ids] [-concurrency n] [-outputs-file path] [-method name] [-change-set name] [-v] <prepare|execute|direct|rollback|skip|delete-change-set|status|destroy|destroy-app|deploy-app|rollback-app|toolkit-stack> <assembly dir> [stack] [change set]"
+const usage = "usage: deploycheck [-profile name] [-region name] [-no-rollback] [-force] [-orphan ids] [-concurrency n] [-outputs-file path] [-method name] [-change-set name] [-v] <prepare|execute|direct|rollback|skip|delete-change-set|status|destroy|destroy-app|deploy-app|rollback-app|toolkit-stack|drift-app|drift-tamper> <assembly dir> [stack] [change set]"
 
 func main() {
 	profile := flag.String("profile", "", "AWS profile to use")
@@ -68,9 +71,18 @@ func main() {
 	if *orphan != "" {
 		orphans = strings.Split(*orphan, ",")
 	}
-	if len(args) == 2 && (args[0] == "destroy-app" || args[0] == "deploy-app" || args[0] == "rollback-app" || args[0] == "toolkit-stack") {
+	if len(args) == 3 && args[0] == "drift-tamper" {
+		if err := driftTamper(context.Background(), args[1], args[2], *profile, *region); err != nil {
+			fmt.Fprintln(os.Stderr, "deploycheck:", err)
+			os.Exit(1)
+		}
+		return
+	}
+	if len(args) == 2 && (args[0] == "destroy-app" || args[0] == "deploy-app" || args[0] == "rollback-app" || args[0] == "toolkit-stack" || args[0] == "drift-app") {
 		var err error
 		switch args[0] {
+		case "drift-app":
+			err = driftApp(context.Background(), args[1], *profile, *region, *verbose)
 		case "toolkit-stack":
 			err = toolkitStack(context.Background(), args[1], *profile, *region)
 		case "destroy-app":
@@ -441,6 +453,55 @@ func rollbackApp(ctx context.Context, dir, profile, region string, verbose bool,
 		}
 	}
 	return printJSON(out, err)
+}
+
+// driftApp checks every stack of the assembly in dir for drift with Toolkit.Drift, and prints what came of it, with the number of drift records CloudFormation returned for each stack, every page of them (K.5-D1, K.5-D11).
+func driftApp(ctx context.Context, dir, profile, region string, verbose bool) error {
+	tk, host, err := appToolkit(profile, region, verbose)
+	if err != nil {
+		return err
+	}
+	res, err := tk.Drift(ctx, toolkit.FromAssemblyDirectory(dir, toolkit.AssemblyDirectoryOptions{}), toolkit.DriftOptions{})
+	type stack struct {
+		Name      string `json:"name"`
+		Drifted   int    `json:"drifted"`
+		Unchecked int    `json:"unchecked"`
+		Records   int    `json:"records"`
+	}
+	out := struct {
+		Stacks []stack  `json:"stacks"`
+		Codes  []string `json:"codes"`
+		Error  string   `json:"error"`
+	}{Stacks: []stack{}, Codes: host.codes, Error: errorText(err)}
+	if res != nil {
+		for _, s := range res.Stacks {
+			out.Stacks = append(out.Stacks, stack{Name: s.StackName, Drifted: s.NumResourcesWithDrift, Unchecked: s.NumResourcesUnchecked, Records: len(s.ResourceDrifts)})
+		}
+	}
+	return printJSON(out, err)
+}
+
+// driftTamper changes SSM parameters outside CloudFormation, in the default environment: it overwrites the value of the parameter named modify, and deletes the parameter named remove (K.5-D11).
+func driftTamper(ctx context.Context, modify, remove, profile, region string) error {
+	io := iohelper.New(console.Default(), iohost.ActionDrift)
+	p, err := awsauth.NewProvider(ctx, io, awsauth.Options{Profile: profile, Region: region})
+	if err != nil {
+		return err
+	}
+	env, err := p.ResolveEnvironment(ctx, cloudassembly.Environment{Name: "aws://unknown-account/unknown-region", Account: "unknown-account", Region: "unknown-region"})
+	if err != nil {
+		return err
+	}
+	cfg, _, err := p.ForEnvironment(ctx, env, awsauth.ForWriting, nil)
+	if err != nil {
+		return err
+	}
+	client := ssm.NewFromConfig(cfg)
+	if _, err := client.PutParameter(ctx, &ssm.PutParameterInput{Name: aws.String(modify), Value: aws.String("changed outside CloudFormation"), Overwrite: aws.Bool(true)}); err != nil {
+		return err
+	}
+	_, err = client.DeleteParameter(ctx, &ssm.DeleteParameterInput{Name: aws.String(remove)})
+	return err
 }
 
 // toolkitStack prints the status of the bootstrap stack named name in the default environment, and its BootstrapVersion output, without changing it.

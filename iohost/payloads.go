@@ -384,3 +384,59 @@ type PublishAssetEvent struct {
 	// Asset is the asset the event is about, with the destination it is being published to, which upstream documents but never sets (H.2-D8).
 	Asset cloudassembly.AssetEntry
 }
+
+// StackDrift is the drift of one stack: upstream's DriftResult, with what it was computed from (K.5-D3).
+// It is an entry of the drift action's result, and part of the payload of CDK_TOOLKIT_I4590.
+type StackDrift struct {
+	// StackName is the name the stack is deployed as.
+	StackName string
+
+	// DisplayName is the stack's display name, upstream's key for the stack's result.
+	DisplayName string
+
+	// Environment is the stack's environment, resolved, so that an environment-agnostic stack's names the account and region it was checked in (G.8-D6).
+	Environment cloudassembly.Environment
+
+	// NumResourcesWithDrift is the number of resources CloudFormation found modified or deleted, not counting the CDK's metadata resource.
+	NumResourcesWithDrift int
+
+	// NumResourcesUnchecked is the number of the template's resources, not counting the CDK's metadata resource, that have no drift record, or one with status UNKNOWN.
+	NumResourcesUnchecked int
+
+	// ResourceDrifts are the stack's resource drift records, as CloudFormation returned them: every page, where upstream reads the first only (K.5-D1).
+	ResourceDrifts []types.StackResourceDrift
+
+	// Formatted is the drift as upstream's formatter writes it, without colour (K.5-D4).
+	Formatted FormattedDrift
+}
+
+// FormattedDrift is the drift of one stack as text, by kind: upstream's FormattedDrift, without colour (K.5-D4).
+// A section is empty when it is absent: when no resource is of its kind, when nothing drifted, for every section but Unchecked, or when CloudFormation returned no records, for every section.
+type FormattedDrift struct {
+	// Unchanged lists the resources in sync, under "Resources In Sync".
+	Unchanged string
+
+	// Unchecked lists the resources not checked, or whose status is UNKNOWN, under "Unchecked Resources".
+	Unchecked string
+
+	// Modified lists the resources modified, each with its property differences, under "Modified Resources".
+	Modified string
+
+	// Deleted lists the resources deleted, under "Deleted Resources".
+	Deleted string
+}
+
+// DriftResultPayload is the payload of the message that reports one stack's drift (CDK_TOOLKIT_I4590): upstream's DriftResultPayload.
+type DriftResultPayload struct {
+	// Stack is the stack checked for drift.
+	Stack *cloudassembly.Stack
+
+	// Drift is the stack's drift.
+	Drift StackDrift
+}
+
+// SingleStack is the payload of a message about one stack, such as the warning that no drift results are available for it (CDK_TOOLKIT_W4591): upstream's SingleStack.
+type SingleStack struct {
+	// Stack is the stack.
+	Stack *cloudassembly.Stack
+}

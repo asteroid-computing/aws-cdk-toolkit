@@ -102,14 +102,14 @@ var ToolkitI4592 = Code[SpanEnd]{ID: "CDK_TOOLKIT_I4592", Level: LevelResult, De
 // ToolkitI4590 is CDK_TOOLKIT_I4590: Results of a stack drift
 //
 // It is sent at result level.
-// Its payload is upstream's DriftResultPayload, which is not ported yet, so Data is untyped.
-var ToolkitI4590 = Code[any]{ID: "CDK_TOOLKIT_I4590", Level: LevelResult, Description: "Results of a stack drift"}
+// Its payload is [DriftResultPayload].
+var ToolkitI4590 = Code[DriftResultPayload]{ID: "CDK_TOOLKIT_I4590", Level: LevelResult, Description: "Results of a stack drift"}
 
 // ToolkitW4591 is CDK_TOOLKIT_W4591: Missing drift result fort a stack.
 //
 // It is sent at warn level.
-// Its payload is upstream's SingleStack, which is not ported yet, so Data is untyped.
-var ToolkitW4591 = Code[any]{ID: "CDK_TOOLKIT_W4591", Level: LevelWarn, Description: "Missing drift result fort a stack."}
+// Its payload is [SingleStack].
+var ToolkitW4591 = Code[SingleStack]{ID: "CDK_TOOLKIT_W4591", Level: LevelWarn, Description: "Missing drift result fort a stack."}
 
 // ToolkitI5000 is CDK_TOOLKIT_I5000: Provides deployment times
 //
