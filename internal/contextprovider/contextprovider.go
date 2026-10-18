@@ -121,14 +121,22 @@ type Options struct {
 // ProvideValues looks up a value for each missing entry, in order, and returns them in that order: upstream's provideContextValues.
 // A lookup that fails gives a transient value holding its error.
 // It fails with a [cdkerr.Error] of Kind [cdkerr.KindContextProvider] and Code "UnrecognizedProvider" or "UnrecognizedPlugin" when no provider has an entry's name.
+//
+// When ctx is done it starts no more lookups, and a lookup that fails then is cut short, not a provider error: it returns the values found before, with an error naming the key that wraps ctx's error (G.10).
 func ProvideValues(ctx context.Context, io *iohelper.Helper, missing []cloudassembly.MissingContext, opts Options) ([]Update, error) {
 	var updates []Update
 	for _, m := range missing {
+		if err := ctx.Err(); err != nil {
+			return updates, fmt.Errorf("looking up context %s: %w", m.Key, err)
+		}
 		name, p, err := provider(m, opts)
 		if err != nil {
 			return nil, err
 		}
 		v, err := lookup(ctx, io, m, name, p, opts.AWS)
+		if err != nil && ctx.Err() != nil {
+			return updates, fmt.Errorf("looking up context %s: %w", m.Key, ctx.Err())
+		}
 		if err != nil {
 			v = errorValue(err)
 		}

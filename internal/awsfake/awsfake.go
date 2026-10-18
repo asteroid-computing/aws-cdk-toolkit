@@ -163,6 +163,7 @@ func (f *Server) ConfigFor(region string) aws.Config {
 }
 
 // roundTrip serves r in the calling goroutine.
+// A request whose context is done when it is served fails with the context's error, as an HTTP transport's does, whether or not the fake acted on it, so that a call cancelled mid-flight leaves its outcome unknown to the caller, as a real one does.
 func (f *Server) roundTrip(r *http.Request) (*http.Response, error) {
 	if r.Body == nil { // a client's request may have none; a server's always has one
 		r = r.Clone(r.Context())
@@ -170,6 +171,9 @@ func (f *Server) roundTrip(r *http.Request) (*http.Response, error) {
 	}
 	w := httptest.NewRecorder()
 	f.serve(w, r)
+	if err := r.Context().Err(); err != nil {
+		return nil, err
+	}
 	resp := w.Result()
 	resp.Request = r
 	return resp, nil

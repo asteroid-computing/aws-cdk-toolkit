@@ -220,3 +220,28 @@ func TestWithLookupsErrors(t *testing.T) {
 		t.Errorf("unknown provider: error = %v", err)
 	}
 }
+
+// A round cut short saves the values found before, and returns the context's error (G.10).
+func TestWithLookupsCancelled(t *testing.T) {
+	produce, calls := rounds(t, []string{"a", "b", "c"})
+	opts, saved := recordingOptions()
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	opts.Providers.Providers[testProvider] = providerFunc(func(ctx context.Context, q contextprovider.Query) (any, error) {
+		if q.Key == "b" {
+			cancel()
+			return nil, ctx.Err()
+		}
+		return "value of " + q.Key, nil
+	})
+	io, _ := newHelper()
+	if _, err := WithLookups(ctx, io, produce, opts); !errors.Is(err, context.Canceled) {
+		t.Errorf("WithLookups() error = %v, want the context's", err)
+	}
+	if got := keysOf(*saved); !slices.Equal(got, []string{"a"}) {
+		t.Errorf("saved %v, want a's value", got)
+	}
+	if *calls != 1 {
+		t.Errorf("%d syntheses, want no more after the cancellation", *calls)
+	}
+}

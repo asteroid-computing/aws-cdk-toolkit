@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 	"testing/synctest"
+	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/cloudformation"
@@ -610,21 +611,69 @@ func (h *cancelOn) Notify(ctx context.Context, msg iohost.Message) error {
 }
 
 func TestDeployCancellation(t *testing.T) {
-	runDeploy(t, "a bootstrap cancelled before its change set is executed leaves nothing behind", func(t *testing.T, e *deployEnv) {
+	runDeploy(t, "a bootstrap cancelled while its change set is computed leaves nothing behind", func(t *testing.T, e *deployEnv) {
 		// Found by G.10's audit (#56): the change set and the REVIEW_IN_PROGRESS stack it made were left.
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		o := e.o
+		o.Parameters.CloudFormationExecutionPolicies = policies
+		o.IO = iohelper.New(&cancelOn{Host: e.rec, want: "Initiated creation of changeset", cancel: cancel}, iohost.ActionBootstrap)
+		_, err := Deploy(ctx, o)
+		if !errors.Is(err, context.Canceled) {
+			t.Errorf("Deploy() = %v, want it cancelled", err)
+		}
+		wantNothingLeft(t, e)
+		wantNoCallsAfter(t, e.f)
+	})
+	runDeploy(t, "a bootstrap whose change set fails to execute leaves nothing behind", func(t *testing.T, e *deployEnv) {
+		// The path PR #156 fixed: Execute failed and the change set was left.
+		e.f.OnError("ExecuteChangeSet", http.StatusBadRequest, "<ErrorResponse><Error><Type>Sender</Type><Code>ValidationError</Code><Message>boom</Message></Error><RequestId>1</RequestId></ErrorResponse>")
+		o := e.o
+		o.Parameters.CloudFormationExecutionPolicies = policies
+		if _, err := Deploy(t.Context(), o); err == nil || !strings.Contains(err.Error(), "boom") {
+			t.Errorf("Deploy() = %v, want ExecuteChangeSet's failure", err)
+		}
+		wantNothingLeft(t, e)
+	})
+	runDeploy(t, "a bootstrap cancelled as its change set is executed sends the execution whole and stops watching", func(t *testing.T, e *deployEnv) {
+		// G.10-D4: the execution is sent whole once begun, so CloudFormation carries on with it, and the error says where the stack was (G.10-D1).
 		ctx, cancel := context.WithCancel(t.Context())
 		defer cancel()
 		o := e.o
 		o.Parameters.CloudFormationExecutionPolicies = policies
 		o.IO = iohelper.New(&cancelOn{Host: e.rec, want: "Initiating execution of changeset", cancel: cancel}, iohost.ActionBootstrap)
 		_, err := Deploy(ctx, o)
-		if !errors.Is(err, context.Canceled) {
-			t.Errorf("Deploy() = %v, want it cancelled", err)
+		if !errors.Is(err, context.Canceled) || !strings.Contains(err.Error(), "stopped waiting for stack CDKToolkit") {
+			t.Errorf("Deploy() = %v, want it cancelled while waiting for CDKToolkit", err)
+		}
+		if n := len(e.f.CallsTo("ExecuteChangeSet")); n != 1 {
+			t.Errorf("%d calls to ExecuteChangeSet, want the execution sent", n)
 		}
 		for _, s := range e.m.Stacks() {
-			if s.Status != "DELETE_COMPLETE" || len(s.ChangeSets) != 0 {
-				t.Errorf("left behind: stack %s, %s, with %d change sets", s.Name, s.Status, len(s.ChangeSets))
+			if len(s.ChangeSets) != 0 {
+				t.Errorf("stack %s holds %d change sets, want the executed one gone", s.Name, len(s.ChangeSets))
 			}
 		}
+		wantNoCallsAfter(t, e.f)
 	})
+}
+
+// wantNothingLeft fails the test unless every stack the bootstrap touched is deleted, with no change sets.
+func wantNothingLeft(t *testing.T, e *deployEnv) {
+	t.Helper()
+	for _, s := range e.m.Stacks() {
+		if s.Status != "DELETE_COMPLETE" || len(s.ChangeSets) != 0 {
+			t.Errorf("left behind: stack %s, %s, with %d change sets", s.Name, s.Status, len(s.ChangeSets))
+		}
+	}
+}
+
+// wantNoCallsAfter fails the test if any call reaches the fake after the action returned, in a synctest bubble: a goroutine left polling or cleaning up would make one (G.10-D6).
+func wantNoCallsAfter(t *testing.T, f *awsfake.Server) {
+	t.Helper()
+	n := len(f.Calls())
+	time.Sleep(time.Hour)
+	if got := len(f.Calls()); got != n {
+		t.Errorf("%d calls after the action returned", got-n)
+	}
 }

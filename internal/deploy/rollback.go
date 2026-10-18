@@ -112,12 +112,13 @@ func RollbackStack(ctx context.Context, opts RollbackStackOptions) (*RolledBack,
 			if err := io.Debugf(ctx, "Initiating rollback of stack %s", name); err != nil {
 				return nil, err
 			}
-			if err := ctx.Err(); err != nil {
+			startCtx, err := startContext(ctx)
+			if err != nil {
 				return nil, err
 			}
 			start = time.Now()
 			// Retaining what the failed update created, except on a creation, is the better default; upstream's API defaults otherwise only for compatibility.
-			if _, err := opts.CFN.RollbackStack(context.WithoutCancel(ctx), &cloudformation.RollbackStackInput{StackName: aws.String(stackARN), RoleARN: optional(opts.RoleARN), ClientRequestToken: aws.String(uuid.NewV4().String()), RetainExceptOnCreate: aws.Bool(true)}); err != nil {
+			if _, err := opts.CFN.RollbackStack(startCtx, &cloudformation.RollbackStackInput{StackName: aws.String(stackARN), RoleARN: optional(opts.RoleARN), ClientRequestToken: aws.String(uuid.NewV4().String()), RetainExceptOnCreate: aws.Bool(true)}); err != nil {
 				return nil, err
 			}
 		case cfnstack.RollbackContinueUpdate:
@@ -137,11 +138,12 @@ func RollbackStack(ctx context.Context, opts RollbackStackOptions) (*RolledBack,
 			if err := io.Warnf(ctx, "Continuing rollback of stack %s%s", name, described); err != nil {
 				return nil, err
 			}
-			if err := ctx.Err(); err != nil {
+			startCtx, err := startContext(ctx)
+			if err != nil {
 				return nil, err
 			}
 			start = time.Now()
-			if _, err := opts.CFN.ContinueUpdateRollback(context.WithoutCancel(ctx), &cloudformation.ContinueUpdateRollbackInput{StackName: aws.String(stackARN), ClientRequestToken: aws.String(uuid.NewV4().String()), RoleARN: optional(opts.RoleARN), ResourcesToSkip: skip}); err != nil {
+			if _, err := opts.CFN.ContinueUpdateRollback(startCtx, &cloudformation.ContinueUpdateRollbackInput{StackName: aws.String(stackARN), ClientRequestToken: aws.String(uuid.NewV4().String()), RoleARN: optional(opts.RoleARN), ResourcesToSkip: skip}); err != nil {
 				return nil, err
 			}
 			lastSkip, orphansSent, continued = skip, true, true

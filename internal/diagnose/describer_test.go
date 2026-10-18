@@ -298,8 +298,35 @@ func TestDescriberWaits(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
 			defer cancel()
-			if _, err := e.describer().WaitForSettled(ctx); !errors.Is(err, context.DeadlineExceeded) {
-				t.Errorf("WaitForSettled() error = %v, want the context's", err)
+			if _, err := e.describer().WaitForSettled(ctx); !errors.Is(err, context.DeadlineExceeded) || !strings.Contains(err.Error(), "change set my-change-set on stack my-stack") {
+				t.Errorf("WaitForSettled() error = %v, want the context's, naming the change set and the stack", err)
+			}
+		})
+	})
+	t.Run("WaitForSettled cancelled during a describe names the change set", func(t *testing.T) {
+		e := newDescriberEnv(t)
+		ctx, cancel := context.WithCancel(t.Context())
+		e.f.Handle("DescribeChangeSet", func(awsfake.Call) awsfake.Response {
+			cancel()
+			return awsfake.Response{Status: http.StatusOK, Body: awsfake.QueryResponse("DescribeChangeSet", &cloudformation.DescribeChangeSetOutput{Status: types.ChangeSetStatusCreatePending})}
+		})
+		if _, err := e.describer().WaitForSettled(ctx); !errors.Is(err, context.Canceled) || !strings.Contains(err.Error(), "change set my-change-set on stack my-stack") {
+			t.Errorf("WaitForSettled() error = %v, want the context's, naming the change set and the stack", err)
+		}
+	})
+	t.Run("WaitForGone stops when the context is cancelled", func(t *testing.T) {
+		e := newDescriberEnv(t)
+		statuses(e.f, "DescribeChangeSet", types.ChangeSetStatusDeleteInProgress)
+		synctest.Test(t, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+			defer cancel()
+			if err := e.describer().WaitForGone(ctx); !errors.Is(err, context.DeadlineExceeded) || !strings.Contains(err.Error(), "change set my-change-set on stack my-stack") {
+				t.Errorf("WaitForGone() error = %v, want the context's, naming the change set and the stack", err)
+			}
+			n := len(e.f.Calls())
+			time.Sleep(time.Hour)
+			if got := len(e.f.Calls()); got != n {
+				t.Errorf("%d calls after WaitForGone returned", got-n)
 			}
 		})
 	})

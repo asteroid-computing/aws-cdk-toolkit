@@ -315,9 +315,31 @@ func TestStabilizeCancelled(t *testing.T) {
 		if !errors.Is(r.err, context.Canceled) || !strings.Contains(r.err.Error(), "my-stack") || r.stack != nil {
 			t.Errorf("Stabilize after cancel = %+v, %v; want an error naming the stack that wraps context.Canceled", r.stack, r.err)
 		}
+		// EG-5 and G.10-D1: the operation goes on, so the error says where the stack was.
+		if !strings.Contains(r.err.Error(), "last seen UPDATE_IN_PROGRESS") {
+			t.Errorf("Stabilize after cancel = %v; want it to say the stack was last seen UPDATE_IN_PROGRESS", r.err)
+		}
 		if e, ok := errors.AsType[*cdkerr.Error](r.err); ok && e.Kind == cdkerr.KindAborted {
 			t.Error("a cancelled wait is KindAborted, which means a declined confirmation")
 		}
+		// Nothing happens after return (G.10-D6).
+		time.Sleep(time.Hour)
+		wantCalls(t, f, 12)
+	})
+}
+
+// A wait cancelled before the stack was read says so.
+func TestStabilizeCancelledBeforeRead(t *testing.T) {
+	f, cfn := stabilizeFake(t, "UPDATE_IN_PROGRESS")
+	synctest.Test(t, func(t *testing.T) {
+		io, _ := testHelper()
+		ctx, cancel := context.WithCancel(t.Context())
+		cancel()
+		_, err := Stabilize(ctx, io, cfn, "my-stack", StabilizeOptions{})
+		if !errors.Is(err, context.Canceled) || !strings.Contains(err.Error(), "my-stack, not yet read") {
+			t.Errorf("Stabilize with a cancelled context = %v; want an error saying my-stack was not yet read that wraps context.Canceled", err)
+		}
+		wantCalls(t, f, 0)
 	})
 }
 

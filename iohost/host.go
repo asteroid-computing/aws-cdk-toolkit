@@ -11,6 +11,9 @@ import (
 // Implementations must be safe for concurrent use.
 // The toolkit may call Notify and Request from several goroutines at once, for example while deploying stacks concurrently.
 // Messages that belong to one operation, identified by their SpanID, arrive in the order they were sent; there is no ordering between operations.
+//
+// Messages sent while an action cleans up after its context was cancelled carry a context that isn't cancelled, so that a host that fails messages once their context is done still receives them.
+// Request should return when its context is done, since the toolkit acts on no answer once its context is.
 type Host interface {
 	// Notify delivers a message.
 	// A non-nil error fails the action that sent the message.

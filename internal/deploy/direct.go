@@ -83,14 +83,23 @@ func Direct(ctx context.Context, opts DirectOptions) (Result, error) {
 		if t.Rollback == RollbackDisabled {
 			create.DisableRollback = aws.Bool(true)
 		}
-		out, err := t.CFN.CreateStack(ctx, create)
+		startCtx, err := startContext(ctx)
+		if err != nil {
+			return nil, err
+		}
+		out, err := t.CFN.CreateStack(startCtx, create)
 		if err != nil {
 			return nil, err
 		}
 		return t.monitor(ctx, monitorOptions{stackARN: aws.ToString(out.StackId), fromStart: true})
 	}
 
-	if err := t.updateTerminationProtection(ctx); err != nil {
+	// The termination protection and the update are sent as one unit, as a change set's execution is (G.10-D4).
+	startCtx, err := startContext(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if err := t.updateTerminationProtection(startCtx); err != nil {
 		return nil, err
 	}
 	upd := &cloudformation.UpdateStackInput{
@@ -108,7 +117,7 @@ func Direct(ctx context.Context, opts DirectOptions) (Result, error) {
 	if t.Rollback == RollbackDisabled {
 		upd.DisableRollback = aws.Bool(true)
 	}
-	out, err := t.CFN.UpdateStack(ctx, upd)
+	out, err := t.CFN.UpdateStack(startCtx, upd)
 	if apiErr, ok := errors.AsType[smithy.APIError](err); ok && apiErr.ErrorMessage() == "No updates are to be performed." {
 		if err := t.IO.Debugf(ctx, "No updates are to be performed for stack %s", name); err != nil {
 			return nil, err
@@ -143,7 +152,11 @@ func (t Target) deleteReviewShell(ctx context.Context) error {
 	if err := t.IO.Debugf(ctx, "Deleting stack %s, an empty REVIEW_IN_PROGRESS stack, before creating it", name); err != nil {
 		return err
 	}
-	if _, err := t.CFN.DeleteStack(ctx, &cloudformation.DeleteStackInput{StackName: aws.String(stackARN), ClientRequestToken: aws.String(uuid.NewV4().String())}); err != nil {
+	startCtx, err := startContext(ctx)
+	if err != nil {
+		return err
+	}
+	if _, err := t.CFN.DeleteStack(startCtx, &cloudformation.DeleteStackInput{StackName: aws.String(stackARN), ClientRequestToken: aws.String(uuid.NewV4().String())}); err != nil {
 		return err
 	}
 	deleted, err := cfnstack.WaitForDelete(ctx, t.IO, t.CFN, stackARN, t.PollingInterval)
@@ -154,6 +167,14 @@ func (t Target) deleteReviewShell(ctx context.Context) error {
 		return deploymentError(fmt.Sprintf("Failed deleting stack %s, an empty REVIEW_IN_PROGRESS stack (current state: %s)", name, deleted.Status()), "FailedStackCleanupFailed")
 	}
 	return nil
+}
+
+// startContext returns the context to send a request that starts a CloudFormation operation under: once ctx is checked, ctx without its cancellation, so that the request is sent whole and the caller always knows whether the operation started (G.10-D4).
+func startContext(ctx context.Context) (context.Context, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	return context.WithoutCancel(ctx), nil
 }
 
 // optional returns a pointer to s, or nil when it is empty, for a request field to leave out.

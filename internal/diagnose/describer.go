@@ -44,6 +44,7 @@ func NewDescriber(cfn cloudformation.DescribeChangeSetAPIClient, io *iohelper.He
 
 // WaitForSettled waits for the change set to stop being created, and describes it.
 // A change set that failed is described like any other.
+// When ctx is done it returns an error that names the change set and its stack and wraps ctx's error (G.10).
 func (d *Describer) WaitForSettled(ctx context.Context) (*cloudformation.DescribeChangeSetOutput, error) {
 	if err := d.io.Debugf(ctx, "Waiting for changeset %s on stack %s to finish creating...", d.name, d.stackDisplay); err != nil {
 		return nil, err
@@ -51,7 +52,7 @@ func (d *Describer) WaitForSettled(ctx context.Context) (*cloudformation.Describ
 	for {
 		current, err := d.DescribeCurrentState(ctx)
 		if err != nil {
-			return nil, err
+			return nil, d.cancelled(ctx, err)
 		}
 		if current.Status != types.ChangeSetStatusCreatePending && current.Status != types.ChangeSetStatusCreateInProgress {
 			return current, nil
@@ -60,7 +61,7 @@ func (d *Describer) WaitForSettled(ctx context.Context) (*cloudformation.Describ
 			return nil, err
 		}
 		if err := sleep(ctx, pollInterval); err != nil {
-			return nil, err
+			return nil, d.cancelled(ctx, err)
 		}
 	}
 }
@@ -99,6 +100,7 @@ func (d *Describer) DescribeForExecution(ctx context.Context, diagnoser *Diagnos
 //
 // A change set that failed to delete fails with a [cdkerr.KindDeployment] error with DeploymentCode "ChangeSetDeleteFailed" and CloudFormation's reason.
 // Upstream counts it as gone, and deploy then fails to create a change set of the same name (G.1-D5).
+// When ctx is done it returns an error that names the change set and its stack and wraps ctx's error (G.10).
 func (d *Describer) WaitForGone(ctx context.Context) error {
 	if err := d.io.Debugf(ctx, "Waiting for changeset %s on stack %s to finish deleting...", d.name, d.stackDisplay); err != nil {
 		return err
@@ -109,7 +111,7 @@ func (d *Describer) WaitForGone(ctx context.Context) error {
 			return nil
 		}
 		if err != nil {
-			return err
+			return d.cancelled(ctx, err)
 		}
 		switch out.Status {
 		case types.ChangeSetStatusDeleteComplete:
@@ -118,9 +120,17 @@ func (d *Describer) WaitForGone(ctx context.Context) error {
 			return &cdkerr.Error{Kind: cdkerr.KindDeployment, Code: "DeploymentError", DeploymentCode: "ChangeSetDeleteFailed", Msg: fmt.Sprintf("Change set %s on stack %s failed to delete: %s", d.name, d.stackDisplay, aws.ToString(out.StatusReason))}
 		}
 		if err := sleep(ctx, pollInterval); err != nil {
-			return err
+			return d.cancelled(ctx, err)
 		}
 	}
+}
+
+// cancelled returns, when ctx is done, an error for a wait on the change set that ctx cut short, wrapping ctx's error, and err otherwise, so that a describe that failed because ctx was done reads as the cancellation it was.
+func (d *Describer) cancelled(ctx context.Context, err error) error {
+	if ctx.Err() == nil {
+		return err
+	}
+	return fmt.Errorf("waiting for change set %s on stack %s: %w", d.name, d.stackDisplay, ctx.Err())
 }
 
 // DescribeCurrentState describes the change set as it is now, without waiting for it to settle, with IncludePropertyValues and every page of its changes.

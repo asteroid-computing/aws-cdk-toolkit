@@ -1079,6 +1079,132 @@ func TestCancellation(t *testing.T) {
 		if !errors.Is(err, context.DeadlineExceeded) || errors.Is(err, cdkerr.ErrDeployment) {
 			t.Errorf("Execute() error = %v, want the context's", err)
 		}
+		// G.10-D1: the deployment goes on, so the error says where the stack was.
+		if err == nil || !strings.Contains(err.Error(), "stopped waiting for stack withouterrors, last seen CREATE_IN_PROGRESS") {
+			t.Errorf("Execute() error = %v, want it to say the stack was last seen CREATE_IN_PROGRESS", err)
+		}
+		wantNoCallsAfter(t, e.f)
+	})
+	run(t, "a cancelled wait for the change set leaves nothing happening after return", func(t *testing.T, e *env) {
+		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+		defer cancel()
+		if _, err := e.prepare(t, options{ctx: ctx}); !errors.Is(err, context.DeadlineExceeded) || !strings.Contains(err.Error(), "waiting for change set") {
+			t.Errorf("prepare() error = %v, want the context's, naming the change set", err)
+		}
+		wantNoCallsAfter(t, e.f)
+	})
+	run(t, "a host failing a message after the change set is created cleans it up", func(t *testing.T, e *env) {
+		// Gap 6 of G.10's audit: a host that honours its context fails messages once it is cancelled.
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		e.io = iohelper.New(&cancelHost{Host: e.rec, want: "Initiated creation of changeset", cancel: cancel, fail: true}, iohost.ActionDeploy)
+		if _, err := e.prepare(t, options{ctx: ctx}); !errors.Is(err, context.Canceled) {
+			t.Errorf("prepare() error = %v, want the context's", err)
+		}
+		if s, ok := e.m.Stack("withouterrors"); ok {
+			t.Errorf("stack = %+v, want the change set and its stack deleted", s)
+		}
+		wantNoCallsAfter(t, e.f)
+	})
+	run(t, "a host failing a message after the change set is created keeps it with NoExecute", func(t *testing.T, e *env) {
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		e.io = iohelper.New(&cancelHost{Host: e.rec, want: "Initiated creation of changeset", cancel: cancel, fail: true}, iohost.ActionDeploy)
+		if _, err := e.prepare(t, options{ctx: ctx, noExecute: true}); !errors.Is(err, context.Canceled) {
+			t.Errorf("prepare() error = %v, want the context's", err)
+		}
+		if s, ok := e.m.Stack("withouterrors"); !ok || len(s.ChangeSets) != 1 {
+			t.Errorf("stack = %+v, want it holding the change set NoExecute keeps", s)
+		}
+	})
+	run(t, "a change set creation cancelled mid-flight is still cleaned up", func(t *testing.T, e *env) {
+		// G.10-D4: sent whole, so Prepare has the change set's ARN to clean up with.
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		e.f.Handle("CreateChangeSet", func(c awsfake.Call) awsfake.Response {
+			cancel()
+			return e.m.Serve(c)
+		})
+		if _, err := e.prepare(t, options{ctx: ctx}); !errors.Is(err, context.Canceled) {
+			t.Errorf("prepare() error = %v, want the context's", err)
+		}
+		if s, ok := e.m.Stack("withouterrors"); ok {
+			t.Errorf("stack = %+v, want the change set and its stack deleted", s)
+		}
+		wantNoCallsAfter(t, e.f)
+	})
+	run(t, "an execution cancelled mid-flight counts as started", func(t *testing.T, e *env) {
+		// G.10-D4: the caller knows the change set was executed, so Cleanup leaves it alone.
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		cs, err := e.prepare(t, options{ctx: ctx})
+		if err != nil {
+			t.Fatal(err)
+		}
+		e.f.Handle("ExecuteChangeSet", func(c awsfake.Call) awsfake.Response {
+			cancel()
+			return e.m.Serve(c)
+		})
+		if _, err := cs.Execute(ctx); !errors.Is(err, context.Canceled) || !strings.Contains(err.Error(), "stopped waiting for stack withouterrors") {
+			t.Errorf("Execute() error = %v, want the context's, from the wait", err)
+		}
+		if err := cs.Cleanup(ctx); err != nil || len(e.calls("DeleteChangeSet")) != 0 {
+			t.Errorf("Cleanup() = %v, with %d calls to DeleteChangeSet; want nothing done for an executed change set", err, len(e.calls("DeleteChangeSet")))
+		}
+		wantNoCallsAfter(t, e.f)
+	})
+	run(t, "a cancellation while termination protection is set still executes the change set", func(t *testing.T, e *env) {
+		// G.10-D4: the protection and the execution are one unit, or a new stack's shell would be protected and Cleanup couldn't delete it.
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		stack := writeStack(t, "withouterrors", defaultStartTemplate, `, "terminationProtection": true`)
+		cs, err := e.prepare(t, options{ctx: ctx, stack: stack})
+		if err != nil {
+			t.Fatal(err)
+		}
+		e.f.Handle("UpdateTerminationProtection", func(c awsfake.Call) awsfake.Response {
+			cancel()
+			return e.m.Serve(c)
+		})
+		if _, err := cs.Execute(ctx); !errors.Is(err, context.Canceled) {
+			t.Errorf("Execute() error = %v, want the context's", err)
+		}
+		if n := len(e.calls("ExecuteChangeSet")); n != 1 {
+			t.Errorf("%d calls to ExecuteChangeSet, want the execution sent with the protection", n)
+		}
+	})
+	run(t, "a change set still being computed when cancelled is left, with a warning", func(t *testing.T, e *env) {
+		// G.10-D5: CloudFormation refuses to delete it, so it stays on the stack.
+		e.m.OverrideNextChangeSetStatus("CREATE_IN_PROGRESS", "", "UNAVAILABLE")
+		ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+		defer cancel()
+		if _, err := e.prepare(t, options{ctx: ctx}); !errors.Is(err, context.DeadlineExceeded) {
+			t.Errorf("prepare() error = %v, want the context's", err)
+		}
+		found := false
+		for _, m := range e.rec.Messages() {
+			if m.Level == iohost.LevelWarn && strings.Contains(m.Text, "so it is left on stack withouterrors; delete it, or it goes when a change set is next executed on the stack") {
+				found = true
+			}
+		}
+		if !found {
+			t.Errorf("messages = %+v, want the warning that the change set is left", e.rec.Messages())
+		}
+		wantNoCallsAfter(t, e.f)
+	})
+	run(t, "a failed stack's deletion in Lookup cancelled mid-flight is waited for no longer", func(t *testing.T, e *env) {
+		// G.10-D4: the deletion is sent whole, so the error is the wait's, naming the stack.
+		e.givenStackExists(func(s *awsfake.StackSetup) { s.Status = "ROLLBACK_COMPLETE" })
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		e.f.Handle("DeleteStack", func(c awsfake.Call) awsfake.Response {
+			cancel()
+			return e.m.Serve(c)
+		})
+		_, err := Lookup(ctx, e.cfn, e.io, "withouterrors", 0)
+		if !errors.Is(err, context.Canceled) || !strings.Contains(err.Error(), "stopped waiting for stack withouterrors") {
+			t.Errorf("Lookup() error = %v, want the context's, from the wait", err)
+		}
 	})
 	run(t, "a cancelled stack deletion in Lookup returns the context's error", func(t *testing.T, e *env) {
 		e.givenStackExists(func(s *awsfake.StackSetup) { s.Status = "DELETE_IN_PROGRESS" })
@@ -1089,6 +1215,34 @@ func TestCancellation(t *testing.T) {
 			t.Errorf("Lookup() error = %v, want the context's", err)
 		}
 	})
+}
+
+// cancelHost is a host that cancels a context when it is sent a message containing want, and with fail, fails that message and every later one with the context's error, as a host that honours its context does.
+type cancelHost struct {
+	iohost.Host
+	want   string
+	cancel context.CancelFunc
+	fail   bool
+}
+
+func (h *cancelHost) Notify(ctx context.Context, msg iohost.Message) error {
+	if strings.Contains(msg.Text, h.want) {
+		h.cancel()
+	}
+	if h.fail && ctx.Err() != nil {
+		return ctx.Err()
+	}
+	return h.Host.Notify(ctx, msg)
+}
+
+// wantNoCallsAfter fails the test if any call reaches the fake after the step returned, in a synctest bubble: a goroutine left polling or cleaning up would make one (G.10-D6).
+func wantNoCallsAfter(t *testing.T, f *awsfake.Server) {
+	t.Helper()
+	n := len(f.Calls())
+	time.Sleep(time.Hour)
+	if got := len(f.Calls()); got != n {
+		t.Errorf("%d calls after the step returned", got-n)
+	}
 }
 
 // fakeToolkit is a bootstrapped environment's staging bucket.

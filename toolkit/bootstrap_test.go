@@ -1,7 +1,9 @@
 package toolkit
 
 import (
+	"context"
 	"errors"
+	"fmt"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -123,6 +125,30 @@ func TestBootstrap(t *testing.T) {
 			}
 			if len(r.Environments) != 2 || r.Environments[0].Environment.Name != envs[0] || r.Environments[1].Environment.Name != envs[1] {
 				t.Errorf("Bootstrap() = %+v, want %v in order", r.Environments, envs)
+			}
+		})
+	})
+	t.Run("environments still queued when cancelled aren't started", func(t *testing.T) {
+		// G.10: with more environments than run at once, the rest wait for a slot, and once the context is done they don't start.
+		tk, rec, f := fakeToolkit(t)
+		m := awsfake.NewCloudFormation(f, awsfake.CloudFormationOptions{})
+		f.On("ListHookResults", awsfake.QueryResponse("ListHookResults", &cloudformation.ListHookResultsOutput{}))
+		var envs []string
+		for i := range bootstrapConcurrency + 5 {
+			envs = append(envs, fmt.Sprintf("aws://11111/region-%d", i))
+		}
+		synctest.Test(t, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			f.Handle("CreateChangeSet", func(c awsfake.Call) awsfake.Response {
+				cancel()
+				return m.Serve(c)
+			})
+			if _, err := tk.Bootstrap(ctx, mustEnvironments(t, envs...), withPolicies()); !errors.Is(err, context.Canceled) {
+				t.Errorf("Bootstrap() = %v, want it cancelled", err)
+			}
+			if n := len(messagesWithCode(rec.Messages(), iohost.ToolkitI9100.ID)); n > bootstrapConcurrency {
+				t.Errorf("%d environments started, want at most the %d running when the context was cancelled", n, bootstrapConcurrency)
 			}
 		})
 	})

@@ -184,7 +184,10 @@ func TestRollbackStackRequests(t *testing.T) {
 		if !errors.Is(err, context.Canceled) || errors.Is(err, cdkerr.ErrDeployment) {
 			t.Errorf("RollbackStack() = %#v, want the context's error, not a deployment error", err)
 		}
-		// The request was sent whole (G.10-D4), so the rollback runs on.
+		// The request was sent whole (G.10-D4), so the error is the wait's, and the rollback runs on.
+		if err == nil || !strings.Contains(err.Error(), "stopped waiting for stack boop") {
+			t.Errorf("RollbackStack() = %v, want the wait's error, since the request was sent", err)
+		}
 		time.Sleep(time.Second)
 		if got := e.stackStatus(t, "boop"); got != "UPDATE_ROLLBACK_COMPLETE" {
 			t.Errorf("stack status = %s, want UPDATE_ROLLBACK_COMPLETE", got)

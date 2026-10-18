@@ -191,3 +191,29 @@ func TestUnencodableValueIsAnError(t *testing.T) {
 		t.Errorf("value = %s", got["asdf"])
 	}
 }
+
+// A lookup cut short by cancellation stops the loop, rather than becoming a provider error, and the values found before it are returned (G.10).
+func TestCancelledLookup(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	var asked []string
+	p := providerFunc(func(ctx context.Context, q Query) (any, error) {
+		asked = append(asked, q.Key)
+		if q.Key == "b" {
+			cancel()
+			return nil, ctx.Err()
+		}
+		return "value of " + q.Key, nil
+	})
+	missing := []cloudassembly.MissingContext{{Key: "a", Provider: testProvider, Props: jsontext.Value(`{}`)}, {Key: "b", Provider: testProvider, Props: jsontext.Value(`{}`)}, {Key: "c", Provider: testProvider, Props: jsontext.Value(`{}`)}}
+	updates, err := ProvideValues(ctx, iohelper.New(&toolkittest.Recorder{}, iohost.ActionSynth), missing, Options{Providers: Registry{testProvider: p}})
+	if !errors.Is(err, context.Canceled) || !strings.Contains(err.Error(), "looking up context b") {
+		t.Errorf("ProvideValues() error = %v, want the context's, naming b", err)
+	}
+	if len(updates) != 1 || updates[0].Key != "a" {
+		t.Errorf("updates = %v, want only a's", updates)
+	}
+	if strings.Join(asked, ",") != "a,b" {
+		t.Errorf("asked for %v, want a and b, and nothing after the cancellation", asked)
+	}
+}
