@@ -64,6 +64,7 @@ var payloads = map[string]string{
 	"PublishAssetEvent":                  "PublishAssetEvent",
 	"DriftResultPayload":                 "DriftResultPayload",
 	"SingleStack":                        "SingleStack",
+	"AssetsPayload":                      "AssetsPayload",
 }
 
 // Entry is one code in upstream's registry.
