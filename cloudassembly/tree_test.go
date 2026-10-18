@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"testing"
 
@@ -157,8 +158,17 @@ func TestReadTree(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := ConstructLibraryVersion(tree); got != "2.271.0" {
-		t.Errorf("the fixture app's library version = %q, want the aws-cdk-go version it requires", got)
+	// Read from the fixture app's go.mod, so that a Dependabot bump regenerating the fixtures still passes.
+	mod, err := os.ReadFile(filepath.Join("..", "internal", "fixtures", "apps", "go.mod"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := regexp.MustCompile(`(?m)^\s*github\.com/aws/aws-cdk-go/awscdk/v2 v(\S+)`).FindSubmatch(mod)
+	if m == nil {
+		t.Fatal("the fixture app's go.mod doesn't require aws-cdk-go")
+	}
+	if got, want := ConstructLibraryVersion(tree), string(m[1]); got != want {
+		t.Errorf("the fixture app's library version = %q, want %q, the aws-cdk-go version it requires", got, want)
 	}
 
 	if tree, err := testAssembly(t, testStack{id: "Stack"}).ReadTree(); tree != nil || err != nil {
