@@ -26,6 +26,7 @@ type Toolkit struct {
 	aws              AWSOptions
 	failAt           validation.FailAt
 	toolkitStackName string
+	notices          *Notices // nil records nothing
 
 	mu       sync.Mutex
 	provider *awsauth.Provider // the AWS access, once an action has needed it
@@ -54,6 +55,11 @@ type Options struct {
 	// AssemblyFailureAt is the least severe finding in a cloud assembly's validation report, or among its stacks' annotations, that fails an action: upstream's assemblyFailureAt.
 	// The zero value means [SeverityError].
 	AssemblyFailureAt MinimumSeverity
+
+	// Notices, when set, records the bootstrap version of every environment whose version the toolkit checks, for notices about bootstrap versions: upstream's Notices.get() (M.7-D2).
+	// An outdated environment is recorded before its check fails.
+	// The actions that check bootstrap versions, deploy and rollback, record into it as they arrive (K.3).
+	Notices *Notices
 }
 
 // MinimumSeverity is the least severe finding that fails an action: upstream's MinimumSeverity.
@@ -119,6 +125,7 @@ func New(opts Options) (*Toolkit, error) {
 		aws:              opts.AWS,
 		failAt:           failAt,
 		toolkitStackName: opts.ToolkitStackName,
+		notices:          opts.Notices,
 	}, nil
 }
 

@@ -27,4 +27,7 @@ const (
 	ActionOrphan        Action = "orphan"
 	ActionFlags         Action = "flags"
 	ActionValidate      Action = "validate"
+
+	// ActionNotices is the action of the messages toolkit.Notices sends; upstream forces it onto its notices' messages, though it isn't one of upstream's toolkit actions.
+	ActionNotices Action = "notices"
 )

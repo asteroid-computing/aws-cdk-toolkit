@@ -54,4 +54,44 @@
 //   - the result's diagnoses keep the error that stopped a diagnosis, beside its message (M.9-D1).
 //
 // It fixes an upstream defect, as the owner approved: the bootstrap stack whose version a diagnosis reads, for its warning when DescribeEvents is denied, is the toolkit's [Options.ToolkitStackName], as upstream's deploy, rollback, bootstrap and destroy name it, and DiagnoseOptions has no name of its own, where upstream's diagnose ignores the toolkit's toolkitStackName and reads CDKToolkit unless each call repeats the name in its own option (M.9-D3, #101).
+//
+// # Notices
+//
+// [Notices] fetches the CDK notices, announcements of bugs and security issues that affect particular versions of the CDK, and shows the ones that affect the caller's app, as the CDK CLI does before and after its commands.
+// [NewNotices] makes one, [Notices.Refresh] fetches the notices, and [Notices.Filter] and [Notices.Display] pick and show the ones that apply.
+// Upstream's Notices is internal to toolkit-lib, and only its CLI uses it; it is public here, for a Go program that drives the toolkit to do what the CLI does (M.7-D1).
+// Upstream keeps one Notices for the whole process, into which every toolkit records the bootstrap versions it checks; here a toolkit records into the Notices passed as [Options.Notices], if any (M.7-D2).
+// The recording arrives with the actions that check bootstrap versions, deploy and rollback (K.3); until then, [Notices.AddBootstrappedEnvironment] records an environment.
+//
+// A notice names the components it affects and the node-semver ranges of their versions, and it matches when every component of one of its conjunctions matches one the app uses, as upstream's filter decides:
+//
+//   - the constructs in the tree.json of [NoticesOptions].AssemblyDirectory, by class, such as aws-cdk-lib.aws_s3.Bucket, or by module, as in aws-cdk-lib.;
+//   - "cli", at CLIVersion;
+//   - "node", at NodeVersion, when it is set;
+//   - "language:<Language>", when Language is set;
+//   - "bootstrap", once for each environment recorded, at its bootstrap version.
+//
+// A bootstrap version that isn't a number isn't recorded, where upstream records it as NaN, and its filter then warns "While filtering notices, could not coerce bootstrap version 'NaN' into semver" and skips it; the environment matches no bootstrap notice either way, and the owner approved leaving out the warning (M.7-D10, #99).
+//
+// The caller supplies what upstream reads from its process, because the library never reads process globals (M.7-D5):
+//
+//   - CLIVersion stands in for the CLI's own version, which upstream's caller supplies too (M.7-D3).
+//     The notices' cli ranges describe releases of the TypeScript CLI, and this module follows the TypeScript CLI 2.1143.0, the release cut from the commit it is ported from; a caller that wants the notices that release would see passes "2.1143.0".
+//     Empty matches no range, so no notice about the CLI matches.
+//   - NodeVersion stands in for process.version, the Node that upstream runs in; a Go program has none, though a Go CDK app synthesizes with one through jsii (M.7-D4).
+//     A leading "v", as node --version prints, is removed, as upstream removes it from process.version.
+//     Empty means no node component at all, so no notice about Node matches, where upstream always has one, at the version of the Node it runs in; the owner approved this divergence (M.7-D4, #99).
+//   - AssemblyDirectory stands in for cdk.out under the working directory; empty reads no tree.
+//   - CacheDirectory stands in for $CDK_HOME/cache or ~/.cdk/cache; empty caches nothing, so every Refresh asks the website.
+//   - Timeout stands in for CDK_NOTICES_TIMEOUT, and its default, 3 seconds, is upstream's outside its own integration tests.
+//   - HTTPClient stands in for Node's global agent, which the CLI replaces with its proxy agent; its default, [http.DefaultClient], honours HTTPS_PROXY and NO_PROXY.
+//
+// The cache directory holds the CDK CLI's two files, in its formats, so a caller that names ~/.cdk/cache shares them with the CLI:
+//
+//   - notices.json, {"expiration": <milliseconds since the epoch>, "notices": [...]}, keeps the notices for an hour, each as it was received; after a failed refresh it keeps no notices for a minute, in place of what it held, so that the next refresh in that minute doesn't ask again (M.7-D7);
+//   - connection.json, {"expiration": ..., "hasConnectivity": true}, keeps the answer to the check that the website can be reached, which comes before every fetch, for an hour, whether the answer was yes or no (M.7-D6).
+//     The check asks for URL's headers; upstream's always asks the official website, whatever its URL.
+//
+// A cancelled refresh changes neither file (M.7-D11).
+// Notices never fail an action: a refresh's error is the caller's to show or ignore, as the CLI ignores it.
 package toolkit
