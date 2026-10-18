@@ -1,6 +1,6 @@
 // Package toolkit synthesizes, diffs, deploys and destroys AWS CDK apps: a Go port of @aws-cdk/toolkit-lib.
 //
-// The package is being built: [Toolkit.Synth], [Toolkit.List], [Toolkit.Bootstrap], [Toolkit.Deploy], [Toolkit.Rollback], [Toolkit.Destroy], [Toolkit.Drift], [Toolkit.PublishAssets] and [Toolkit.Validate] are its first actions.
+// The package is being built: [Toolkit.Synth], [Toolkit.List], [Toolkit.Bootstrap], [Toolkit.Deploy], [Toolkit.Rollback], [Toolkit.Destroy], [Toolkit.Drift], [Toolkit.PublishAssets], [Toolkit.Validate] and [Toolkit.Orphan] are its first actions.
 // Its design, and how it maps upstream's TypeScript API into Go, are recorded in docs/getting-started/adr-0001-port-toolkit-lib-to-go.md.
 //
 // # Toolkit
@@ -204,4 +204,33 @@
 //   - a violation's template path is the stack's template file, where upstream's is "<stack name>.template.json", which names no file for a stack in a stage (M.10-D8).
 //
 // It departs from upstream where Go idiom differs: cancelling the context stops the action with an error and no result, after deleting the change set in progress, where upstream can't be cancelled, and a report cut short would conclude in a success it hasn't established (M.10-D6).
+//
+// # Orphan
+//
+// [Toolkit.Orphan] detaches the resources under construct paths from their stack without deleting them, as cdk orphan does, a feature upstream marks unstable, in up to three change-set deployments of the stack's deployed template: one that resolves the resources' attributes through temporary outputs, one that sets Retain on them and replaces every reference to them with its value, and one that removes them.
+// Nothing is removed until the second deployment has set Retain and succeeded, and no step starts once one has failed, as upstream orders them.
+// Each step is a change-set deployment as deploy makes one (M.5-D2), so a failed step rolls back, and its error carries the deployment's diagnosis.
+//
+// What a failure leaves, which upstream doesn't say:
+//
+//   - a failed step 1 or step 2 rolls the stack back to what it was before that step, which after step 1 holds at most step 1's temporary outputs, CdkOrphan<logical ID><attribute>, until the next deployment of the app removes them;
+//   - a failed step 3 leaves the resources in the stack, retained and decoupled; running the action again completes it, since its plan finds them, and step 1 finds nothing left to resolve;
+//   - a cancellation stops the action before the next step starts, with the stack as the last finished step left it.
+//
+// It fixes upstream defects, as the owner approved (#97):
+//
+//   - a stack whose creation failed, ROLLBACK_COMPLETE or ROLLBACK_FAILED, is refused after the plan, before CDK_TOOLKIT_I8810 and before anything changes, since there is nothing to orphan, where upstream's first step deletes it and creates it afresh from the deployed template, as every deployment does (M.5-D4);
+//   - each step sends the parameters the template it deploys declares, each keeping its deployed value, where upstream's are those the app's template declares, so a parameter only the deployed template declares takes its default, updating what reads it, and one only the app's declares makes the step fail (M.5-D3);
+//   - a resolved value written into an Fn::Sub string is written as it is, where upstream's is read as a JavaScript replacement pattern, so "$&", "$$", "$`" and "$'" in it are substituted (M.5-D5);
+//   - a construct path names the resource at the path itself as well as those below it, and paths that overlap list each resource once, where upstream's names only those below it, so an L1 construct's path matches nothing, and lists a resource once for each path (M.5-D6).
+//
+// It departs from upstream where Go idiom differs, or where an approved rule applies:
+//
+//   - the result names the stack, the resources orphaned and the mapping an import of them needs, where upstream's returns nothing and writes the mapping into its final message only (M.5-D1);
+//   - it runs for every caller, where upstream refuses it unless the toolkit enables the unstable feature orphan, since this toolkit has no list of unstable features (K.1-D6);
+//   - the toolkit stack name option names the bootstrap stack the steps read, falling back to the toolkit's, where upstream passes it to deployStack, which never reads it, so that upstream's steps always read the toolkit's (M.5-D1);
+//   - the role option is documented as CloudFormation's execution role, which is what upstream passes it as, where upstream documents it as a role to assume (M.5-D7);
+//   - a step's error is "orphan step <n>: " and its cause, which errors.As finds, such as the deployment's error and its diagnosis (M.5-D9);
+//   - cancelling the context stops the action between steps, and once step 3 has finished the result is returned beside the error, where upstream can't be cancelled (M.5-D9);
+//   - an attribute named by anything but a string, such as Fn::GetAtt's dynamic form, isn't resolved.
 package toolkit

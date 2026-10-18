@@ -1496,3 +1496,267 @@ func TestHandle(t *testing.T) {
 		})
 	})
 }
+
+// listResources returns every page of the stack's resources, as logical ID to physical ID, and their logical IDs in order.
+func listResources(t *testing.T, cfn *cloudformation.Client, name string) (map[string]string, []string) {
+	t.Helper()
+	ids := map[string]string{}
+	var order []string
+	p := cloudformation.NewListStackResourcesPaginator(cfn, &cloudformation.ListStackResourcesInput{StackName: aws.String(name)})
+	for p.HasMorePages() {
+		page, err := p.NextPage(t.Context())
+		if err != nil {
+			t.Fatalf("ListStackResources: %v", err)
+		}
+		for _, r := range page.StackResourceSummaries {
+			if r.ResourceStatus != types.ResourceStatusCreateComplete || r.LastUpdatedTimestamp == nil || aws.ToString(r.ResourceType) == "" {
+				t.Errorf("resource summary %+v, want a type, CREATE_COMPLETE and a timestamp", r)
+			}
+			ids[aws.ToString(r.LogicalResourceId)] = aws.ToString(r.PhysicalResourceId)
+			order = append(order, aws.ToString(r.LogicalResourceId))
+		}
+	}
+	return ids, order
+}
+
+// deployBody executes a change set of the stack named name, which exists, with body, and lets it finish.
+func deployBody(t *testing.T, cfn *cloudformation.Client, name, body string) {
+	t.Helper()
+	createChangeSet(t, cfn, &cloudformation.CreateChangeSetInput{StackName: aws.String(name), ChangeSetName: aws.String("CS"), TemplateBody: aws.String(body)})
+	flush()
+	executeChangeSet(t, cfn, &cloudformation.ExecuteChangeSetInput{StackName: aws.String(name), ChangeSetName: aws.String("CS")})
+	flush()
+}
+
+// stackOutputs returns the stack's outputs, as key to value.
+func stackOutputs(t *testing.T, cfn *cloudformation.Client, name string) map[string]string {
+	t.Helper()
+	out := map[string]string{}
+	for _, o := range describeStack(t, cfn, name).Outputs {
+		out[aws.ToString(o.OutputKey)] = aws.ToString(o.OutputValue)
+	}
+	return out
+}
+
+// Tests of the physical IDs, outputs and retained resources the model adds for orphaning (M.5-D10).
+func TestResourcesOutputsAndRetention(t *testing.T) {
+	t.Run("a created stack's resources have physical IDs, every page of them", func(t *testing.T) {
+		runWith(t, awsfake.CloudFormationOptions{PageSize: 1}, func(t *testing.T, m *awsfake.CloudFormation, cfn *cloudformation.Client) {
+			createStack(t, cfn, "S", templateWithTwoResources)
+			ids, order := listResources(t, cfn, "S")
+			if !slices.Equal(order, []string{"First", "Second"}) || !strings.HasPrefix(ids["First"], "s-first-") || !strings.HasPrefix(ids["Second"], "s-second-") || ids["First"] == ids["Second"] {
+				t.Errorf("resources %v in order %q, want First and Second with distinct physical IDs", ids, order)
+			}
+			if st, _ := m.Stack("S"); st.PhysicalIDs["First"] != ids["First"] {
+				t.Errorf("the model's physical IDs %v, want those listed, %v", st.PhysicalIDs, ids)
+			}
+		})
+	})
+	t.Run("setup keeps the physical IDs given and gives the others theirs", func(t *testing.T) {
+		run(t, func(t *testing.T, m *awsfake.CloudFormation, cfn *cloudformation.Client) {
+			given := map[string]string{"First": "my-first"}
+			m.CreateStackSync(awsfake.StackSetup{Name: "S", TemplateBody: templateWithTwoResources, PhysicalIDs: given})
+			given["First"] = "changed"
+			ids, _ := listResources(t, cfn, "S")
+			if ids["First"] != "my-first" || !strings.HasPrefix(ids["Second"], "s-second-") {
+				t.Errorf("resources %v, want First's given ID and one for Second", ids)
+			}
+			st, _ := m.Stack("S")
+			st.PhysicalIDs["First"] = "edited"
+			if again, _ := m.Stack("S"); again.PhysicalIDs["First"] != "my-first" {
+				t.Errorf("Stack's copy shares the model's physical IDs")
+			}
+		})
+	})
+	t.Run("an update keeps the physical IDs of the resources it keeps and forgets the others", func(t *testing.T) {
+		run(t, func(t *testing.T, m *awsfake.CloudFormation, cfn *cloudformation.Client) {
+			createStack(t, cfn, "S", templateWithTwoResources)
+			before, _ := listResources(t, cfn, "S")
+			deployBody(t, cfn, "S", `{"Resources":{"First":{"Type":"Test::Fake::Resource"},"Third":{"Type":"Test::Fake::Resource"}}}`)
+			after, order := listResources(t, cfn, "S")
+			if !slices.Equal(order, []string{"First", "Third"}) || after["First"] != before["First"] || !strings.HasPrefix(after["Third"], "s-third-") {
+				t.Errorf("resources %v after the update, want First's %s kept and Third given one", after, before["First"])
+			}
+			if st, _ := m.Stack("S"); len(st.PhysicalIDs) != 2 {
+				t.Errorf("physical IDs %v, want Second's forgotten", st.PhysicalIDs)
+			}
+			if r := m.RetainedResources(); len(r) != 0 {
+				t.Errorf("retained %+v, want none: Second wasn't retained", r)
+			}
+		})
+	})
+	t.Run("a creation that failed without rollback holds the resources it created, with their physical IDs", func(t *testing.T) {
+		run(t, func(t *testing.T, m *awsfake.CloudFormation, cfn *cloudformation.Client) {
+			if _, err := cfn.CreateStack(t.Context(), &cloudformation.CreateStackInput{StackName: aws.String("S"), TemplateBody: aws.String(templateWithFailingResource), DisableRollback: aws.Bool(true)}); err != nil {
+				t.Fatal(err)
+			}
+			flush()
+			wantStatus(t, cfn, "S", types.StackStatusCreateFailed)
+			if ids, order := listResources(t, cfn, "S"); !slices.Equal(order, []string{"Good"}) || !strings.HasPrefix(ids["Good"], "s-good-") {
+				t.Errorf("resources %v, want Good with its physical ID", ids)
+			}
+		})
+	})
+	t.Run("a stack created again under its name gets new physical IDs", func(t *testing.T) {
+		run(t, func(t *testing.T, m *awsfake.CloudFormation, cfn *cloudformation.Client) {
+			createStack(t, cfn, "S", templateWithResource)
+			first, _ := listResources(t, cfn, "S")
+			deleteStack(t, cfn, "S")
+			flush()
+			createStack(t, cfn, "S", templateWithResource)
+			if second, _ := listResources(t, cfn, "S"); second["Res"] == first["Res"] {
+				t.Errorf("the new stack's resource has the deleted one's physical ID, %s", first["Res"])
+			}
+		})
+	})
+	t.Run("a stack that doesn't exist has no resources to list", func(t *testing.T) {
+		run(t, func(t *testing.T, m *awsfake.CloudFormation, cfn *cloudformation.Client) {
+			_, err := cfn.ListStackResources(t.Context(), &cloudformation.ListStackResourcesInput{StackName: aws.String("S")})
+			wantAPIError(t, err, "ValidationError", "Stack with id S does not exist")
+		})
+	})
+	t.Run("a stack whose creation rolled back holds no resources", func(t *testing.T) {
+		run(t, func(t *testing.T, m *awsfake.CloudFormation, cfn *cloudformation.Client) {
+			m.CreateStackSync(awsfake.StackSetup{Name: "S", Status: "ROLLBACK_COMPLETE", TemplateBody: templateWithResource})
+			if ids, _ := listResources(t, cfn, "S"); len(ids) != 0 {
+				t.Errorf("resources %v, want none", ids)
+			}
+		})
+	})
+	t.Run("a deployment resolves the outputs of its template", func(t *testing.T) {
+		run(t, func(t *testing.T, m *awsfake.CloudFormation, cfn *cloudformation.Client) {
+			m.CreateStackSync(awsfake.StackSetup{Name: "S", TemplateBody: templateWithResource, PhysicalIDs: map[string]string{"Res": "res-1"}, Parameters: []types.Parameter{{ParameterKey: aws.String("P"), ParameterValue: aws.String("pv")}}})
+			deployBody(t, cfn, "S", `{"Parameters":{"P":{"Type":"String"}},"Resources":{"Res":{"Type":"Test::Fake::Resource"}},"Outputs":{
+				"Lit":{"Value":"literal","Description":"a literal"},
+				"Ref":{"Value":{"Ref":"Res"}},
+				"Param":{"Value":{"Ref":"P"}},
+				"Att":{"Value":{"Fn::GetAtt":["Res","Arn"]}},
+				"Other":{"Value":{"Fn::Join":["-",["a","b"]]}},
+				"Unknown":{"Value":{"Ref":"AWS::Region"}},
+				"Two":{"Value":{"Ref":"Res","Extra":1}},
+				"OddAtt":{"Value":{"Fn::GetAtt":["Missing","Arn"]}}}}`)
+			want := map[string]string{"Lit": "literal", "Ref": "res-1", "Param": "pv", "Att": "res-1.Arn", "Other": `{"Fn::Join":["-",["a","b"]]}`, "Unknown": `{"Ref":"AWS::Region"}`, "Two": `{"Ref":"Res","Extra":1}`, "OddAtt": `{"Fn::GetAtt":["Missing","Arn"]}`}
+			if got := stackOutputs(t, cfn, "S"); !reflect.DeepEqual(got, want) {
+				t.Errorf("outputs = %v, want %v", got, want)
+			}
+			if d := describeStack(t, cfn, "S").Outputs[0]; aws.ToString(d.OutputKey) != "Lit" || aws.ToString(d.Description) != "a literal" {
+				t.Errorf("first output %+v, want Lit with its description", d)
+			}
+		})
+	})
+	t.Run("a created stack and an updated one resolve their outputs", func(t *testing.T) {
+		run(t, func(t *testing.T, m *awsfake.CloudFormation, cfn *cloudformation.Client) {
+			createStack(t, cfn, "S", `{"Resources":{"Res":{"Type":"Test::Fake::Resource"}},"Outputs":{"O":{"Value":{"Ref":"Res"}}}}`)
+			ids, _ := listResources(t, cfn, "S")
+			if got := stackOutputs(t, cfn, "S"); got["O"] != ids["Res"] {
+				t.Errorf("outputs after CreateStack = %v, want O = %s", got, ids["Res"])
+			}
+			if _, err := cfn.UpdateStack(t.Context(), &cloudformation.UpdateStackInput{StackName: aws.String("S"), TemplateBody: aws.String(`{"Resources":{"Res":{"Type":"Test::Fake::Resource"}},"Outputs":{"O":{"Value":"x"}}}`)}); err != nil {
+				t.Fatal(err)
+			}
+			flush()
+			if got := stackOutputs(t, cfn, "S"); got["O"] != "x" {
+				t.Errorf("outputs after UpdateStack = %v, want O = x", got)
+			}
+		})
+	})
+	t.Run("outputs set up stay unless a template has outputs, and go with the template's", func(t *testing.T) {
+		run(t, func(t *testing.T, m *awsfake.CloudFormation, cfn *cloudformation.Client) {
+			m.CreateStackSync(awsfake.StackSetup{Name: "S", TemplateBody: templateWithResource, Outputs: []types.Output{{OutputKey: aws.String("Set"), OutputValue: aws.String("up")}}})
+			deployBody(t, cfn, "S", templateWithTwoResources)
+			if got := stackOutputs(t, cfn, "S"); got["Set"] != "up" || len(got) != 1 {
+				t.Errorf("outputs = %v, want those set up", got)
+			}
+			deployBody(t, cfn, "S", `{"Resources":{"First":{"Type":"Test::Fake::Resource"}},"Outputs":{"O":{"Value":"v"}}}`)
+			if got := stackOutputs(t, cfn, "S"); got["O"] != "v" || len(got) != 1 {
+				t.Errorf("outputs = %v, want the template's", got)
+			}
+			deployBody(t, cfn, "S", templateWithResource)
+			if got := stackOutputs(t, cfn, "S"); len(got) != 0 {
+				t.Errorf("outputs = %v, want none once the template has none", got)
+			}
+		})
+	})
+	t.Run("a failed update changes no physical IDs or outputs and retains nothing", func(t *testing.T) {
+		run(t, func(t *testing.T, m *awsfake.CloudFormation, cfn *cloudformation.Client) {
+			createStack(t, cfn, "S", `{"Resources":{"Keep":{"Type":"Test::Fake::Resource","DeletionPolicy":"Retain"}},"Outputs":{"O":{"Value":"before"}}}`)
+			before, _ := listResources(t, cfn, "S")
+			deployBody(t, cfn, "S", `{"Resources":{"New":{"Type":"Test::Fake::Resource","Properties":{"Fail":true}}},"Outputs":{"O":{"Value":"after"}}}`)
+			flush()
+			wantStatus(t, cfn, "S", types.StackStatusUpdateRollbackComplete)
+			if after, _ := listResources(t, cfn, "S"); !reflect.DeepEqual(after, before) {
+				t.Errorf("resources %v after a failed update, want %v", after, before)
+			}
+			if got := stackOutputs(t, cfn, "S"); got["O"] != "before" {
+				t.Errorf("outputs = %v, want those from before", got)
+			}
+			if r := m.RetainedResources(); len(r) != 0 {
+				t.Errorf("retained %+v, want none", r)
+			}
+		})
+	})
+	t.Run("an update that leaves out a resource with DeletionPolicy Retain retains it", func(t *testing.T) {
+		run(t, func(t *testing.T, m *awsfake.CloudFormation, cfn *cloudformation.Client) {
+			createStack(t, cfn, "S", `{"Resources":{"Kept":{"Type":"AWS::S3::Bucket","DeletionPolicy":"Retain"},"Gone":{"Type":"Test::Fake::Resource","DeletionPolicy":"Delete"},"Stay":{"Type":"Test::Fake::Resource"}}}`)
+			ids, _ := listResources(t, cfn, "S")
+			if _, err := cfn.UpdateStack(t.Context(), &cloudformation.UpdateStackInput{StackName: aws.String("S"), TemplateBody: aws.String(`{"Resources":{"Stay":{"Type":"Test::Fake::Resource"}}}`)}); err != nil {
+				t.Fatal(err)
+			}
+			flush()
+			want := []awsfake.RetainedResource{{StackName: "S", StackID: stackID(t, cfn, "S"), LogicalID: "Kept", Type: "AWS::S3::Bucket", PhysicalID: ids["Kept"]}}
+			if got := m.RetainedResources(); !reflect.DeepEqual(got, want) {
+				t.Errorf("retained %+v, want %+v", got, want)
+			}
+			if got, _ := listResources(t, cfn, "S"); len(got) != 1 {
+				t.Errorf("resources %v, want Stay alone", got)
+			}
+		})
+	})
+	t.Run("deleting a stack skips and retains its resources with DeletionPolicy Retain", func(t *testing.T) {
+		run(t, func(t *testing.T, m *awsfake.CloudFormation, cfn *cloudformation.Client) {
+			createStack(t, cfn, "S", `{"Resources":{"Kept":{"Type":"AWS::S3::Bucket","DeletionPolicy":"Retain"},"Gone":{"Type":"Test::Fake::Resource"}}}`)
+			ids, _ := listResources(t, cfn, "S")
+			id := stackID(t, cfn, "S")
+			deleteStack(t, cfn, "S")
+			flush()
+			wantStatus(t, cfn, id, types.StackStatusDeleteComplete)
+			want := []awsfake.RetainedResource{{StackName: "S", StackID: id, LogicalID: "Kept", Type: "AWS::S3::Bucket", PhysicalID: ids["Kept"]}}
+			if got := m.RetainedResources(); !reflect.DeepEqual(got, want) {
+				t.Errorf("retained %+v, want %+v", got, want)
+			}
+			var statuses []string
+			for _, e := range stackEvents(t, cfn, &cloudformation.DescribeStackEventsInput{StackName: aws.String(id)}).StackEvents {
+				if aws.ToString(e.LogicalResourceId) == "Kept" {
+					statuses = append(statuses, string(e.ResourceStatus))
+				}
+			}
+			if !slices.Contains(statuses, "DELETE_SKIPPED") || slices.Contains(statuses, "DELETE_COMPLETE") {
+				t.Errorf("Kept's events %q, want DELETE_SKIPPED and no deletion", statuses)
+			}
+			m.Reset(awsfake.CloudFormationOptions{})
+			if got := m.RetainedResources(); len(got) != 0 {
+				t.Errorf("retained %+v after Reset, want none", got)
+			}
+		})
+	})
+	t.Run("the template summary has the import identifiers of the types the model knows", func(t *testing.T) {
+		run(t, func(t *testing.T, m *awsfake.CloudFormation, cfn *cloudformation.Client) {
+			out, err := cfn.GetTemplateSummary(t.Context(), &cloudformation.GetTemplateSummaryInput{TemplateBody: aws.String(`{"Resources":{"B1":{"Type":"AWS::S3::Bucket"},"X":{"Type":"Test::Fake::Resource"},"P":{"Type":"AWS::IAM::RolePolicy"},"B2":{"Type":"AWS::S3::Bucket"}}}`)})
+			if err != nil {
+				t.Fatal(err)
+			}
+			want := []types.ResourceIdentifierSummary{
+				{ResourceType: aws.String("AWS::S3::Bucket"), LogicalResourceIds: []string{"B1", "B2"}, ResourceIdentifiers: []string{"BucketName"}},
+				{ResourceType: aws.String("AWS::IAM::RolePolicy"), LogicalResourceIds: []string{"P"}, ResourceIdentifiers: []string{"PolicyName", "RoleName"}},
+			}
+			if len(out.ResourceIdentifierSummaries) != len(want) {
+				t.Fatalf("summaries %+v, want %+v", out.ResourceIdentifierSummaries, want)
+			}
+			for i, s := range out.ResourceIdentifierSummaries {
+				if aws.ToString(s.ResourceType) != aws.ToString(want[i].ResourceType) || !slices.Equal(s.LogicalResourceIds, want[i].LogicalResourceIds) || !slices.Equal(s.ResourceIdentifiers, want[i].ResourceIdentifiers) {
+					t.Errorf("summary %d = %+v, want %+v", i, s, want[i])
+				}
+			}
+		})
+	})
+}
