@@ -25,11 +25,12 @@ const fixturesDir = "internal/fixtures/testdata"
 
 // upstreamCmd groups the commands that work with the pinned upstream commit.
 type upstreamCmd struct {
-	Fixtures upstreamFixturesCmd `cmd:"" help:"Replace internal/fixtures/testdata with toolkit-lib's fixtures at the pinned commit."`
-	Codes    upstreamCodesCmd    `cmd:"" help:"Refresh the copy of toolkit-lib's message registry at the pinned commit and regenerate the message codes and span definitions from it."`
-	Schema   upstreamSchemaCmd   `cmd:"" help:"Refresh the copy of the cloud assembly JSON Schemas at the pinned commit, which package cloudassembly's tests check its types against."`
-	Spec     upstreamSpecCmd     `cmd:"" help:"Regenerate internal/spec's resource table from the @aws-cdk/aws-service-spec version yarn.lock resolves at the pinned commit."`
-	Report   upstreamReportCmd   `cmd:"" help:"Compare each toolkit-lib release since the pin with the one before it, and print the issue it would open for each; --open-issues opens them. Never moves the pin."`
+	Fixtures  upstreamFixturesCmd  `cmd:"" help:"Replace internal/fixtures/testdata with toolkit-lib's fixtures at the pinned commit."`
+	Codes     upstreamCodesCmd     `cmd:"" help:"Refresh the copy of toolkit-lib's message registry at the pinned commit and regenerate the message codes and span definitions from it."`
+	Schema    upstreamSchemaCmd    `cmd:"" help:"Refresh the copy of the cloud assembly JSON Schemas at the pinned commit, which package cloudassembly's tests check its types against."`
+	Spec      upstreamSpecCmd      `cmd:"" help:"Regenerate internal/spec's resource table from the @aws-cdk/aws-service-spec version yarn.lock resolves at the pinned commit."`
+	Report    upstreamReportCmd    `cmd:"" help:"Compare each toolkit-lib release since the pin with the one before it, and print the issue it would open for each; --open-issues opens them. Never moves the pin."`
+	Bootstrap upstreamBootstrapCmd `cmd:"" help:"Refresh the copy of the bootstrap template at the pinned commit, which package bootstrap embeds."`
 }
 
 // upstreamReportCmd reports upstream's toolkit-lib releases, one issue per release; package report records its design (L.7, #105).
@@ -255,4 +256,33 @@ func get(ctx context.Context, u string) ([]byte, error) {
 		return nil, fmt.Errorf("GET %s: %s", u, resp.Status)
 	}
 	return io.ReadAll(resp.Body)
+}
+
+// bootstrapTemplate is where the copy of the bootstrap template lives, relative to the repository root, and bootstrapTemplateUpstream where it comes from in the upstream repository.
+const (
+	bootstrapTemplate         = "internal/bootstrap/bootstrap-template.yaml"
+	bootstrapTemplateUpstream = "packages/aws-cdk/lib/api/bootstrap/bootstrap-template.yaml"
+)
+
+// upstreamBootstrapCmd refreshes the copy of the bootstrap template from the pinned upstream commit (E.2-D1).
+// The copy is byte for byte upstream's, and never edited by hand.
+type upstreamBootstrapCmd struct{}
+
+func (c *upstreamBootstrapCmd) Run(ctx context.Context, r *repo) error {
+	fmt.Fprintf(os.Stderr, "==> downloading %s\n", upstream.TarballURL())
+	body, err := upstream.Download(ctx, http.DefaultClient)
+	if err != nil {
+		return err
+	}
+	defer body.Close()
+
+	src, err := upstream.ReadFile(body, bootstrapTemplateUpstream)
+	if err != nil {
+		return err
+	}
+	if err := os.WriteFile(filepath.Join(r.root, filepath.FromSlash(bootstrapTemplate)), src, 0o644); err != nil {
+		return err
+	}
+	fmt.Fprintf(os.Stderr, "walle: wrote %s from %s@%s\n", bootstrapTemplate, upstream.Repository, upstream.Commit[:12])
+	return nil
 }

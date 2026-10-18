@@ -59,6 +59,21 @@ type ErrorPayload struct {
 	Err error
 }
 
+// BootstrapEnvironmentProgress is the payload of the message that starts bootstrapping one environment (CDK_TOOLKIT_I9100).
+type BootstrapEnvironmentProgress struct {
+	// Total is the number of environments being bootstrapped, and Current this one's place among them, from 1.
+	Total   int
+	Current int
+
+	// Environment is the environment being bootstrapped.
+	Environment cloudassembly.Environment
+}
+
+// EnvironmentPayload is the payload of a message about one environment, such as the result of bootstrapping it (CDK_TOOLKIT_I9900).
+type EnvironmentPayload struct {
+	Environment cloudassembly.Environment
+}
+
 // StackMonitoringControlEvent is the payload of the messages that start and stop the monitoring of one stack's deployment events (CDK_TOOLKIT_I5501 and CDK_TOOLKIT_I5503).
 type StackMonitoringControlEvent struct {
 	// Deployment identifies the deployment being monitored.
