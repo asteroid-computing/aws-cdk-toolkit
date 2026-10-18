@@ -35,22 +35,27 @@ type publishEnv struct {
 func newPublishEnv(t *testing.T) *publishEnv {
 	t.Helper()
 	e := &publishEnv{destroyEnv: newDestroyEnv(t)}
+	e.withStaging()
+	e.f.On("GetParameter", `{"Parameter":{"Name":"/cdk-bootstrap/hnb659fds/version","Value":"23"}}`)
+	return e
+}
+
+// withStaging adds the file-publishing roles of the environments the fixtures resolve to, and the deploy roles of two of them, and a staging bucket the publisher owns, with no default encryption and no objects.
+func (e *destroyEnv) withStaging() {
 	e.f.RegisterRole("11111", "arn:aws:iam::11111:role/cdk-hnb659fds-file-publishing-role-11111-eu-west-3")
 	for _, region := range []string{"us-east-1", "us-east-2"} {
 		for _, role := range []string{"deploy-role", "file-publishing-role"} {
 			e.f.RegisterRole("123456789012", "arn:aws:iam::123456789012:role/cdk-hnb659fds-"+role+"-123456789012-"+region, "11111")
 		}
 	}
-	e.f.On("GetParameter", `{"Parameter":{"Name":"/cdk-bootstrap/hnb659fds/version","Value":"23"}}`)
 	e.f.On("GetBucketLocation", "<LocationConstraint/>")
 	e.f.OnError("GetBucketEncryption", http.StatusNotFound, awsfake.S3Error("ServerSideEncryptionConfigurationNotFoundError", "none"))
 	e.f.On("ListObjectsV2", awsfake.ListObjectsV2Response())
 	e.f.On("PutObject", "")
-	return e
 }
 
 // published makes every object the publisher looks for present, as ListObjectsV2 lists the key it is given as its prefix.
-func (e *publishEnv) published() {
+func (e *destroyEnv) published() {
 	e.f.On("ListObjectsV2")
 	size := int64(100)
 	e.f.Handle("ListObjectsV2", func(c awsfake.Call) awsfake.Response {
@@ -70,7 +75,7 @@ func (e *publishEnv) publish(t *testing.T, src func(t *testing.T) Source, opts P
 }
 
 // uploaded returns the object keys PutObject was called for, sorted.
-func (e *publishEnv) uploaded() []string {
+func (e *destroyEnv) uploaded() []string {
 	var out []string
 	for _, c := range e.f.CallsTo("PutObject") {
 		out = append(out, c.Params.Get("Key"))

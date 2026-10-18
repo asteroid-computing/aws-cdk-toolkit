@@ -14,7 +14,7 @@ import (
 	"github.com/asteroid-computing/aws-cdk-toolkit/cmd/walle/internal/upstream"
 )
 
-// compareImagesCmd checks the toolkit's container image publishing against a real account, beside the CLI's: H.3's interoperability check (H.3-D10), which stands in for "Image-asset stack deploys" until K.3's sandbox suite deploys with assets.
+// compareImagesCmd checks the toolkit's container image publishing against a real account, beside the CLI's: H.3's interoperability check (H.3-D10); "Image-asset stack deploys" is compare deploy's step (K.7).
 //
 // It writes an assembly with one stack, walle-compare-images-<random>, which is never deployed, holding one container image asset built from a Dockerfile, FROM scratch with one file copied in, published to the default bootstrap's container assets repository with its image publishing role.
 // The toolkit publishes the image, and the CLI's cdk publish-assets must then find it published and push nothing, so that the image's push time in ECR is unchanged.

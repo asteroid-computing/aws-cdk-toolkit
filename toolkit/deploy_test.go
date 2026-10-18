@@ -26,9 +26,9 @@ import (
 )
 
 // The tests of upstream's actions/deploy.test.ts that need no asset publishing, and the facade tests of api/deployments/cloudformation-deployments.test.ts that K.3 lists, against L.1's CloudFormation and STS models rather than mocks of Deployments, then tests of K.3's decisions and of the rules G.6, G.10 and G.11 left to the action.
-// Every stack in the fixture corpus publishes its own template as an asset, which the toolkit can't publish yet (K.3-D2), so the tests deploy the fixtures with their template assets stripped, as a synthesizer that passes templates inline would write them, or assemblies written by hand.
+// Every stack in the fixture corpus publishes its own template as an asset, so these tests mostly deploy the fixtures with their template assets stripped, as a synthesizer that passes templates inline would write them, or assemblies written by hand, so that they are about the deployment alone; deployassets_test.go tests the deployments that publish (K.7).
 
-// deployEnv is newDestroyEnv's toolkit and models, with the bootstrap version parameter at 23, which deploying the fixtures and rolling back need.
+// deployEnv is newDestroyEnv's toolkit and models, with the bootstrap version parameter at 23, which deploying the fixtures and rolling back need, and the staging bucket of withStaging.
 type deployEnv struct {
 	*destroyEnv
 	from int // the calls before this index are left out of calls
@@ -37,6 +37,7 @@ type deployEnv struct {
 func newDeployEnv(t *testing.T) *deployEnv {
 	t.Helper()
 	e := &deployEnv{destroyEnv: newDestroyEnv(t)}
+	e.withStaging()
 	e.f.On("GetParameter", `{"Parameter":{"Name":"/cdk-bootstrap/hnb659fds/version","Value":"23"}}`)
 	return e
 }
@@ -722,30 +723,7 @@ func TestDeployFacadeUpstream(t *testing.T) {
 
 // Tests of K.3's decisions, and of the rules G.6, G.10 and G.11 left to the deploy action.
 func TestDeployDecisions(t *testing.T) {
-	t.Run("a stack with assets is refused before anything is called (K.3-D2)", func(t *testing.T) {
-		e := newDeployEnv(t)
-		_, err := e.deploy(t, fixture("two-empty-stacks"), DeployOptions{})
-		ce, ok := errors.AsType[*cdkerr.Error](err)
-		if !ok || ce.Kind != cdkerr.KindToolkit || ce.Code != "" || !strings.Contains(ce.Msg, "Stack1 (Stack1 Template); Stack2 (Stack2 Template)") || !strings.Contains(ce.Msg, "ExecuteChangeSetDeployment") {
-			t.Errorf("Deploy() = %v, want the refusal naming the stacks and their assets", err)
-		}
-		if calls := e.f.Calls(); len(calls) != 0 {
-			t.Errorf("calls %+v, want none", calls)
-		}
-	})
-	t.Run("a template too large to pass directly is refused before its change set is created (K.3-D2)", func(t *testing.T) {
-		e := newDeployEnv(t)
-		dir := writeAssembly(t, handStack{id: "Large", resources: map[string]any{"Handle": map[string]any{"Type": "AWS::CloudFormation::WaitConditionHandle", "Metadata": map[string]any{"Padding": strings.Repeat("x", 60*1024)}}}})
-		_, err := e.deploy(t, inDir(dir), DeployOptions{})
-		ce, ok := errors.AsType[*cdkerr.Error](err)
-		if !ok || ce.Kind != cdkerr.KindToolkit || !strings.Contains(ce.Msg, "too large") {
-			t.Errorf("Deploy() = %v, want the refusal", err)
-		}
-		if got := e.calls("CreateChangeSet", "CreateStack"); len(got) != 0 {
-			t.Errorf("calls %v, want nothing created", got)
-		}
-	})
-	t.Run("an existing change set is executed, with its stack's assets taken as published (K.3-D2)", func(t *testing.T) {
+	t.Run("an existing change set is executed, with its stack's assets taken as published, though they are checked, as upstream's are", func(t *testing.T) {
 		e := newDeployEnv(t)
 		e.m.CreateStackSync(awsfake.StackSetup{Name: "Stack1", Status: "ROLLBACK_COMPLETE", TemplateBody: `{"Resources": {"Old": {"Type": "Test::Resource::Type"}}}`})
 		e.m.CreateChangeSetSync(awsfake.ChangeSetSetup{StackName: "Stack1", Name: "prepared", TemplateBody: `{"Resources": {"New": {"Type": "Test::Resource::Type"}}}`})
@@ -756,6 +734,13 @@ func TestDeployDecisions(t *testing.T) {
 		// No failed creation deleted, no skip check, which reads the template, and no change set prepared.
 		if got := e.calls("DeleteStack", "GetTemplate", "CreateChangeSet", "ExecuteChangeSet"); !slices.Equal(got, []string{"ExecuteChangeSet"}) {
 			t.Errorf("calls %v, want only the execution", got)
+		}
+		// The template asset is checked, and, though missing, neither built nor published.
+		if got := e.calls("ListObjectsV2", "PutObject"); !slices.Equal(got, []string{"ListObjectsV2"}) {
+			t.Errorf("calls %v, want the template asset checked only", got)
+		}
+		if n := len(e.rec.WithCode(iohost.ToolkitI5210.ID)) + len(e.rec.WithCode(iohost.ToolkitI5220.ID)); n != 0 {
+			t.Errorf("%d asset spans, want none", n)
 		}
 		if len(res.Stacks) != 1 {
 			t.Errorf("result %+v, want the stack", res)
