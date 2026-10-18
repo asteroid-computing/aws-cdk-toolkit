@@ -1,6 +1,6 @@
 // Package toolkit synthesizes, diffs, deploys and destroys AWS CDK apps: a Go port of @aws-cdk/toolkit-lib.
 //
-// The package is being built: [Toolkit.Synth], [Toolkit.List] and [Toolkit.Bootstrap] are its first actions.
+// The package is being built: [Toolkit.Synth], [Toolkit.List], [Toolkit.Bootstrap] and [Toolkit.Destroy] are its first actions.
 // Its design, and how it maps upstream's TypeScript API into Go, are recorded in docs/getting-started/adr-0001-port-toolkit-lib-to-go.md.
 //
 // # Toolkit
@@ -121,4 +121,15 @@
 //   - the results are in the order the environments were given, where upstream's are in the order they finished;
 //   - a failure doesn't leave the other environments running unwatched: the action waits for every environment it started, and starts none still queued once its context is done, where upstream's returns at the first failure while the others carry on (G.10-D3);
 //   - a legacy bootstrap template, one without a bootstrap version, is refused, because bootstrapping with it is left to the CDK CLI.
+//
+// # Destroy
+//
+// [Toolkit.Destroy] deletes the selected stacks, each after the stacks that depend on it, as cdk destroy does, with the stacks' deploy roles and execution roles, so that it can destroy what either tool deployed.
+// It departs from upstream where upstream is wrong:
+//
+//   - declining the confirmation is an error of [cdkerr.KindAborted], as the CDK CLI makes it, where upstream's library returns success with no stacks;
+//   - a negative concurrency is refused, where upstream's run never settles;
+//   - a failure returns the stacks destroyed until then beside every stack's error, where upstream rejects with the last error only;
+//   - each destroyed stack's environment is resolved, where upstream's is the manifest's, unknown for an environment-agnostic stack;
+//   - only a deletion that fails is [cdkerr.KindDeployment]; an AWS error, such as a refused DeleteStack for a stack with termination protection, is returned as it is, where upstream wraps every error as a failed destroy.
 package toolkit

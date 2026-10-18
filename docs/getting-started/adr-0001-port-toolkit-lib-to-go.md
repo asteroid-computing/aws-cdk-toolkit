@@ -130,6 +130,9 @@ Decided so far:
   - A dependency cycle in the work graph is found before anything starts; upstream deploys or destroys every stack outside the cycle first (I.1-D6, #68).
   - Removing the waits the work-graph builder adds for display never removes a publish's wait for its build; upstream's can, with just-in-time builds, so that a container image is pushed before it is built (I.1-D7, #68).
   - Only a deletion that fails is a failed deployment; upstream's destroyStack wraps every error as `StackDestroyFailed`, so that a refused `DeleteStack`, such as for a stack with termination protection, or an access-denied error, loses its cause (G.8-D3, #54).
+  - Declining a destroy's confirmation fails with a `KindAborted` error, Code `DestroyAborted`, as the CDK CLI turns it into one; upstream's library returns success with no stacks, so a caller can't tell a declined destroy from an empty selection (G.8-D4, #54).
+  - A negative destroy concurrency is refused before synthesis; upstream's `concurrency || 1` lets it through, and the work graph then starts nothing and never settles (G.8-D5, #54).
+  - A destroyed stack's environment in the result is the one it was destroyed in, resolved, as upstream's `PhysicalStack` documents; upstream's is the manifest's, `unknown-account` and `unknown-region` for an environment-agnostic stack (G.8-D6, #54).
   - Termination protection is set when the change set is executed; upstream sets it when the change set is created, which protects the empty stack of a new one, so that declining the deployment can't clean it up (G.1-D7, #47).
   - The 50 KiB limit on a template passed inline is measured in bytes, as CloudFormation measures it, not in UTF-16 code units, so a template with enough text outside ASCII is uploaded rather than rejected (F.3-D2, #44).
 

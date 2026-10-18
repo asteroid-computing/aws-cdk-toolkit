@@ -340,9 +340,14 @@ func (t *Toolkit) deployBootstrap(ctx context.Context, io *iohelper.Helper, p *a
 
 // expressBootstrapWarning is the warning for resources that express mode left stabilizing, or "" for none: upstream's formatExpressStabilizationWarning for bootstrap, without colour.
 func expressBootstrapWarning(resources []stackevents.StabilizingResource) string {
-	if len(resources) == 0 {
-		return ""
+	if list := stabilizingList(resources); list != "" {
+		return "⚠️  Created bootstrap stack using Express Mode. Resources still stabilizing: " + list + "\n"
 	}
+	return ""
+}
+
+// stabilizingList names the resources for formatExpressStabilizationWarning: the first five, and how many more, or "" for none.
+func stabilizingList(resources []stackevents.StabilizingResource) string {
 	const maxNamed = 5
 	var names []string
 	for _, r := range resources {
@@ -352,7 +357,7 @@ func expressBootstrapWarning(resources []stackevents.StabilizingResource) string
 	if remaining := len(names) - maxNamed; remaining > 0 {
 		list = fmt.Sprintf("%s, ...and %d more...", list, remaining)
 	}
-	return "⚠️  Created bootstrap stack using Express Mode. Resources still stabilizing: " + list + "\n"
+	return list
 }
 
 // bootstrapTemplate returns the template in the named file, or the default template when name is empty.

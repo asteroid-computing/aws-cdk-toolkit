@@ -174,8 +174,8 @@ var ToolkitE5035 = Code[ErrorPayload]{ID: "CDK_TOOLKIT_E5035", Level: LevelError
 // ToolkitI5050 is CDK_TOOLKIT_I5050: Confirm rollback during deployment
 //
 // It is a yes/no request, sent at info level, which defaults to yes.
-// Its payload is upstream's ConfirmationRequest, which is not ported yet, so Data is untyped.
-var ToolkitI5050 = ConfirmCode[any]{ID: "CDK_TOOLKIT_I5050", Level: LevelInfo, Description: "Confirm rollback during deployment"}
+// Its payload is [ConfirmationRequest].
+var ToolkitI5050 = ConfirmCode[ConfirmationRequest]{ID: "CDK_TOOLKIT_I5050", Level: LevelInfo, Description: "Confirm rollback during deployment"}
 
 // ToolkitI5060 is CDK_TOOLKIT_I5060: Confirm deploy security sensitive changes
 //
@@ -402,20 +402,20 @@ var ToolkitI7001 = Code[SpanEnd]{ID: "CDK_TOOLKIT_I7001", Level: LevelTrace, Des
 // ToolkitI7010 is CDK_TOOLKIT_I7010: Confirm destroy stacks
 //
 // It is a yes/no request, sent at info level, which defaults to yes.
-// Its payload is upstream's ConfirmationRequest, which is not ported yet, so Data is untyped.
-var ToolkitI7010 = ConfirmCode[any]{ID: "CDK_TOOLKIT_I7010", Level: LevelInfo, Description: "Confirm destroy stacks"}
+// Its payload is [ConfirmationRequest].
+var ToolkitI7010 = ConfirmCode[ConfirmationRequest]{ID: "CDK_TOOLKIT_I7010", Level: LevelInfo, Description: "Confirm destroy stacks"}
 
 // ToolkitI7100 is CDK_TOOLKIT_I7100: Stack destroy progress
 //
 // It is sent at info level.
-// Its payload is upstream's StackDestroyProgress, which is not ported yet, so Data is untyped.
-var ToolkitI7100 = Code[any]{ID: "CDK_TOOLKIT_I7100", Level: LevelInfo, Description: "Stack destroy progress"}
+// Its payload is [StackDestroyProgress].
+var ToolkitI7100 = Code[StackDestroyProgress]{ID: "CDK_TOOLKIT_I7100", Level: LevelInfo, Description: "Stack destroy progress"}
 
 // ToolkitI7101 is CDK_TOOLKIT_I7101: Start stack destroying
 //
 // It is sent at trace level.
-// Its payload is upstream's StackDestroy, which is not ported yet, so Data is untyped.
-var ToolkitI7101 = Code[any]{ID: "CDK_TOOLKIT_I7101", Level: LevelTrace, Description: "Start stack destroying"}
+// Its payload is [StackDestroy].
+var ToolkitI7101 = Code[StackDestroy]{ID: "CDK_TOOLKIT_I7101", Level: LevelTrace, Description: "Start stack destroying"}
 
 // ToolkitW7010 is CDK_TOOLKIT_W7010: A provided stack name does not match any stack
 //
@@ -432,8 +432,8 @@ var ToolkitW7011 = Code[any]{ID: "CDK_TOOLKIT_W7011", Level: LevelWarn, Descript
 // ToolkitI7900 is CDK_TOOLKIT_I7900: Stack deletion succeeded
 //
 // It is sent at result level.
-// Its payload is upstream's cxapi.CloudFormationStackArtifact, which is not ported yet, so Data is untyped.
-var ToolkitI7900 = Code[any]{ID: "CDK_TOOLKIT_I7900", Level: LevelResult, Description: "Stack deletion succeeded"}
+// Its payload is [StackArtifact].
+var ToolkitI7900 = Code[StackArtifact]{ID: "CDK_TOOLKIT_I7900", Level: LevelResult, Description: "Stack deletion succeeded"}
 
 // ToolkitW7902 is CDK_TOOLKIT_W7902: Express Mode deletion completed with resources still tearing down
 //
@@ -468,8 +468,8 @@ var ToolkitI8900 = Code[any]{ID: "CDK_TOOLKIT_I8900", Level: LevelResult, Descri
 // ToolkitI8910 is CDK_TOOLKIT_I8910: Confirm refactor
 //
 // It is a yes/no request, sent at info level, which defaults to yes.
-// Its payload is upstream's ConfirmationRequest, which is not ported yet, so Data is untyped.
-var ToolkitI8910 = ConfirmCode[any]{ID: "CDK_TOOLKIT_I8910", Level: LevelInfo, Description: "Confirm refactor"}
+// Its payload is [ConfirmationRequest].
+var ToolkitI8910 = ConfirmCode[ConfirmationRequest]{ID: "CDK_TOOLKIT_I8910", Level: LevelInfo, Description: "Confirm refactor"}
 
 // ToolkitW8010 is CDK_TOOLKIT_W8010: Refactor execution not yet supported
 //
@@ -480,8 +480,8 @@ var ToolkitW8010 = Code[any]{ID: "CDK_TOOLKIT_W8010", Level: LevelWarn, Descript
 // ToolkitI8810 is CDK_TOOLKIT_I8810: Confirm orphan resources
 //
 // It is a yes/no request, sent at info level, which defaults to yes.
-// Its payload is upstream's ConfirmationRequest, which is not ported yet, so Data is untyped.
-var ToolkitI8810 = ConfirmCode[any]{ID: "CDK_TOOLKIT_I8810", Level: LevelInfo, Description: "Confirm orphan resources"}
+// Its payload is [ConfirmationRequest].
+var ToolkitI8810 = ConfirmCode[ConfirmationRequest]{ID: "CDK_TOOLKIT_I8810", Level: LevelInfo, Description: "Confirm orphan resources"}
 
 // ToolkitI9000 is CDK_TOOLKIT_I9000: Provides bootstrap times
 //

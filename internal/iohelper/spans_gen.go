@@ -28,11 +28,11 @@ var SpanDriftApp = SpanDef[iohost.StackSelectionDetails, iohost.SpanEnd]{Name: "
 
 // SpanDestroyStack is upstream's DESTROY_STACK span, "Destroy".
 // It starts with CDK_TOOLKIT_I7100 and ends with CDK_TOOLKIT_I7001.
-var SpanDestroyStack = SpanDef[any, iohost.SpanEnd]{Name: "Destroy", Start: iohost.ToolkitI7100, End: iohost.ToolkitI7001}
+var SpanDestroyStack = SpanDef[iohost.StackDestroyProgress, iohost.SpanEnd]{Name: "Destroy", Start: iohost.ToolkitI7100, End: iohost.ToolkitI7001}
 
 // SpanDestroyAction is upstream's DESTROY_ACTION span, "Destroy".
 // It starts with CDK_TOOLKIT_I7101 and ends with CDK_TOOLKIT_I7000.
-var SpanDestroyAction = SpanDef[any, iohost.SpanEnd]{Name: "Destroy", Start: iohost.ToolkitI7101, End: iohost.ToolkitI7000}
+var SpanDestroyAction = SpanDef[iohost.StackDestroy, iohost.SpanEnd]{Name: "Destroy", Start: iohost.ToolkitI7101, End: iohost.ToolkitI7000}
 
 // SpanBootstrapSingle is upstream's BOOTSTRAP_SINGLE span, "Bootstrap".
 // It starts with CDK_TOOLKIT_I9100 and ends with CDK_TOOLKIT_I9000.
