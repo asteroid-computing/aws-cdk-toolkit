@@ -24,6 +24,11 @@ type StabilizeOptions struct {
 	// ChangeSetExecuted says a change set has been executed against the stack.
 	// REVIEW_IN_PROGRESS is a status the stack should then have left, so reading it back means DescribeStacks served a status from before the execution, and Stabilize keeps waiting rather than fail a deployment that is still running.
 	ChangeSetExecuted bool
+
+	// LeftStatus is the status the stack had when an operation was started on it, such as UPDATE_FAILED for a rollback (G.7-D2).
+	// Read back before any operation has been seen in progress, it may be a status from before the operation, so it is believed only after three more reads.
+	// Read after an operation was in progress, it is the operation's outcome, as when a continued rollback fails again, and is believed at once.
+	LeftStatus string
 }
 
 // Stabilize waits until no operation is in progress on the named stack, and returns it, or nil when the stack doesn't exist or has been deleted: upstream's stabilizeStack.
@@ -43,7 +48,7 @@ func Stabilize(ctx context.Context, io *iohelper.Helper, cfn CloudFormation, nam
 	}
 	target := nameOrARN
 	sawInProgress := false
-	leadingReviewReads := 0
+	leadingReviewReads, leadingLeftReads := 0, 0
 	for {
 		s, err := Lookup(ctx, cfn, target, false)
 		if err != nil {
@@ -77,6 +82,10 @@ func Stabilize(ctx context.Context, io *iohelper.Helper, cfn CloudFormation, nam
 			leadingReviewReads++
 			stable = false
 			err = io.Debugf(ctx, "Stack %s reported REVIEW_IN_PROGRESS, which may be a stale read; polling again (%s)", name, status)
+		case opts.LeftStatus != "" && status.Name == opts.LeftStatus && !sawInProgress && leadingLeftReads < staleReviewReads:
+			leadingLeftReads++
+			stable = false
+			err = io.Debugf(ctx, "Stack %s reported %s, the status it had before the operation, which may be a stale read; polling again", name, status)
 		case status.IsReviewInProgress():
 			// A creation interrupted before its change set was executed; waiting would never end, so the stack is treated as stable.
 			err = io.Debugf(ctx, "Stack %s is in REVIEW_IN_PROGRESS state. Considering this is a stable status (%s)", name, status)

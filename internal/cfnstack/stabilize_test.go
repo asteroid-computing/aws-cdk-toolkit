@@ -148,6 +148,37 @@ func TestStabilizeSurvivesManyStaleReads(t *testing.T) {
 	})
 }
 
+// G.7-D2: a rollback's starting status, read back before the rollback shows, may be stale.
+func TestStabilizeStaleLeftStatus(t *testing.T) {
+	_, cfn := stabilizeFake(t, "UPDATE_FAILED", "UPDATE_ROLLBACK_IN_PROGRESS", "UPDATE_ROLLBACK_COMPLETE")
+	synctest.Test(t, func(t *testing.T) {
+		io, _ := testHelper()
+		s, err := Stabilize(t.Context(), io, cfn, stackARN, StabilizeOptions{PollingInterval: 10 * time.Second, LeftStatus: "UPDATE_FAILED"})
+		wantStatus(t, stabilized{s, err}, "UPDATE_ROLLBACK_COMPLETE")
+	})
+}
+
+func TestStabilizeBelievesALeadingLeftStatusAtLast(t *testing.T) {
+	f, cfn := stabilizeFake(t, "UPDATE_FAILED")
+	synctest.Test(t, func(t *testing.T) {
+		io, _ := testHelper()
+		s, err := Stabilize(t.Context(), io, cfn, stackARN, StabilizeOptions{PollingInterval: 10 * time.Second, LeftStatus: "UPDATE_FAILED"})
+		wantStatus(t, stabilized{s, err}, "UPDATE_FAILED")
+		wantCalls(t, f, 1+staleReviewReads)
+	})
+}
+
+func TestStabilizeBelievesTheLeftStatusAfterAnOperation(t *testing.T) {
+	// A continued rollback that fails again ends as it began.
+	f, cfn := stabilizeFake(t, "UPDATE_ROLLBACK_IN_PROGRESS", "UPDATE_ROLLBACK_FAILED")
+	synctest.Test(t, func(t *testing.T) {
+		io, _ := testHelper()
+		s, err := Stabilize(t.Context(), io, cfn, stackARN, StabilizeOptions{PollingInterval: 10 * time.Second, LeftStatus: "UPDATE_ROLLBACK_FAILED"})
+		wantStatus(t, stabilized{s, err}, "UPDATE_ROLLBACK_FAILED")
+		wantCalls(t, f, 2)
+	})
+}
+
 func TestStabilizeDeletedMidWait(t *testing.T) {
 	_, cfn := stabilizeFake(t, "UPDATE_IN_PROGRESS", "DELETE_IN_PROGRESS", "DELETE_COMPLETE")
 	synctest.Test(t, func(t *testing.T) {

@@ -157,7 +157,11 @@ It needs the CLI release `mise.toml` pins: the one built from the [upstream base
   - the stack is created, redeployed as a no-op, and updated;
   - an update that fails with rollback disabled leaves it `UPDATE_FAILED`, which the CLI's `--method=direct`, with rollback, fails on, and which the toolkit says needs a rollback first (G.2-D2);
   - an update with rollback disabled then deploys.
-- The stacks hold only `AWS::CloudFormation::WaitConditionHandle` and `AWS::CloudFormation::WaitCondition` resources, which cost nothing, and have no assets, so the region needn't be bootstrapped.
+- Then it checks rollback (G.7-D8):
+  - the second stack, paused in `UPDATE_FAILED` again, is rolled back by the toolkit to `UPDATE_ROLLBACK_COMPLETE` with its template restored, and a second rollback finds nothing to do;
+  - a third stack, `walle-compare-rollback-<random>`, is put in `UPDATE_ROLLBACK_FAILED` on purpose, by a custom resource whose inline Lambda handler fails the rollback's update; a plain rollback can't recover it, and a forced one does, skipping the custom resource;
+  - on that stack it reports, without judging, whether CloudFormation creates a change set for a stack in `UPDATE_ROLLBACK_FAILED`, the question open on #47.
+- The first two stacks hold only `AWS::CloudFormation::WaitConditionHandle` and `AWS::CloudFormation::WaitCondition` resources, and the third a Lambda function, its role, which has no permissions, and the custom resource, all of which cost nothing at rest; none has assets, so the region needn't be bootstrapped.
 - The stacks are deleted at the end, whatever happened; if deleting one fails, walle says so, and it must be deleted by hand.
 - The toolkit's steps run through `internal/tools/deploycheck`, which can also be run on its own.
 - Credentials and the region are found as for `./walle compare lookups`.
