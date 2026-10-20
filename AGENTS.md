@@ -28,7 +28,9 @@ When asking how something should behave, read the upstream source at that commit
   `internal/upstream` holds the upstream pin.
 - `docs/getting-started/`: ADRs (`adr-NNNN-slug.md`) and developer documentation.
   All documentation goes here for now.
-- `.github/workflows/`: CI, which runs `./walle check`.
+- `.github/workflows/`: CI, which runs `./walle check`, and the release workflow.
+- `release-please-config.json`, `.release-please-manifest.json` and `CHANGELOG.md`: release-please's configuration, and the files its release pull request writes.
+  Never edit the manifest or the changelog by hand; see [releasing](docs/getting-started/releasing.md).
 
 ## Standing rules
 
@@ -76,3 +78,4 @@ Each epic is an issue, and its items are sub-issues.
 
 Pull request titles should follow the same [Conventional Commits](https://www.conventionalcommits.org/en/v1.0.0/) format as commits.
 For example: `feat(cloudassembly): load nested assemblies`.
+A squash merge makes the title the commit on `main`, and release-please builds the changelog and the next version from those commits, as [releasing](docs/getting-started/releasing.md) explains.

@@ -1,0 +1,58 @@
+# Releasing
+
+The library is released as one Go module, `github.com/asteroid-computing/aws-cdk-toolkit`, with one version for the whole project, tagged `vX.Y.Z` on `main` (L.5, #91).
+[release-please](https://github.com/googleapis/release-please) cuts each release, through its official action, from the Conventional Commits that land on `main`.
+
+## How a release happens
+
+1. Every push to `main` runs the Release workflow, [`.github/workflows/release-please.yaml`](../../.github/workflows/release-please.yaml).
+   release-please reads the commits since the last release and keeps one release pull request open, titled `chore(main): release X.Y.Z`, which adds the version's section to `CHANGELOG.md` and moves `.release-please-manifest.json`.
+   Each later push to `main` rewrites that pull request, so it always proposes everything merged so far.
+2. The release pull request runs the same checks as any other, since release-please opens it with a GitHub App's token rather than the default `GITHUB_TOKEN`, whose pull requests start no workflows.
+3. Merging the release pull request is the release.
+   The next run tags `vX.Y.Z` on the merge commit and creates the GitHub release, with the version's changelog section as its notes.
+4. The tag is the module version, so `go get github.com/asteroid-computing/aws-cdk-toolkit@vX.Y.Z` resolves to it.
+   No file in the repository carries the version: `internal/buildinfo` reads it back from a consumer's build, for `CDK_TOOLKIT_VERSION` and the AWS user agent.
+
+Only the owner merges a release pull request.
+It stays open between releases, and merging it early releases whatever `main` holds at that moment.
+
+## Versions
+
+- **Semantic versions of our own,** independent of upstream's numbers (L.5-D1).
+  The project stays at `v0.x` while the API settles, so a release makes no compatibility promise until `v1`.
+- **The first release is v0.1.0.**
+  With no earlier release to compare against, release-please proposes `initial-version` from `release-please-config.json`; without it, it would propose `1.0.0`.
+- **The next version comes from the commits since the last release.**
+  Before `1.0.0`, a `feat` bumps the minor version, and so does a breaking change (`feat!:`, or a `BREAKING CHANGE:` footer), because `bump-minor-pre-major` is set; anything else bumps the patch version.
+- **`v1` is a deliberate step,** not something a commit triggers: a commit whose body has the footer `Release-As: 1.0.0` makes release-please propose exactly that version.
+- **From `v2`, Go needs a `/v2` suffix on the module path,** which release-please doesn't add, so a major version past 1 needs a module-path change first.
+
+The repository is private for now (L.5-D6), so a consumer sets `GOPRIVATE=github.com/asteroid-computing` and gives git credentials for GitHub before `go get`.
+
+## What goes in the changelog
+
+release-please writes `CHANGELOG.md` from the commit subjects on `main`.
+Pull requests are squash-merged, so each lands as one commit whose subject is the pull request's title, which is why titles follow [Conventional Commits](https://www.conventionalcommits.org/en/v1.0.0/), as AGENTS.md asks.
+
+- `feat`, `fix`, `perf` and `revert` commits are listed, grouped by type, with breaking changes first; `docs`, `test`, `ci`, `chore`, `refactor`, `build` and `style` commits are left out.
+- A commit that touches only `cmd/walle` or `internal/fixtures/apps` is left out of the changelog and of the version bump (`exclude-paths`), since those are separate modules that are never released.
+- The first release's section lists every listed commit since the repository began.
+
+## The first release
+
+v0.1.0 waits for the open MVP stacks to merge, for L.6's licence files (#104), and for `main` to be green (L.5-D6).
+Until then the release pull request stays open and unmerged.
+
+## Mistakes
+
+A tag, once pushed, is never moved or deleted: the Go module proxy and anyone who fetched it may already hold that version.
+A bad version is fixed by a patch release, whose `go.mod` has a `retract` directive for the bad one.
+
+## The release GitHub App
+
+The Release workflow, and the Fixtures workflow's commit to a Dependabot pull request, act as the organisation's release GitHub App, with an installation token minted per run by [actions/create-github-app-token](https://github.com/actions/create-github-app-token).
+
+- The App's client ID and private key are the organisation secrets `RELEASE_PLEASE_CLIENT_ID` and `RELEASE_PLEASE_PRIVATE_KEY`, which this repository must be given access to.
+- A workflow run that Dependabot starts sees only Dependabot secrets, not Actions secrets ([GitHub's documentation](https://docs.github.com/en/code-security/dependabot/troubleshooting-dependabot/troubleshooting-dependabot-on-github-actions)), so the Fixtures workflow needs the same two as organisation Dependabot secrets too.
+- The App's installation on this repository needs read and write access to contents, pull requests and issues; each workflow narrows its token to what it uses.
