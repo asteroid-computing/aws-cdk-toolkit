@@ -1,3 +1,6 @@
+// Copyright 2026 Asteroid Computing
+// SPDX-License-Identifier: Apache-2.0
+
 // Command apps synthesizes the cloud assembly fixtures in internal/fixtures/synth: Go translations of the toolkit-lib fixtures upstream keeps only as TypeScript builders, and scenarios of our own.
 //
 // Run it through walle, which needs Node on the PATH because aws-cdk-go runs aws-cdk-lib through jsii:

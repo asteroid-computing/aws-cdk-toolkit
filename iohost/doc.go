@@ -1,3 +1,8 @@
+// Copyright 2026 Asteroid Computing
+// SPDX-License-Identifier: Apache-2.0
+//
+// Portions derived from the AWS CDK (github.com/aws/aws-cdk-cli), Copyright Amazon.com, Inc. or its affiliates, licensed under the Apache License 2.0, and modified; see NOTICE.
+
 // Package iohost defines how the toolkit talks to its caller: a [Host] that receives messages and answers requests.
 //
 // Every toolkit action reports what it does as a stream of [Message] values sent to the Host's Notify method.

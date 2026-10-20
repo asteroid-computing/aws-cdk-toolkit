@@ -1,3 +1,6 @@
+// Copyright 2026 Asteroid Computing
+// SPDX-License-Identifier: Apache-2.0
+
 // Command actioncheck runs the toolkit's List, Synth and Flags actions on cloud assemblies, and prints what they report in the form the CDK CLI prints it, for `./walle compare actions` to compare with the CLI (Epic K's EK-3).
 //
 // Run it from the repository root:

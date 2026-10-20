@@ -1,3 +1,8 @@
+// Copyright 2026 Asteroid Computing
+// SPDX-License-Identifier: Apache-2.0
+//
+// Portions derived from the AWS CDK (github.com/aws/aws-cdk-cli), Copyright Amazon.com, Inc. or its affiliates, licensed under the Apache License 2.0, and modified; see NOTICE.
+
 package cfndiff_test
 
 // These tests take a change set from internal/awsfake's CloudFormation, with the changes the test supplies, described by internal/diagnose's Describer, as J.6 will, and overlay it with FullDiff (J.3-D6).

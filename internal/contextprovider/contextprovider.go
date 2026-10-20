@@ -1,3 +1,8 @@
+// Copyright 2026 Asteroid Computing
+// SPDX-License-Identifier: Apache-2.0
+//
+// Portions derived from the AWS CDK (github.com/aws/aws-cdk-cli), Copyright Amazon.com, Inc. or its affiliates, licensed under the Apache License 2.0, and modified; see NOTICE.
+
 // Package contextprovider looks up the context values a CDK app reports missing: the registry of context providers, and the dispatch that routes each missing value to one, a port of upstream's context-providers/index.ts.
 //
 // A provider that fails does not fail the synthesis: its error becomes the value, as {"$providerError": "...", "$dontSaveContext": true}, which the app reports, and which is never saved.

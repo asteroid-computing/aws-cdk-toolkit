@@ -1,3 +1,8 @@
+// Copyright 2026 Asteroid Computing
+// SPDX-License-Identifier: Apache-2.0
+//
+// Portions derived from the AWS CDK (github.com/aws/aws-cdk-cli), Copyright Amazon.com, Inc. or its affiliates, licensed under the Apache License 2.0, and modified; see NOTICE.
+
 // Package validation enforces a cloud assembly's validation report: the results of the app's policy validation plugins, merged with the stacks' construct annotations (Epic K's K.4).
 //
 // [Check] is upstream's throwIfValidationFailures, which the synth, deploy, rollback and asset publishing actions call before they act.

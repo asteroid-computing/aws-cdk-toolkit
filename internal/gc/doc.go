@@ -1,3 +1,8 @@
+// Copyright 2026 Asteroid Computing
+// SPDX-License-Identifier: Apache-2.0
+//
+// Portions derived from the AWS CDK (github.com/aws/aws-cdk-cli), Copyright Amazon.com, Inc. or its affiliates, licensed under the Apache License 2.0, and modified; see NOTICE.
+
 // Package gc finds the assets in an environment's bootstrap bucket and repository that no live stack refers to, and reports or tags them, with the CDK CLI's tags, so that both tools can collect the same environment: toolkit-lib's GarbageCollector, which the CLI's cdk gc runs (M.3).
 //
 // This is part 1 of M.3, which changes nothing but tags: the print and tag actions (M.3-D1).

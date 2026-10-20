@@ -1,3 +1,6 @@
+// Copyright 2026 Asteroid Computing
+// SPDX-License-Identifier: Apache-2.0
+
 // Package codes generates the iohost message codes, and the span definitions built on them, from upstream's message registry.
 //
 // The input is upstream's messages.ts at the pinned commit, kept in this directory as messages.ts so that `./walle check` can verify the generated files without a network.

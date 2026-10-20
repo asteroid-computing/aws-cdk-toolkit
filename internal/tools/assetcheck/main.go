@@ -1,3 +1,6 @@
+// Copyright 2026 Asteroid Computing
+// SPDX-License-Identifier: Apache-2.0
+
 // Command assetcheck runs the toolkit's asset publishing against a real AWS account, one step per invocation, so that `./walle compare assets` and `./walle compare images` can interleave it with the CDK CLI's (H.2-D9, H.3-D10).
 //
 // Run it from the repository root, with credentials for the account to publish to:

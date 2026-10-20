@@ -1,3 +1,8 @@
+// Copyright 2026 Asteroid Computing
+// SPDX-License-Identifier: Apache-2.0
+//
+// Portions derived from the AWS CDK (github.com/aws/aws-cdk-cli), Copyright Amazon.com, Inc. or its affiliates, licensed under the Apache License 2.0, and modified; see NOTICE.
+
 // Package synth produces cloud assemblies for the toolkit's sources: from an existing directory, by running a CDK app, or by calling an in-process builder, with the lookup loop around the last two.
 //
 // Every assembly it produces is held under a read lock on its directory (package lock) until it is closed, so nothing synthesizes into the directory while it is in use.

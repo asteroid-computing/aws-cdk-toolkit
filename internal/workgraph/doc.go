@@ -1,3 +1,8 @@
+// Copyright 2026 Asteroid Computing
+// SPDX-License-Identifier: Apache-2.0
+//
+// Portions derived from the AWS CDK (github.com/aws/aws-cdk-cli), Copyright Amazon.com, Inc. or its affiliates, licensed under the Apache License 2.0, and modified; see NOTICE.
+
 // Package workgraph runs a set of interdependent steps, stacks to deploy or destroy and assets to build and publish, in dependency order within concurrency limits: upstream's api/work-graph (I.1).
 //
 // A [Graph] holds [Node] values and the dependencies between them; [Build] makes the graph for deploying stacks and publishing their assets, which the deploy and publish-assets actions share; [Run] runs a graph with an [Actions] value per kind of node and returns the stack actions' results.

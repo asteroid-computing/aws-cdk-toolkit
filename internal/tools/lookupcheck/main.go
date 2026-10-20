@@ -1,3 +1,6 @@
+// Copyright 2026 Asteroid Computing
+// SPDX-License-Identifier: Apache-2.0
+
 // Command lookupcheck synthesizes a CDK app with the toolkit's context providers and real AWS access, and prints the context values the lookups found, to compare with what the CDK CLI writes to cdk.context.json (Epic D's D.2-D6).
 //
 // Run it from the repository root, with credentials for an account the app looks things up in:

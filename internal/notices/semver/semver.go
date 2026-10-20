@@ -1,3 +1,6 @@
+// Copyright 2026 Asteroid Computing
+// SPDX-License-Identifier: Apache-2.0
+
 // Package semver matches versions against ranges as node-semver does, for the notices filter: a port of node-semver 7's satisfies and coerce (M.7-D9).
 //
 // Upstream's notices filter matches each component's version with semver.satisfies(version, range, {includePrerelease: true}), and turns a bootstrap version into a version with semver.coerce.

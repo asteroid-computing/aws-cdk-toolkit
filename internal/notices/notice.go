@@ -1,3 +1,8 @@
+// Copyright 2026 Asteroid Computing
+// SPDX-License-Identifier: Apache-2.0
+//
+// Portions derived from the AWS CDK (github.com/aws/aws-cdk-cli), Copyright Amazon.com, Inc. or its affiliates, licensed under the Apache License 2.0, and modified; see NOTICE.
+
 // Package notices is the engine behind [github.com/asteroid-computing/aws-cdk-toolkit/toolkit.Notices]: a port of upstream's lib/api/notices and lib/api/network-detector.
 //
 // [Website] fetches the notices from the CDK notices website, after checking that the website can be reached, as upstream's WebsiteNoticeDataSource and NetworkDetector do.

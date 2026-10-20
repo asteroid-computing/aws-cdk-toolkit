@@ -1,3 +1,6 @@
+// Copyright 2026 Asteroid Computing
+// SPDX-License-Identifier: Apache-2.0
+
 // Package mimetypes generates the table of content types that package internal/assets uploads file assets with, from the type lists of the mime package upstream's cdk-assets-lib uses (H.2).
 //
 // The inputs are mime's types/standard.js and types/other.js at [Version], the version upstream's yarn.lock resolves for cdk-assets-lib's "mime": "^2", kept in this directory with mime's LICENSE so that `./walle check` can verify the generated file without a network.

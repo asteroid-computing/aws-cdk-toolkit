@@ -1,3 +1,6 @@
+// Copyright 2026 Asteroid Computing
+// SPDX-License-Identifier: Apache-2.0
+
 // Package fixtures gives tests the fixture corpus: cloud assemblies, and the JSON documents upstream's own tests read.
 //
 // The corpus has two parts, both generated rather than hand-edited:

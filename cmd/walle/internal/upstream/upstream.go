@@ -1,3 +1,6 @@
+// Copyright 2026 Asteroid Computing
+// SPDX-License-Identifier: Apache-2.0
+
 // Package upstream pins the aws/aws-cdk-cli commit the Go port is translated from, and copies that commit's test fixtures into this repository.
 //
 // The pin is the single source of truth for "which upstream are we tracking": docs/getting-started/upstream-baseline.md records the same commit for readers, and NOTICE for the attribution, and a change to one must change all three.

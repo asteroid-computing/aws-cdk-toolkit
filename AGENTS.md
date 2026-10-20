@@ -45,6 +45,10 @@ When asking how something should behave, read the upstream source at that commit
   Package docs record the design decisions and the upstream behaviour they mirror or deliberately diverge from.
 - **Follow the [Google Go style guide](https://google.github.io/styleguide/go/)** (guide, decisions, best practices).
   Where the TypeScript shape and Go idiom disagree, Go idiom wins; ADR 0001 lists the standing translations.
+- **Attribute what we didn't write.**
+  Every Go file starts with the licence header, and a file that ports upstream code adds its derivation line; `./walle headers` adds it, and `./walle check` enforces the header.
+  Material copied verbatim carries no header, and a Licence note in a README beside it instead.
+  See [ADR 0002](docs/getting-started/adr-0002-licence-and-upstream-attribution.md).
 - **Surface decisions, don't make them silently.**
   When a change needs a choice the code, docs or upstream don't settle, raise it with the options, your reasoning and a recommendation.
   Record accepted decisions as ADRs.

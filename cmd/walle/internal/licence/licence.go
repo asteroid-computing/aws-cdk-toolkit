@@ -1,3 +1,6 @@
+// Copyright 2026 Asteroid Computing
+// SPDX-License-Identifier: Apache-2.0
+
 // Package licence holds the header every Go file in the repository starts with, and adds it to a file's source (L.6, ADR 0002).
 //
 // The header is the copyright and SPDX lines, then, on a file that ports upstream code, a blank comment line and the derivation line, which says the file is derived from the AWS CDK and modified, as Apache-2.0's section 4(b) asks of modified files.

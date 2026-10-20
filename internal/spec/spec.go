@@ -1,3 +1,8 @@
+// Copyright 2026 Asteroid Computing
+// SPDX-License-Identifier: Apache-2.0
+//
+// Portions derived from the AWS CDK (github.com/aws/aws-cdk-cli), Copyright Amazon.com, Inc. or its affiliates, licensed under the Apache License 2.0, and modified; see NOTICE.
+
 // Package spec holds the CloudFormation resource facts the template diff needs, extracted from @aws-cdk/aws-service-spec, the database upstream's diff loads (J.1).
 //
 // The diff reads two things from the database, and nothing else, as cloudformation-diff's diff/index.ts and diff/types.ts read them: each top-level property's causesReplacement, which decides whether changing it replaces the resource, and the scrutinizable value of each resource and each top-level property, which marks IAM and security-group changes.
