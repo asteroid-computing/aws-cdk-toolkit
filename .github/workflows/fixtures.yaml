@@ -3,7 +3,9 @@ name: Fixtures
 # On a pull request that moves the fixture app's dependencies, such as Dependabot's for a new aws-cdk-go release, regenerate the fixtures with them and run ./walle check (B.6, #20).
 # A schema the loader doesn't accept fails Load, and a field it doesn't model fails the round-trip tests, so the pull request goes red, naming the release.
 # When the check passes, the regenerated fixtures are committed to the pull request, so that merging it moves the fixtures with the pin (B.6-D2).
-# Nothing here touches AWS, and it needs no secrets.
+# The commit is pushed with a token of the organisation's release GitHub App, minted from the RELEASE_PLEASE_CLIENT_ID and RELEASE_PLEASE_PRIVATE_KEY secrets, because the runs on a commit pushed with the default GITHUB_TOKEN don't start on their own (on #197 they waited for approval); with the App's token, CI runs on the commit like on any other push.
+# A run Dependabot starts sees only Dependabot secrets, not Actions secrets, so the two secrets must be in both stores.
+# Nothing here touches AWS.
 
 on:
   pull_request:
@@ -13,9 +15,10 @@ on:
     paths:
       - "internal/fixtures/apps/go.mod"
 
-# Committing the fixtures needs write access; a pull request from a fork gets a read-only token whatever this asks, and its commit step is skipped.
+# The default GITHUB_TOKEN only checks out; the App's token pushes.
+# A pull request from a fork gets no secrets, so its token and commit steps are skipped.
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: fixtures-${{ github.ref }}
@@ -32,6 +35,8 @@ jobs:
         with:
           ref: ${{ github.event.pull_request.head.ref }}
           repository: ${{ github.event.pull_request.head.repo.full_name }}
+          # Otherwise git would push with the GITHUB_TOKEN that checked out, whatever credential the commit step sets up.
+          persist-credentials: false
 
       # As in pull-request.yaml.
       - name: Setup Go
@@ -54,15 +59,40 @@ jobs:
       - name: Check
         run: ./walle check
 
-      - name: Commit the regenerated fixtures
-        if: github.event.pull_request.head.repo.full_name == github.repository
+      - name: Look for changed fixtures
+        id: fixtures
         run: |
           if git diff --quiet -- internal/fixtures/synth; then
             echo "The fixtures are unchanged."
-            exit 0
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "changed=true" >> "$GITHUB_OUTPUT"
           fi
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+      # Minted only now, after the new release's code has run in the synthesis and the check, and only when there is something to push.
+      # Without owner or repositories inputs, the token is scoped to this repository, and it is revoked when the job ends.
+      # As in release-please.yaml, client-id is v3's input, which actionlint 1.7.12 wrongly reports as undefined.
+      - name: Create a GitHub App token
+        id: app-token
+        if: github.event.pull_request.head.repo.full_name == github.repository && steps.fixtures.outputs.changed == 'true'
+        # https://github.com/actions/create-github-app-token
+        uses: actions/create-github-app-token@v3
+        with:
+          client-id: ${{ secrets.RELEASE_PLEASE_CLIENT_ID }}
+          private-key: ${{ secrets.RELEASE_PLEASE_PRIVATE_KEY }}
+          permission-contents: write
+
+      # The commit is the App's bot user's, as the action's README configures git for it.
+      - name: Commit the regenerated fixtures
+        if: github.event.pull_request.head.repo.full_name == github.repository && steps.fixtures.outputs.changed == 'true'
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          APP_SLUG: ${{ steps.app-token.outputs.app-slug }}
+        run: |
+          user_id="$(gh api "/users/${APP_SLUG}[bot]" --jq .id)"
+          git config user.name "${APP_SLUG}[bot]"
+          git config user.email "${user_id}+${APP_SLUG}[bot]@users.noreply.github.com"
+          gh auth setup-git
           git add internal/fixtures/synth
           git commit -m "chore(fixtures): regenerate the fixtures"
           git push
