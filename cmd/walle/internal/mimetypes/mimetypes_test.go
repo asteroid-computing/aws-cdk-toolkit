@@ -1,9 +1,38 @@
 package mimetypes
 
 import (
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"strings"
 	"testing"
+
+	"github.com/asteroid-computing/aws-cdk-toolkit/cmd/walle/internal/licence"
 )
+
+// TestGenerateLicenceHeader checks that the table starts with the licence header, which points to mime's licence in NOTICE, and that Go still recognises it as generated.
+func TestGenerateLicenceHeader(t *testing.T) {
+	src, err := Generate(nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(string(src), licence.Header(false)+"//\n// The table is generated from the type lists of mime 2.6.0, ") || !strings.Contains(string(src), "MIT License; see NOTICE.\n\n// Code generated ") {
+		t.Errorf("the table doesn't start with the licence header, then the generated comment:\n%.600s", src)
+	}
+	if err := licence.Check(src); err != nil {
+		t.Error(err)
+	}
+	f, err := parser.ParseFile(token.NewFileSet(), OutputPath, src, parser.ParseComments|parser.PackageClauseOnly)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !ast.IsGenerated(f) {
+		t.Error("the table isn't recognised as generated")
+	}
+	if f.Doc != nil {
+		t.Errorf("the table has a package comment, %q", f.Doc.Text())
+	}
+}
 
 func TestGenerate(t *testing.T) {
 	standard := []byte(`module.exports = {"text/plain":["txt","text","conf"],"image/PNG":["PNG"],"application/x-thing":["*txt2","thing"]};`)
