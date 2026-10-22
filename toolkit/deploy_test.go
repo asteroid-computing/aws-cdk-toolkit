@@ -85,6 +85,15 @@ func inDir(dir string) func(t *testing.T) Source {
 func strippedSource(t *testing.T, name, outdir string) Source {
 	t.Helper()
 	dir := fixtures.CloudAssembly(t, name)
+	stripTemplateAssets(t, dir)
+	return FromAssemblyBuilder(func(_ context.Context, p BuilderProps) (string, error) {
+		return p.Outdir, os.CopyFS(p.Outdir, os.DirFS(dir))
+	}, AssemblyBuilderOptions{Outdir: outdir, DisableDefaultEnvironment: true})
+}
+
+// stripTemplateAssets removes the template assets of the stacks of the assembly in dir, as strippedSource describes.
+func stripTemplateAssets(t *testing.T, dir string) {
+	t.Helper()
 	err := filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
 		if err != nil || d.IsDir() {
 			return err
@@ -115,9 +124,6 @@ func strippedSource(t *testing.T, name, outdir string) Source {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return FromAssemblyBuilder(func(_ context.Context, p BuilderProps) (string, error) {
-		return p.Outdir, os.CopyFS(p.Outdir, os.DirFS(dir))
-	}, AssemblyBuilderOptions{Outdir: outdir, DisableDefaultEnvironment: true})
 }
 
 func editJSON(path string, edit func(map[string]any)) error {
@@ -1165,12 +1171,13 @@ func TestDeployDecisions(t *testing.T) {
 			t.Errorf("calls %v, requests %+v, messages %+v; want no change, no request and (no changes)", mutating, e.rec.Requests(), e.rec.Messages())
 		}
 	})
-	t.Run("every deployment that isn't skipped deletes the hotswap cache when it starts, whatever comes of it, as upstream's performDeployment does", func(t *testing.T) {
+	t.Run("an executed change set, or a direct deployment that changes the stack, deletes the hotswap cache, and nothing else does (G.6-D5)", func(t *testing.T) {
 		cases := []struct {
 			name    string
 			setup   func(e *deployEnv)
 			opts    DeployOptions
 			removed bool
+			current bool // the cache holds the stack's own template, so that it doesn't stop the skip
 		}{
 			{name: "executed", removed: true},
 			{name: "a failed execution", setup: func(e *deployEnv) { e.m.Reset(awsfake.CloudFormationOptions{AlwaysFailResources: true}) }, removed: true},
@@ -1180,25 +1187,25 @@ func TestDeployDecisions(t *testing.T) {
 						t.Fatal(err)
 					}
 				})
-			}},
-			{name: "declined", setup: func(e *deployEnv) { e.rec.Responses = map[string]any{iohost.ToolkitI5060.ID: false} }, removed: true},
+			}, current: true},
+			{name: "declined", setup: func(e *deployEnv) { e.rec.Responses = map[string]any{iohost.ToolkitI5060.ID: false} }},
 			{name: "forced, with no changes", setup: func(e *deployEnv) {
 				synctest.Test(t, func(t *testing.T) {
 					if _, err := e.tk.Deploy(t.Context(), strippedSource(t, "stack-with-bucket", ""), DeployOptions{}); err != nil {
 						t.Fatal(err)
 					}
 				})
-			}, opts: DeployOptions{Force: true}, removed: true},
-			{name: "not executed", opts: DeployOptions{Method: &ChangeSetDeployment{NoExecute: true}}, removed: true},
+			}, opts: DeployOptions{Force: true}},
+			{name: "not executed", opts: DeployOptions{Method: &ChangeSetDeployment{NoExecute: true}}},
 			{name: "a rollback first, declined", setup: func(e *deployEnv) {
 				e.paused("Stack1", "UPDATE_FAILED")
 				e.rec.Responses = map[string]any{iohost.ToolkitI5050.ID: false}
-			}, removed: true},
+			}},
 			{name: "a replacement's rollback, declined", setup: func(e *deployEnv) {
 				e.m.CreateStackSync(awsfake.StackSetup{Name: "Stack1", TemplateBody: `{"Resources": {"MyBucketF68F3FF0": {"Type": "AWS::S3::Bucket"}}}`})
 				e.m.OverrideNextChangeSetChanges([]types.Change{replacement("MyBucketF68F3FF0")})
 				e.rec.Responses = map[string]any{iohost.ToolkitI5050.ID: false}
-			}, opts: DeployOptions{Rollback: RollbackDisabled}, removed: true},
+			}, opts: DeployOptions{Rollback: RollbackDisabled}},
 			{name: "direct", opts: DeployOptions{Method: &DirectDeployment{}}, removed: true},
 			{name: "direct, forced, with no changes", setup: func(e *deployEnv) {
 				synctest.Test(t, func(t *testing.T) {
@@ -1206,7 +1213,7 @@ func TestDeployDecisions(t *testing.T) {
 						t.Fatal(err)
 					}
 				})
-			}, opts: DeployOptions{Method: &DirectDeployment{}, Force: true}, removed: true},
+			}, opts: DeployOptions{Method: &DirectDeployment{}, Force: true}},
 		}
 		for _, c := range cases {
 			t.Run(c.name, func(t *testing.T) {
@@ -1222,7 +1229,7 @@ func TestDeployDecisions(t *testing.T) {
 				if err := os.WriteFile(cache, []byte("{}"), 0o644); err != nil {
 					t.Fatal(err)
 				}
-				if !c.removed {
+				if c.current {
 					// A cache that holds another template stops the skip, as upstream's last check does, so the skipped deployment's holds the stack's own.
 					template, err := cfntemplate.ReadTemplateFile(filepath.Join(fixtures.CloudAssembly(t, "stack-with-bucket"), "Stack1.template.json"))
 					if err != nil {

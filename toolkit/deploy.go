@@ -252,7 +252,7 @@ type DeployedStack struct {
 // Declining CDK_TOOLKIT_I5050 fails the stack with Code "RollbackAborted", or "ReplacementRollbackAborted".
 // Every message of the rollback carries the deploy action, its work's included, the event monitor's among them, where upstream's work sends its own with the rollback action (K.3-D8).
 // A deployed stack gets CDK_TOOLKIT_I5900, with "(no changes)" when nothing changed, CDK_TOOLKIT_I5000, CDK_TOOLKIT_W5902 for the resources express mode left stabilizing, and CDK_TOOLKIT_I5901 with its outputs and its ARN.
-// Every deployment through CloudFormation that isn't skipped deletes the CDK CLI's hotswap cache for the stack, in its assembly's directory, when it starts, before it prepares, executes or deploys anything, whatever comes of it, as upstream's does; a hotswap writes it.
+// A change set that was executed, or a direct deployment that wasn't a no-op, also deletes the CDK CLI's hotswap cache for the stack, in the stack's assembly's directory (G.6-D5).
 //
 // A stack's error is "<stack name> failed: " and its cause, which errors.Is and errors.As find, as they do a cancellation's (K.3-D11); the errors of stacks that failed together are joined.
 // A change set the deployment prepared and didn't execute is deleted on every way out, and with it a stack that was only its shell.
@@ -718,9 +718,6 @@ func (st *stackDeployment) prepare(ctx context.Context, rollback deploy.Rollback
 		if err != nil {
 			return pass{}, err
 		}
-		if err := st.invalidateHotswapCache(); err != nil {
-			return pass{}, err
-		}
 		cs, err := deploy.DescribeExisting(ctx, target(deployed), cmp.Or(m.Name, deploy.DefaultChangeSetName))
 		if err != nil {
 			return pass{}, err
@@ -783,9 +780,6 @@ func (st *stackDeployment) prepare(ctx context.Context, rollback deploy.Rollback
 		opts.Target.CFN = cloudformation.New(st.target.cfn.Options(), func(o *cloudformation.Options) {
 			o.APIOptions = append(slices.Clip(o.APIOptions), awsmiddleware.AddUserAgentKeyValue("cdk-hotswap", "fallback"))
 		})
-	}
-	if err := st.invalidateHotswapCache(); err != nil {
-		return pass{}, err
 	}
 	if _, ok := method.(*DirectDeployment); ok {
 		return pass{direct: &deploy.DirectOptions{Target: opts.Target, StackInputs: opts.StackInputs}}, nil
@@ -881,16 +875,30 @@ func (st *stackDeployment) publishAdded(ctx context.Context, m *assets.Manifest)
 }
 
 // execute executes a pass's change set, or deploys it directly.
+// A change set whose execution was sent, or a direct deployment that wasn't a no-op, deletes the CDK CLI's hotswap cache for the stack, in the stack's own assembly's directory, whatever came of it, since either can replace the stack's template (G.6-D5).
 func (st *stackDeployment) execute(ctx context.Context, p pass) (deploy.Result, error) {
+	var r deploy.Result
+	var err error
+	invalidate := false
 	if p.direct != nil {
-		return deploy.Direct(ctx, *p.direct)
+		r, err = deploy.Direct(ctx, *p.direct)
+		d, ok := r.(*deploy.Deployed)
+		invalidate = !ok || !d.NoOp
+	} else {
+		r, err = p.cs.Execute(ctx)
+		switch r.(type) {
+		case *deploy.NeedsRollbackFirst, *deploy.ReplacementRequiresRollback:
+		default:
+			invalidate = !p.cs.HasNoChanges()
+		}
 	}
-	return p.cs.Execute(ctx)
-}
-
-// invalidateHotswapCache deletes the CDK CLI's hotswap cache for the stack, in its assembly's directory, as every deployment through CloudFormation does when it starts, after its skip check and before it prepares, executes or deploys anything: upstream's performDeployment, which deletes it whatever comes of the deployment, an empty change set's included, since any of them can replace the stack's template.
-func (st *stackDeployment) invalidateHotswapCache() error {
-	return deploy.InvalidateHotswapCache(st.s.Assembly.Dir, st.s.StackName, st.target.env.Account, st.target.env.Region)
+	if invalidate {
+		// The stack's own assembly's directory, a nested assembly's for a stack in a stage, is where the cache is read and written, as upstream's stackArtifact.assembly.directory is.
+		if ierr := deploy.InvalidateHotswapCache(st.s.Assembly.Dir, st.s.StackName, st.target.env.Account, st.target.env.Region); ierr != nil {
+			err = errors.Join(err, ierr)
+		}
+	}
+	return r, err
 }
 
 // report sends the messages of a stack deployed, and adds its outputs to the outputs file; it returns how long the deployment took, which its span's end reports.

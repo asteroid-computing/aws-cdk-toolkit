@@ -255,7 +255,8 @@
 //   - every update runs to its end before the stack fails, where upstream fails at the first error while the others carry on unwatched;
 //   - a changed nested stack that isn't CDK-managed, one without aws:asset:path metadata, can't be hotswapped, where upstream fails reading it.
 //
-// Every deployment through CloudFormation that isn't skipped deletes the cache when it starts, as upstream's does, so that an unchanged deployment after a hotswap is reverted skips from the next one on.
+// A deployment through CloudFormation deletes the cache only once a change set is executed, or a direct deployment changes the stack, where upstream deletes it when the deployment starts, before approval (G.6-D5).
+// So after a hotswap is reverted in the app, a deployment whose change set is empty keeps the cache, since the resources are still as the hotswap left them, and the next deployment isn't skipped either, until one deploys through CloudFormation with --revert-drift or changes the stack.
 //
 // Cancelling the context stops the waits, and the deployment, with no cache written and no fallback started; an update already sent goes on.
 package toolkit

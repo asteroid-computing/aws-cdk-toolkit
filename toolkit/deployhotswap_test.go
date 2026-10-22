@@ -21,6 +21,7 @@ import (
 
 	"github.com/asteroid-computing/aws-cdk-toolkit/internal/awsfake"
 	"github.com/asteroid-computing/aws-cdk-toolkit/internal/deploy"
+	"github.com/asteroid-computing/aws-cdk-toolkit/internal/fixtures"
 	"github.com/asteroid-computing/aws-cdk-toolkit/iohost"
 )
 
@@ -572,7 +573,7 @@ func TestDeployHotswapDecisions(t *testing.T) {
 			}
 		})
 	}
-	t.Run("a deployment after a hotswap is reverted deletes the cache, though its change set is empty, so the next one skips", func(t *testing.T) {
+	t.Run("a deployment after a hotswap is reverted keeps the cache when its change set is empty, so the next one isn't skipped (G.6-D5)", func(t *testing.T) {
 		e := newHotEnv(t)
 		e.givenHot(t, "")
 		reverted := hotAssembly(t, map[string]any{"Machine": machineDef(`"old"`)}, nil)
@@ -596,15 +597,47 @@ func TestDeployHotswapDecisions(t *testing.T) {
 		if got := e.calls("CreateChangeSet", "ExecuteChangeSet"); !slices.Equal(got, []string{"CreateChangeSet"}) {
 			t.Errorf("calls %v, want an empty change set, not executed", got)
 		}
-		if cacheOf(reverted) != nil {
-			t.Error("the cache wasn't deleted")
+		// The resources are still as the hotswap left them, at T1, so the cache is kept, and the next deployment isn't skipped either.
+		if cacheOf(reverted) == nil {
+			t.Error("the cache was deleted")
 		}
 		e.from = len(e.f.Calls())
 		if _, err := e.deploy(t, inDir(reverted), DeployOptions{}); err != nil {
 			t.Fatal(err)
 		}
-		if got := e.calls("CreateChangeSet", "ExecuteChangeSet"); len(got) != 0 {
-			t.Errorf("calls %v, want the deployment skipped", got)
+		if got := e.calls("CreateChangeSet", "ExecuteChangeSet"); !slices.Equal(got, []string{"CreateChangeSet"}) {
+			t.Errorf("calls %v, want another empty change set, not a skip", got)
+		}
+	})
+	t.Run("an executed change set deletes the cache of a stack in a stage, in its nested assembly's directory", func(t *testing.T) {
+		e := newHotEnv(t)
+		outdir := t.TempDir()
+		cache := filepath.Join(outdir, "assembly-Stage", ".hotswap-cache", "Stage-StackInStage.11111_eu-west-3.json")
+		if err := os.MkdirAll(filepath.Dir(cache), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(cache, []byte("{}"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		// The fixture's stack in the stage has no resources, so it is given one, to be deployed.
+		src := func(t *testing.T) Source {
+			dir := fixtures.CloudAssembly(t, "stack-with-stage")
+			stripTemplateAssets(t, dir)
+			if err := editJSON(filepath.Join(dir, "assembly-Stage", "StageStackInStage42D6D8D8.template.json"), func(m map[string]any) { m["Resources"] = handles("Handle") }); err != nil {
+				t.Fatal(err)
+			}
+			return FromAssemblyBuilder(func(_ context.Context, p BuilderProps) (string, error) {
+				return p.Outdir, os.CopyFS(p.Outdir, os.DirFS(dir))
+			}, AssemblyBuilderOptions{Outdir: outdir, DisableDefaultEnvironment: true})
+		}
+		if _, err := e.deploy(t, src, DeployOptions{Stacks: patterns("Stage/StackInStage")}); err != nil {
+			t.Fatal(err)
+		}
+		if got := e.calls("ExecuteChangeSet"); len(got) != 1 {
+			t.Fatalf("calls %v, want the change set executed", got)
+		}
+		if _, err := os.Stat(cache); !os.IsNotExist(err) {
+			t.Errorf("cache stat: %v, want it deleted", err)
 		}
 	})
 	t.Run("a failed update fails the stack, and doesn't fall back (M.1-D6)", func(t *testing.T) {

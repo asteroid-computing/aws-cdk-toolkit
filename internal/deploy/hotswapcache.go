@@ -38,7 +38,7 @@ func hotswapCachePath(assemblyDir, stackName, account, region string) string {
 }
 
 // InvalidateHotswapCache deletes the hotswap template cache that the CDK CLI keeps for the stack named stackName in an environment, in the cloud assembly directory assemblyDir: upstream's invalidateHotswapTemplateCache.
-// The deploy and orphan actions call it when a deployment through CloudFormation starts, once it isn't skipped, whatever comes of it, as upstream's performDeployment does, so that neither tool hotswaps against, or refuses to skip because of, a template the deployment may have replaced.
+// The deploy action calls it whenever a deployment executed a change set, or deployed directly and changed something, so that a CLI sharing the assembly directory doesn't hotswap against a template the deployment replaced (G.6-D5).
 // A cache that doesn't exist is no error.
 func InvalidateHotswapCache(assemblyDir, stackName, account, region string) error {
 	err := os.Remove(hotswapCachePath(assemblyDir, stackName, account, region))

@@ -373,9 +373,6 @@ func (o *orphaning) deployStep(ctx context.Context, template *cfntemplate.Object
 	if err := st.publishAdded(ctx, added); err != nil {
 		return nil, err
 	}
-	if err := st.invalidateHotswapCache(); err != nil {
-		return nil, err
-	}
 	cs, err := deploy.Prepare(ctx, opts)
 	if err != nil {
 		return nil, err
