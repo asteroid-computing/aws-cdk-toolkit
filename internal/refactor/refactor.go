@@ -24,6 +24,7 @@
 //   - the dependencies' digests in the graph's topological order, by Kahn's algorithm over the reverse edges, whose order is that of the templates' members, which [cfntemplate.Object] keeps.
 //
 // Ref, Fn::GetAtt and an Fn::ImportValue of a known export are references, and an Fn::ImportValue of an export whose value isn't an object is that value; DependsOn members, the Metadata's aws:cdk:path, and resources of type AWS::CDK::Metadata are left out.
+// So are __proto__ members, at any depth, because upstream copies each object by assigning its members to a new {}, where assigning __proto__ sets the copy's prototype, or does nothing, rather than adding a member; the dependencies still count those members' references, as upstream's graph reads the parsed template itself.
 // testdata/digest/digest.mjs runs upstream's own digest and graph code over the fixture corpus and a table of edge cases, and the tests compare every digest, in order, with the table it writes.
 //
 // Where upstream fails with a TypeError on a template CloudFormation would reject, detection carries on, as J.4-D10 does for the diff: a member of null, such as a null resource's Type, reads as missing, and a Fn::GetAtt that is neither a list nor a string names no resource.

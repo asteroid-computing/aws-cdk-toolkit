@@ -106,7 +106,7 @@ func addToHash(h hash.Hash, v any) {
 	}
 }
 
-// stripReferences returns a copy of v in which every object holding a Ref or Fn::GetAtt is replaced by a marker of its kind, and so is every Fn::ImportValue of an export whose value is one, while one of an export whose value isn't an object is replaced by that value; DependsOn members are dropped, since the dependencies' own digests account for them.
+// stripReferences returns a copy of v in which every object holding a Ref or Fn::GetAtt is replaced by a marker of its kind, and so is every Fn::ImportValue of an export whose value is one, while one of an export whose value isn't an object is replaced by that value; DependsOn members are dropped, since the dependencies' own digests account for them, and so are __proto__ members, as upstream's rebuild loses them.
 // An export's missing value becomes nil, which hashes as upstream's undefined does, as "null".
 func stripReferences(v any, exports map[string]export) any {
 	switch v := v.(type) {
@@ -141,7 +141,8 @@ func stripReferences(v any, exports map[string]export) any {
 		}
 		out := &cfntemplate.Object{}
 		for _, k := range v.Keys() {
-			if k == "DependsOn" {
+			// Upstream rebuilds the object by assigning to a new {}, where assigning __proto__ sets the prototype, or does nothing, rather than adding a member, so the key is never hashed.
+			if k == "DependsOn" || k == "__proto__" {
 				continue
 			}
 			m, _ := v.Get(k)

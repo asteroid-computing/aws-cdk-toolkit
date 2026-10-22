@@ -249,6 +249,22 @@ func TestDigestsOtherMetadata(t *testing.T) {
 	}
 }
 
+// A __proto__ member isn't hashed, at any depth, as upstream's copy of each object loses it, but its references are still dependencies.
+func TestDigestsProtoMember(t *testing.T) {
+	got := Digests(makeStacks(t, `{"Resources":{"A":{"Type":"T","Properties":{"__proto__":"s","P":1}},"B":{"Type":"T","Properties":{"P":1}}}}`), false)
+	if got["Stack1.A"] == "" || got["Stack1.A"] != got["Stack1.B"] {
+		t.Errorf("Digests() = %v, want A and B alike", got)
+	}
+	got = Digests(makeStacks(t, `{"Resources":{"Q":{"Type":"Q"},"A":{"Type":"T","__proto__":{"x":1},"Metadata":{"__proto__":null},"Properties":{"N":[{"__proto__":{"Ref":"Q"},"P":1}]}},"B":{"Type":"T","Metadata":{},"Properties":{"N":[{"P":1}]}}}}`), false)
+	if got["Stack1.A"] == got["Stack1.B"] {
+		t.Errorf("Digests() = %v, want A's dependency on Q to count", got)
+	}
+	g := newGraph(makeStacks(t, `{"Resources":{"Q":{"Type":"Q"},"A":{"Type":"T","Properties":{"__proto__":{"Ref":"Q"}}}}}`))
+	if deps := g.outNeighbors("Stack1.A"); !slices.Equal(deps, []string{"Stack1.Q"}) {
+		t.Errorf("A depends on %v, want Q", deps)
+	}
+}
+
 // Where upstream fails with a TypeError, detection reads the template as J.4-D10 reads null: as holding nothing.
 func TestDigestsBeyondUpstream(t *testing.T) {
 	t.Run("a null resource has no type", func(t *testing.T) {

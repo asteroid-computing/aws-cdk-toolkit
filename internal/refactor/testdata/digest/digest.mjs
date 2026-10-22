@@ -2,9 +2,8 @@
 //
 // Run it from the repository root with `node internal/refactor/testdata/digest/digest.mjs`, and again whenever the fixture corpus changes.
 //
-// computeResourceDigests, its helpers and ResourceGraph are upstream's own code, copied from
-// packages/@aws-cdk/toolkit-lib/lib/api/refactoring/digest.ts and graph.ts at aws/aws-cdk-cli commit 00fb6f633ebd6f4693afd4bc2e1519d6b53e0091,
-// with only their types and comments removed, and ToolkitError replaced by Error. That code is Copyright Amazon.com, Inc. or its affiliates, under the Apache License 2.0.
+// computeResourceDigests, its helpers and ResourceGraph are upstream's own code, copied from packages/@aws-cdk/toolkit-lib/lib/api/refactoring/digest.ts and graph.ts at aws/aws-cdk-cli commit 00fb6f633ebd6f4693afd4bc2e1519d6b53e0091, with only their types and comments removed, and ToolkitError replaced by Error.
+// That code is Copyright Amazon.com, Inc. or its affiliates, under the Apache License 2.0.
 //
 // The corpus's templates in a directory, other than empty files, are one set of stacks, named Stack1, Stack2 and so on in the order of their paths.
 // A case's templates are JSON text, read with JSON.parse, as the Go test reads them with cfntemplate.ParseJSON; its stacks are named as the corpus's, unless it names them.
@@ -274,6 +273,8 @@ const cases = [
   { name: 'numbers as JavaScript writes them', templates: ['{"Resources":{"A":{"Type":"T","Properties":{"P":1e21}},"B":{"Type":"T","Properties":{"P":1000000000000000000000}},"C":{"Type":"T","Properties":{"P":-0}},"D":{"Type":"T","Properties":{"P":0}},"E":{"Type":"T","Properties":{"P":0.1}},"F":{"Type":"T","Properties":{"P":1e-7}},"G":{"Type":"T","Properties":{"P":100}},"H":{"Type":"T","Properties":{"P":1e2}},"I":{"Type":"T","Properties":{"P":9007199254740993}},"J":{"Type":"T","Properties":{"P":1.5e300}},"K":{"Type":"T","Properties":{"P":123456789012}}}}'] },
   { name: 'keys sort by UTF-16 code units', templates: ['{"Resources":{"A":{"Type":"T","Properties":{"b":1,"B":2,"a":3,"é":4,"":5,"😀":6,"10":7,"9":8,"":9}},"B":{"Type":"T","Properties":{"😀":6,"":5}},"C":{"Type":"T","Properties":{"":5,"😀":6}}}}'] },
   { name: 'keys and values do not run together', templates: [`{"Resources":{"A":${bucket({ ab: 'c' })},"B":${bucket({ a: 'bc' })},"C":${bucket({ a: { b: 'c' } })}}}`] },
+  // Upstream copies each object by assigning to a new {}, where __proto__ sets the prototype rather than adding a member, so the key isn't hashed; its references still count as dependencies.
+  { name: '__proto__ members are not hashed', templates: ['{"Resources":{"Q":{"Type":"Q"},"A":{"Type":"T","Properties":{"__proto__":"s","P":1}},"B":{"Type":"T","Properties":{"P":1}},"C":{"Type":"T","Properties":{"N":{"__proto__":{"x":1},"y":2}}},"D":{"Type":"T","Properties":{"N":{"y":2}}},"E":{"Type":"T","__proto__":null,"Properties":{"P":1}},"F":{"Type":"T","Properties":{"P":1,"__proto__":{"Ref":"Q"}}},"G":{"Type":"T","Metadata":{"__proto__":[1],"aws:cdk:path":"S/G"},"Properties":{"P":1}},"H":{"Type":"T","Metadata":{},"Properties":{"P":1}},"I":{"Type":"T","Properties":{"L":[{"__proto__":5,"z":1}]}},"J":{"Type":"T","Properties":{"L":[{"z":1}]}}}}'] },
   { name: 'top-level attributes count', templates: ['{"Resources":{"A":{"Type":"T","Condition":"C1","DeletionPolicy":"Retain","UpdatePolicy":{"X":1}},"B":{"Type":"T","Condition":"C1","DeletionPolicy":"Retain","UpdatePolicy":{"X":1}},"C":{"Type":"T","DeletionPolicy":"Delete"}}}'] },
   { name: 'types', templates: ['{"Resources":{"A":{"Properties":{"P":1}},"B":{"Type":5,"Properties":{"P":1}},"C":{"Type":["a","b"],"Properties":{"P":1}},"D":{"Type":null,"Properties":{"P":1}},"E":{"Type":{"x":1}},"F":{"Type":"undefined","Properties":{"P":1}},"G":{"Type":"null","Properties":{"P":1}}}}'] },
   { name: 'resources that are not objects', templates: ['{"Resources":{"A":"abc","B":5,"C":[],"D":true,"E":false,"F":0,"G":"","H":[{"Ref":"A"}]}}'] },
