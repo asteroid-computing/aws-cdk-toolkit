@@ -54,6 +54,7 @@ func TestDiffCorpus(t *testing.T) {
 	for _, tc := range []struct {
 		name, fixture string
 		deployed      func(t *testing.T) string // the template file deployed as Stack1, or nil for nothing deployed
+		synthesized   string                    // a template file in place of the fixture's Stack1, or empty for the fixture's
 	}{
 		{name: "stack-with-bucket", fixture: "stack-with-bucket"},
 		{name: "stack-with-role", fixture: "stack-with-role"},
@@ -72,13 +73,29 @@ func TestDiffCorpus(t *testing.T) {
 		{name: "stack-with-bucket-edited-to-stack-with-bucket", fixture: "stack-with-bucket", deployed: func(*testing.T) string {
 			return filepath.Join("testdata", "diff", "stack-with-bucket-edited.template.json")
 		}},
+		// An update in place: Tags and VersioningConfiguration's Status change value, with their old and new values shown.
+		{name: "stack-with-bucket-properties-updated", fixture: "stack-with-bucket", deployed: func(*testing.T) string {
+			return filepath.Join("testdata", "diff", "stack-with-bucket-old-properties.template.json")
+		}, synthesized: filepath.Join("testdata", "diff", "stack-with-bucket-new-properties.template.json")},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			e := newDiffEnv(t)
 			if tc.deployed != nil {
 				e.deployedFrom(t, "Stack1", tc.deployed(t))
 			}
-			e.mustDiff(t, fixture(tc.fixture), DiffOptions{Method: &TemplateOnlyDiff{}})
+			src := fixture(tc.fixture)
+			if tc.synthesized != "" {
+				b, err := os.ReadFile(tc.synthesized)
+				if err != nil {
+					t.Fatal(err)
+				}
+				src = edited(tc.fixture, func(t *testing.T, dir string) {
+					if err := os.WriteFile(filepath.Join(dir, "Stack1.template.json"), b, 0o644); err != nil {
+						t.Fatal(err)
+					}
+				})
+			}
+			e.mustDiff(t, src, DiffOptions{Method: &TemplateOnlyDiff{}})
 			wantGolden(t, tc.name, e.diffMessages())
 		})
 	}
