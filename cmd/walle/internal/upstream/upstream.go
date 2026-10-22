@@ -29,7 +29,8 @@ const (
 	// A full SHA, not a tag or branch, so the pinned tree can never move underneath us.
 	Commit = "00fb6f633ebd6f4693afd4bc2e1519d6b53e0091"
 
-	// ToolkitLibVersion is the @aws-cdk/toolkit-lib version at [Commit], recorded for readers; nothing resolves it.
+	// ToolkitLibVersion is the @aws-cdk/toolkit-lib version at [Commit].
+	// `./walle compare differential` runs this release as its reference, and `./walle upstream differential` pins it (L.4-D1).
 	ToolkitLibVersion = "1.42.0"
 
 	// CLIVersion is the aws-cdk CLI release at [Commit]: the commit is two past the aws-cdk@v2.1143.0 tag, and neither touches the CLI or toolkit-lib.
