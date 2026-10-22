@@ -53,4 +53,4 @@ var SpanPublishAsset = SpanDef[iohost.PublishAsset, iohost.SpanEnd]{Name: "Publi
 
 // SpanHotswap is upstream's HOTSWAP span, "hotswap-deployment".
 // It starts with CDK_TOOLKIT_I5400 and ends with CDK_TOOLKIT_I5410.
-var SpanHotswap = SpanDef[any, any]{Name: "hotswap-deployment", Start: iohost.ToolkitI5400, End: iohost.ToolkitI5410}
+var SpanHotswap = SpanDef[iohost.HotswapDeploymentAttempt, iohost.HotswapResult]{Name: "hotswap-deployment", Start: iohost.ToolkitI5400, End: iohost.ToolkitI5410}

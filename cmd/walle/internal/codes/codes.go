@@ -70,6 +70,10 @@ var payloads = map[string]string{
 	"DriftResultPayload":                 "DriftResultPayload",
 	"SingleStack":                        "SingleStack",
 	"AssetsPayload":                      "AssetsPayload",
+	"HotswapDeploymentAttempt":           "HotswapDeploymentAttempt",
+	"HotswapDeploymentDetails":           "HotswapDeploymentDetails",
+	"HotswappableChange":                 "HotswappableChange",
+	"HotswapResult":                      "HotswapResult",
 }
 
 // Entry is one code in upstream's registry.
