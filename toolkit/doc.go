@@ -5,7 +5,7 @@
 
 // Package toolkit synthesizes, diffs, deploys and destroys AWS CDK apps: a Go port of @aws-cdk/toolkit-lib.
 //
-// The package is being built: [Toolkit.Synth], [Toolkit.List], [Toolkit.Bootstrap], [Toolkit.Deploy], [Toolkit.Rollback], [Toolkit.Destroy], [Toolkit.Drift], [Toolkit.PublishAssets], [Toolkit.Validate] and [Toolkit.Orphan] are its first actions.
+// The package is being built: [Toolkit.Synth], [Toolkit.List], [Toolkit.Bootstrap], [Toolkit.Deploy], [Toolkit.Rollback], [Toolkit.Destroy], [Toolkit.Drift], [Toolkit.PublishAssets], [Toolkit.Validate], [Toolkit.Orphan] and [Toolkit.Diff] are its first actions.
 // Its design, and how it maps upstream's TypeScript API into Go, are recorded in docs/getting-started/adr-0001-port-toolkit-lib-to-go.md.
 //
 // # Toolkit
@@ -200,7 +200,7 @@
 // An app writes its validation report despite errors only when it is synthesized with the context value @aws-cdk/core:failSynthOnValidationErrors false, which the CLI sets for cdk validate and a caller sets in its source's context.
 //
 // Online validation creates a change set for each stack, publishing its template first, as deploy does (M.10-D5); it never executes the change set, and deletes it again, with the stack it created, as upstream's validation does, keeping a stack that existed before in any state (M.10-D3).
-// The change set's preparation is shared with the diff's change set to come, J.6 (M.10-D2).
+// The change set's preparation is shared with the diff's change set, [Toolkit.Diff] (M.10-D2).
 // An error in one stack's online validation is a warning, CDK_TOOLKIT_W9602, and the next stack is validated, as upstream's is.
 // It departs from upstream where upstream is wrong:
 //
