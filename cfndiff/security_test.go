@@ -1,3 +1,8 @@
+// Copyright 2026 Asteroid Computing
+// SPDX-License-Identifier: Apache-2.0
+//
+// Portions derived from the AWS CDK (github.com/aws/aws-cdk-cli), Copyright Amazon.com, Inc. or its affiliates, licensed under the Apache License 2.0, and modified; see NOTICE.
+
 package cfndiff
 
 // The tests in this file are J.4's own, each pinning a behaviour of the extraction J.4's recommendation (#74) confirmed by running upstream, or an upstream defect it fixes.

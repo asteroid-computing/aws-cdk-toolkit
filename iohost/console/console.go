@@ -1,3 +1,8 @@
+// Copyright 2026 Asteroid Computing
+// SPDX-License-Identifier: Apache-2.0
+//
+// Portions derived from the AWS CDK (github.com/aws/aws-cdk-cli), Copyright Amazon.com, Inc. or its affiliates, licensed under the Apache License 2.0, and modified; see NOTICE.
+
 // Package console provides hosts that write the toolkit's messages to a terminal or a log stream: a Go port of upstream's NonInteractiveIoHost.
 //
 // [Default] is the host the toolkit uses when its caller passes none.

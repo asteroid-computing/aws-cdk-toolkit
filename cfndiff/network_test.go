@@ -1,3 +1,8 @@
+// Copyright 2026 Asteroid Computing
+// SPDX-License-Identifier: Apache-2.0
+//
+// Portions derived from the AWS CDK (github.com/aws/aws-cdk-cli), Copyright Amazon.com, Inc. or its affiliates, licensed under the Apache License 2.0, and modified; see NOTICE.
+
 package cfndiff
 
 // The tests in this file are ported from upstream's packages/@aws-cdk/cloudformation-diff/test/network/rule.test.ts and test/network/detect-changes.test.ts at the pinned commit, as J.4-D11 lists them; each names its upstream test.

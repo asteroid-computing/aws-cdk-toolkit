@@ -1,3 +1,8 @@
+// Copyright 2026 Asteroid Computing
+// SPDX-License-Identifier: Apache-2.0
+//
+// Portions derived from the AWS CDK (github.com/aws/aws-cdk-cli), Copyright Amazon.com, Inc. or its affiliates, licensed under the Apache License 2.0, and modified; see NOTICE.
+
 // Package cdkerr defines the error type every package in this module returns for toolkit failures: a Go port of upstream's ToolkitError and its subclasses.
 //
 // Upstream has one class per category (AuthenticationError, BootstrapError, ...), each recognised by an isXError function.

@@ -1,3 +1,8 @@
+// Copyright 2026 Asteroid Computing
+// SPDX-License-Identifier: Apache-2.0
+//
+// Portions derived from the AWS CDK (github.com/aws/aws-cdk-cli), Copyright Amazon.com, Inc. or its affiliates, licensed under the Apache License 2.0, and modified; see NOTICE.
+
 // Package stackevents reads a stack's CloudFormation events while an operation runs on it, as upstream's api/stack-events does: a [Poller] that reads them, nested stacks' included, a [Monitor] that sends them to the host as they arrive, and the resource errors that explain a failure.
 //
 // Deploy, destroy and rollback monitor stacks with it, and diagnosis reads its errors, which is why it isn't part of a deploy package (EG-2).

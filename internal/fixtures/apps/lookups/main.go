@@ -1,3 +1,6 @@
+// Copyright 2026 Asteroid Computing
+// SPDX-License-Identifier: Apache-2.0
+
 // Command lookups is a CDK app whose synthesis needs context lookups, for comparing the toolkit's context providers with the CDK CLI's against a real account: `./walle compare lookups`.
 //
 // Its one stack deploys to the default account and region, which both the CLI and the toolkit give an app as CDK_DEFAULT_ACCOUNT and CDK_DEFAULT_REGION.

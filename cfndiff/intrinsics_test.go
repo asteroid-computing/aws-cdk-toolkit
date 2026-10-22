@@ -1,3 +1,8 @@
+// Copyright 2026 Asteroid Computing
+// SPDX-License-Identifier: Apache-2.0
+//
+// Portions derived from the AWS CDK (github.com/aws/aws-cdk-cli), Copyright Amazon.com, Inc. or its affiliates, licensed under the Apache License 2.0, and modified; see NOTICE.
+
 package cfndiff
 
 // The first nine tests in this file are ported from upstream's packages/@aws-cdk/cloudformation-diff/test/render-intrinsics.test.ts at the pinned commit, which J.4-D5 moves from J.5 to J.4; each names its upstream test.

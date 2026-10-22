@@ -1,3 +1,6 @@
+// Copyright 2026 Asteroid Computing
+// SPDX-License-Identifier: Apache-2.0
+
 // Package report reports upstream's toolkit-lib releases against the pin, one GitHub issue per release: the weekly upstream-diff job of L.7 (#105).
 //
 // The decisions it carries out, from the recommendation on #105:

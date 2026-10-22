@@ -1,3 +1,6 @@
+// Copyright 2026 Asteroid Computing
+// SPDX-License-Identifier: Apache-2.0
+
 // Command activityreplay plays a recorded deployment through the console host with the progress bar on, so the live view can be checked by eye in a real terminal without deploying anything.
 //
 // Run it from the repository root, in the terminal to check:

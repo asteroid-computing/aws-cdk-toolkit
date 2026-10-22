@@ -10,6 +10,7 @@
 - **Amended:** 2026-10-05, the library also reads `CDK_S3_FORCE_PATH_STYLE`, and `AWS_ENDPOINT_URL_S3` or `AWS_ENDPOINT_URL` for a loopback host, to choose S3's addressing, as upstream does ([H.2-D7](https://github.com/asteroid-computing/aws-cdk-toolkit/issues/63))
 - **Amended:** 2026-10-05, the docker CLI and container image executables inherit the process's environment, and `CDK_DOCKER` names the CLI, as upstream reads it ([Epic H, EH-2](https://github.com/asteroid-computing/aws-cdk-toolkit/issues/61), [H.3-D2](https://github.com/asteroid-computing/aws-cdk-toolkit/issues/64))
 - **Amended:** 2026-10-06, the CDK CLI's own commands and executables that toolkit-lib doesn't contain are outside the port: `cdk migrate` and its `cdk-from-cfn` generator, and the `docker-credential-cdk-assets` helper ([M.8](https://github.com/asteroid-computing/aws-cdk-toolkit/issues/100), [H.4](https://github.com/asteroid-computing/aws-cdk-toolkit/issues/65))
+- **Amended:** 2026-10-20, the Licensing consequence points to ADR 0002, which decides the licence ([L.6](https://github.com/asteroid-computing/aws-cdk-toolkit/issues/104))
 - **Upstream baseline:** `@aws-cdk/toolkit-lib` 1.42.0, [aws/aws-cdk-cli@00fb6f6](https://github.com/aws/aws-cdk-cli/tree/00fb6f633ebd6f4693afd4bc2e1519d6b53e0091)
 - **Tracking:** [Epic 0: Decide and set up](https://github.com/asteroid-computing/aws-cdk-toolkit/issues/1), [0.1](https://github.com/asteroid-computing/aws-cdk-toolkit/issues/2)
 
@@ -251,8 +252,7 @@ Decided so far:
 - **Node** remains a requirement for synthesizing Go CDK apps, but not for deploying an existing `cdk.out`.
 - **Licensing.**
   The port is a derivative of Apache-2.0 code.
-  Choosing this repository's licence, and how files derived from upstream are attributed, is deferred to a separate decision before the first release.
-  Until then, copied upstream material records its source and licence beside it, as the fixture corpus does.
+  [ADR 0002](adr-0002-licence-and-upstream-attribution.md) records its licence, Apache-2.0, and how files derived from upstream are attributed.
 
 ## Alternatives considered
 
