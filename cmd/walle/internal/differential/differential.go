@@ -15,7 +15,8 @@
 //   - A selection gives the IDs the list action returns, in order, or the name of its error: the ToolkitError's name upstream, which is its code, and the cdkerr.Error's Code here; a difference fails (L.4-D3).
 //   - A diff gives the model, normalized as diffcheck's model documents, and the text, without colour; a difference in the model fails, and one in the text is reported, not failed, since ADR 0001 sets no byte parity on diff text (L.4-D3).
 //
-// A difference fails unless a [Divergence] explains it, and a divergence that explains none fails too, so the table can't go stale (L.4-D5).
+// A difference fails unless a [Divergence] explains it: one that applies to its case and expects that difference.
+// A divergence that explains none fails too, so the table can't go stale (L.4-D5).
 //
 // # The cases
 //

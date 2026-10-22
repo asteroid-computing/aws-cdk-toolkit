@@ -48,7 +48,7 @@ func ReadResults(r io.Reader) (map[string]Result, error) {
 
 // Divergence is a known difference between the toolkit and toolkit-lib, which an approved decision explains (L.4-D5).
 type Divergence struct {
-	// Decision is the approved decision the difference comes from, such as "B.4" or "J.2-D6".
+	// Decision is the approved decision the difference comes from, such as "B.4-D1" or "J.2-D6".
 	Decision string
 
 	// Cases matches the names of the cases it applies to.
@@ -56,7 +56,14 @@ type Divergence struct {
 
 	// What says what differs.
 	What string
+
+	// Expect reports whether the two results of a case it applies to differ as What says: the toolkit's, ours, and toolkit-lib's, theirs.
+	// A case it applies to whose results differ any other way is a failure, not explained.
+	Expect func(c Case, ours, theirs Result) bool
 }
+
+// Uncoded is the name diffcheck gives an error without a code, which toolkit-lib's errors all have.
+const Uncoded = "(no code)"
 
 // Divergences are the known differences: each fix of an upstream defect adds its entry in the pull request that applies it, which shows the fix changes what it says and nothing more.
 var Divergences = []Divergence{
@@ -64,17 +71,51 @@ var Divergences = []Divergence{
 		Decision: "B.4-D1",
 		Cases:    regexp.MustCompile(`^select/.*/(brace|extglob):`),
 		What:     "a stack pattern with a brace expansion or an extglob is an error, without a code, where toolkit-lib's picomatch matches it",
+		Expect:   rejectsUnsupportedSyntax,
 	},
 	{
 		Decision: "B.4-D1",
 		Cases:    regexp.MustCompile(`^select/.*/class:\[\[:`),
-		What:     "a POSIX class in a stack pattern, such as [[:alpha:]], isn't one to path.Match, where it is to picomatch",
+		What:     "a POSIX class in a stack pattern, such as [[:alpha:]], isn't one to path.Match, so the toolkit's pattern matches no stack where picomatch's matches some",
+		Expect:   matchesNoneWhereToolkitLibMatches,
 	},
 	{
+		// Pending the owner's decision on #90: (A) read the ! literally, as picomatch does, which removes this entry, or (B) keep the rewrite as a recorded divergence.
 		Decision: "B.4-D1",
 		Cases:    regexp.MustCompile(`^select/.*/class:\[!`),
-		What:     "a class written [!...] in a stack pattern is rewritten to path.Match's [^...], which excludes what it lists, where picomatch reads the ! as one more character the class includes",
+		What:     "a class written [!...] in a stack pattern is rewritten to path.Match's [^...], which excludes what it lists, where picomatch reads the ! as one more character the class includes, so the two match disjoint stacks: the toolkit's [!A-Z]* those whose IDs don't start with a capital, and toolkit-lib's those whose do; pending the owner's decision: read the ! literally, or keep the rewrite as a recorded divergence",
+		Expect:   matchesDisjointStacks,
 	},
+}
+
+// rejectsUnsupportedSyntax reports whether the toolkit rejects the case's patterns for a brace expansion or an extglob, with an error without a code, and toolkit-lib doesn't.
+func rejectsUnsupportedSyntax(_ Case, ours, theirs Result) bool {
+	return ours.Error == Uncoded && (strings.Contains(ours.Message, "uses a brace expansion") || strings.Contains(ours.Message, "uses an extglob")) && theirs.Error != Uncoded
+}
+
+// matchesNoneWhereToolkitLibMatches reports whether the toolkit gives what the case's strategy gives when its patterns match no stack, and toolkit-lib what it gives when they match some.
+func matchesNoneWhereToolkitLibMatches(c Case, ours, theirs Result) bool {
+	if c.Select == nil {
+		return false
+	}
+	switch c.Select.Strategy {
+	case "pattern-match":
+		return ours.Error == "" && len(ours.Stacks) == 0 && theirs.Error == "" && len(theirs.Stacks) > 0
+	case "pattern-must-match":
+		return ours.Error == "NoStacksMatched" && theirs.Error == "" && len(theirs.Stacks) > 0
+	case "pattern-must-match-single":
+		// Matching none is as ambiguous as matching several, so only matching one differs.
+		return ours.Error == "AmbiguousStackSelection" && theirs.Error == "" && len(theirs.Stacks) > 0
+	}
+	return false
+}
+
+// matchesDisjointStacks reports whether the two sides' patterns match disjoint stacks: one side's match none where the other's match some, either way round, or both select stacks and no stack is selected by both.
+func matchesDisjointStacks(c Case, ours, theirs Result) bool {
+	if matchesNoneWhereToolkitLibMatches(c, ours, theirs) || matchesNoneWhereToolkitLibMatches(c, theirs, ours) {
+		return true
+	}
+	return ours.Error == "" && theirs.Error == "" && len(ours.Stacks) > 0 && len(theirs.Stacks) > 0 && !slices.ContainsFunc(ours.Stacks, func(s string) bool { return slices.Contains(theirs.Stacks, s) })
 }
 
 // Report is the outcome of [Compare].
@@ -82,7 +123,7 @@ type Report struct {
 	// Compared is the number of cases compared.
 	Compared int
 
-	// Failures describes each difference no divergence explains, and each case a side has no result for.
+	// Failures describes each difference no divergence explains, each that isn't the difference the divergence applying to its case expects, and each case a side has no result for.
 	Failures []string
 
 	// Explained holds the differences each divergence explains, in the order of the cases, indexed as the divergences given to [Compare].
@@ -119,11 +160,14 @@ func Compare(cases []Case, ours, theirs map[string]Result, known []Divergence) R
 			continue
 		}
 		i := slices.IndexFunc(known, func(k Divergence) bool { return k.Cases.MatchString(c.Name) })
-		if i < 0 {
+		switch {
+		case i < 0:
 			r.Failures = append(r.Failures, c.Name+": "+d)
-			continue
+		case !known[i].Expect(c, o, t):
+			r.Failures = append(r.Failures, fmt.Sprintf("%s: %s, which isn't the difference %s explains for the case: %s", c.Name, d, known[i].Decision, known[i].What))
+		default:
+			r.Explained[i] = append(r.Explained[i], c.Name+": "+d)
 		}
-		r.Explained[i] = append(r.Explained[i], c.Name+": "+d)
 	}
 	for i, k := range known {
 		if len(r.Explained[i]) == 0 {
