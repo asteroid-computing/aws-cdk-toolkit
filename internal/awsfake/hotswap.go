@@ -169,7 +169,7 @@ func ccResult(v any) Response {
 
 // ccError is an error as Cloud Control's JSON protocol sends it.
 func ccError(code, message string) Response {
-	b, err := json.Marshal(map[string]string{"__type": code, "message": message}, json.Deterministic(true))
+	b, err := json.Marshal(map[string]string{"__type": code, "Message": message}, json.Deterministic(true))
 	if err != nil {
 		panic(err)
 	}
