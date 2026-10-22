@@ -1,0 +1,83 @@
+name: Release
+
+# release-please (https://github.com/googleapis/release-please) reads the Conventional Commits that land on main and keeps one release pull request open, which adds the next version's section to CHANGELOG.md and moves .release-please-manifest.json (L.5, #91).
+# Merging that pull request makes the next run tag vX.Y.Z on main and create the GitHub release; the tag is the Go module version, which internal/buildinfo reads back from a consumer's build, so no file in the repository carries the version.
+# The configuration is release-please-config.json; the process is in docs/getting-started/releasing.md.
+#
+# release-please acts as the organisation's release GitHub App, with an installation token minted from the RELEASE_PLEASE_CLIENT_ID and RELEASE_PLEASE_PRIVATE_KEY org secrets.
+# Pull requests and tags made with the default GITHUB_TOKEN never start workflows, so with the App's token the release pull request runs pull-request.yaml like any other.
+# The App's installation needs read and write access to contents, pull requests and issues on this repository.
+# Nothing here touches AWS.
+
+on:
+  push:
+    branches:
+      - main
+
+# The default GITHUB_TOKEN is not used: release-please works through the API with the App's token, which also checks out and edits the release's notes.
+permissions: {}
+
+# Never cancel a release run part-way: a cancelled run could leave a tag without its GitHub release.
+concurrency:
+  group: release-please
+  cancel-in-progress: false
+
+jobs:
+  release-please:
+    name: Release PR and tag
+    runs-on: ubuntu-latest
+    steps:
+      # Without owner or repositories inputs, the token is scoped to this repository only, and it is revoked when the job ends.
+      # The permission inputs narrow it to what release-please uses, whatever else the App is granted: contents to commit to the release branch and create the tag and release, pull requests to open and update the release pull request, and issues to label it, since labels go through the issues API and release-please finds its merged release pull request by its label.
+      # client-id is v3's input, and app-id is deprecated (action.yml at v3.3.0); actionlint 1.7.12 bundles older metadata for this action and wrongly reports client-id as undefined.
+      - name: Create a GitHub App token
+        id: app-token
+        # https://github.com/actions/create-github-app-token
+        uses: actions/create-github-app-token@v3
+        with:
+          client-id: ${{ secrets.RELEASE_PLEASE_CLIENT_ID }}
+          private-key: ${{ secrets.RELEASE_PLEASE_PRIVATE_KEY }}
+          permission-contents: write
+          permission-pull-requests: write
+          permission-issues: write
+
+      - name: Release
+        id: release
+        # https://github.com/googleapis/release-please-action
+        uses: googleapis/release-please-action@v5
+        with:
+          token: ${{ steps.app-token.outputs.token }}
+          config-file: release-please-config.json
+          manifest-file: .release-please-manifest.json
+
+      # The remaining steps run only in the run that created a release, and name the upstream baseline in its notes (L.5-D1).
+      # The line comes from the pin in cmd/walle/internal/upstream, through ./walle upstream baseline, so nothing here parses Go or Markdown.
+      # The App's token checks out, since the default GITHUB_TOKEN has no permissions here; it isn't kept in git's configuration.
+      - name: Checkout
+        if: steps.release.outputs.release_created == 'true'
+        # https://github.com/actions/checkout
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ steps.release.outputs.sha }}
+          token: ${{ steps.app-token.outputs.token }}
+          persist-credentials: false
+
+      # As in pull-request.yaml.
+      - name: Setup Go
+        if: steps.release.outputs.release_created == 'true'
+        # https://github.com/actions/setup-go
+        uses: actions/setup-go@v6
+        with:
+          go-version: "1.27"
+          cache-dependency-path: "**/go.sum"
+
+      - name: Add the upstream baseline to the release notes
+        if: steps.release.outputs.release_created == 'true'
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ steps.release.outputs.tag_name }}
+        run: |
+          baseline="$(./walle upstream baseline)"
+          notes="$(gh release view "$TAG" --json body --jq .body)"
+          printf '%s\n\n%s\n' "$notes" "$baseline" | gh release edit "$TAG" --notes-file -

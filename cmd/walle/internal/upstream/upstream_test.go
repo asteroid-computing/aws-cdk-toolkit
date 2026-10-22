@@ -114,6 +114,18 @@ func TestExtract(t *testing.T) {
 	}
 }
 
+func TestBaseline(t *testing.T) {
+	got := Baseline()
+	for _, want := range []string{"https://github.com/" + Repository + "/tree/" + Commit, Commit[:7], "`@aws-cdk/toolkit-lib` " + ToolkitLibVersion} {
+		if !strings.Contains(got, want) {
+			t.Errorf("Baseline() = %q, want it to contain %q", got, want)
+		}
+	}
+	if strings.Contains(got, "\n") {
+		t.Errorf("Baseline() = %q, want one line", got)
+	}
+}
+
 func TestReadFile(t *testing.T) {
 	const name = "packages/@aws-cdk/toolkit-lib/lib/api/io/private/messages.ts"
 	tb := func() *bytes.Buffer {
