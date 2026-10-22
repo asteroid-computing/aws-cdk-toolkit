@@ -56,7 +56,7 @@ func (e *env) deployOrSkip(t *testing.T, o skipOptions) (Result, error) {
 		return nil, err
 	}
 	opts := PrepareOptions{Target: target, StackInputs: StackInputs{Parameters: params.API, Tags: StackTags(o.tags, stack.Tags), NotificationARNs: arns}, ChangeSet: o.changeSet, NoExecute: o.noExecute, Force: o.force}
-	if d, err := CanSkipWith(ctx, opts, template, params, o.skip); d != nil || err != nil {
+	if d, err := CanSkip(ctx, opts, template, params, o.skip); d != nil || err != nil {
 		return d, err
 	}
 	if opts.Template, err = cfnstack.BodyParameter(ctx, e.io, stack, testEnvironment, nil, nil, nil); err != nil {

@@ -33,6 +33,7 @@
 // # The cache
 //
 // After applying, the synthesized templates are written to the cache as the new deployed ones, as upstream writes them, including in hotswap-only mode the changes it skipped, so that the next hotswap doesn't see them (M.1-D9, mirrored as a limit of hotswap-only mode).
+// A cancelled deployment writes no cache, and its cancellation escapes Try, even from a read an expression needed, rather than reject the change that needed it.
 // See internal/deploy for the cache itself.
 //
 // # The evaluator
@@ -192,6 +193,10 @@ func hotswapDeployment(ctx context.Context, io *iohelper.Helper, opts Options) (
 	}
 
 	applyErr := applyAll(ctx, io, cfg, ops)
+	if applyErr == nil {
+		// A cancelled deployment didn't establish what its changes left deployed, so it writes no cache.
+		applyErr = ctx.Err()
+	}
 	if applyErr == nil {
 		// The synthesized templates are the next hotswap's baseline (M.1-D9).
 		applyErr = deploy.WriteHotswapCache(s.Assembly.Dir, s.StackName, env.Account, env.Region, opts.Template, nested)

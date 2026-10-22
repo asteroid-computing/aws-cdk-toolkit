@@ -6,6 +6,7 @@
 package hotswap
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"strings"
@@ -338,16 +339,60 @@ func TestEvaluateRules(t *testing.T) {
 		ev := e.evaluatorOf(t, `{}`, nil)
 		e.f.On("DescribeType", awsfake.QueryResponse("DescribeType", &cloudformation.DescribeTypeOutput{Schema: aws.String(`{"createOnlyProperties": ["/properties/QueueName", "/properties/Nested/Inner", "/properties/A~1B", "/other/X", 5]}`)}))
 		for range 2 {
-			if got := ev.createOnlyProperties(t.Context(), "AWS::SQS::Queue"); fmt.Sprint(got) != "[QueueName Nested A/B]" {
-				t.Errorf("createOnlyProperties() = %v", got)
+			if got, err := ev.createOnlyProperties(t.Context(), "AWS::SQS::Queue"); err != nil || fmt.Sprint(got) != "[QueueName Nested A/B]" {
+				t.Errorf("createOnlyProperties() = %v, %v", got, err)
 			}
 		}
 		if n := len(e.f.CallsTo("DescribeType")); n != 1 {
 			t.Errorf("DescribeType called %d times, want 1", n)
 		}
 		e.f.OnError("DescribeType", 400, `<ErrorResponse><Error><Code>TypeNotFoundException</Code><Message>no</Message></Error></ErrorResponse>`)
-		if got := ev.createOnlyProperties(t.Context(), "AWS::No::Type"); len(got) != 0 {
-			t.Errorf("createOnlyProperties() of an unknown type = %v, want none", got)
+		if got, err := ev.createOnlyProperties(t.Context(), "AWS::No::Type"); err != nil || len(got) != 0 {
+			t.Errorf("createOnlyProperties() of an unknown type = %v, %v, want none", got, err)
+		}
+		// A cancellation isn't a schema that can't be read, so it is returned, and nothing is remembered.
+		ctx, cancel := context.WithCancel(t.Context())
+		cancel()
+		if got, err := ev.createOnlyProperties(ctx, "AWS::Other::Type"); !errors.Is(err, context.Canceled) {
+			t.Errorf("createOnlyProperties() with a cancelled context = %v, %v, want context.Canceled", got, err)
+		}
+		if _, ok := ev.createOnly["AWS::Other::Type"]; ok {
+			t.Error("a cancelled read was remembered")
+		}
+	})
+	runEval(t, "an evaluation error behind an attribute is named Error, as upstream's CfnEvaluationException is", func(t *testing.T, e *evalEnv) {
+		ev := e.evaluatorOf(t, `{"Resources": {"Auth": {"Type": "AWS::ApiGateway::Authorizer", "Properties": {"RestApiId": {"Ref": "Missing"}}}}}`, nil)
+		e.resources(summary("Auth", "AWS::ApiGateway::Authorizer", "auth-id"))
+		wantEvaluationError(t, ev, `{"Fn::GetAtt": ["Auth", "Foo"]}`, "Could not find 'Foo' attribute of the 'AWS::ApiGateway::Authorizer' resource becausean error occured while attempting to retrieve the information: 'Error:Parameter or resource 'Missing' could not be found for evaluation'")
+	})
+	runEval(t, "a cancellation while reading an attribute escapes as the cancellation", func(t *testing.T, e *evalEnv) {
+		ev := e.evaluatorOf(t, `{"Resources": {"MyCustom": {"Type": "AWS::Custom::Thing", "Properties": {}}}}`, nil)
+		e.resources(summary("MyCustom", "AWS::Custom::Thing", "phys-id"))
+		ctx, cancel := context.WithCancel(t.Context())
+		e.f.Handle("GetResource", func(awsfake.Call) awsfake.Response {
+			cancel()
+			return awsfake.Response{Status: 400, Body: `{"__type": "ResourceNotFoundException", "Message": "Resource not found"}`}
+		})
+		_, err := ev.evaluate(ctx, expr(t, `{"Fn::GetAtt": ["MyCustom", "Bar"]}`))
+		if !errors.Is(err, context.Canceled) || IsEvaluationError(err) {
+			t.Errorf("evaluate() error = %v, want the cancellation, not an evaluation error", err)
+		}
+	})
+	t.Run("nested stacks are searched in the order of each template's resources", func(t *testing.T) {
+		child := func(name string) map[string]cfnstack.NestedStack {
+			return map[string]cfnstack.NestedStack{"X": {PhysicalName: name}}
+		}
+		withX := tplOf(t, `{"Resources": {"X": {"Type": "AWS::CloudFormation::Stack"}}}`)
+		nested := map[string]cfnstack.NestedStack{
+			"A": {PhysicalName: "a", Generated: withX, Nested: child("from-a")},
+			"B": {PhysicalName: "b", Generated: withX, Nested: child("from-b")},
+		}
+		root := tplOf(t, `{"Resources": {"B": {"Type": "AWS::CloudFormation::Stack"}, "Other": {"Type": "AWS::SQS::Queue"}, "A": {"Type": "AWS::CloudFormation::Stack"}}}`)
+		if n, ok := findNestedStack("X", nested, root); !ok || n.PhysicalName != "from-b" {
+			t.Errorf("findNestedStack() = %+v, %t, want B's X, the first in template order", n, ok)
+		}
+		if n, ok := findNestedStack("A", nested, root); !ok || n.PhysicalName != "a" {
+			t.Errorf("findNestedStack(A) = %+v, %t, want A", n, ok)
 		}
 	})
 }

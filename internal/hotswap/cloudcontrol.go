@@ -67,7 +67,10 @@ func cloudControlDetector(ctx context.Context, logicalID string, c *resourceChan
 	resourceType := c.resourceType()
 
 	// Create-only properties need a replacement, which a patch can't apply, so they are rejected before anything is sent: hotswap-only mode skips them, and fall-back mode deploys through CloudFormation.
-	createOnly := ev.createOnlyProperties(ctx, resourceType)
+	createOnly, err := ev.createOnlyProperties(ctx, resourceType)
+	if err != nil {
+		return nil, nil, err
+	}
 	cc := classifyChanges(c, slices.DeleteFunc(slices.Clone(changed), func(name string) bool { return slices.Contains(createOnly, name) }))
 	rejected := cc.reportUnhotswappable()
 	if len(cc.hotswappable) == 0 {

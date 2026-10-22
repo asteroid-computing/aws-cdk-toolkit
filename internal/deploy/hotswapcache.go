@@ -17,7 +17,7 @@ import (
 )
 
 // The CDK CLI's hotswap template cache, which this toolkit reads and writes exactly as the CLI does, so that the two can share an assembly directory (M.1-D8): upstream's hotswap-template-cache.ts.
-// It lives here, beside [InvalidateHotswapCache] and [CanSkip], which read and delete it, and internal/hotswap writes it after a hotswap deployment.
+// It lives here, beside [InvalidateHotswapCache] and [CanSkip], which delete and read it, and internal/hotswap writes it after a hotswap deployment.
 
 // HotswapCache is what the hotswap template cache holds for a stack in an environment: the templates the last hotswap deployment left deployed, which the next one diffs against in place of the stack's templates in CloudFormation: upstream's RootTemplateWithNestedStacks, read from the cache.
 type HotswapCache struct {
@@ -38,7 +38,7 @@ func hotswapCachePath(assemblyDir, stackName, account, region string) string {
 }
 
 // InvalidateHotswapCache deletes the hotswap template cache that the CDK CLI keeps for the stack named stackName in an environment, in the cloud assembly directory assemblyDir: upstream's invalidateHotswapTemplateCache.
-// The deploy action calls it whenever a deployment executed a change set, or deployed directly and changed something, so that a CLI sharing the assembly directory doesn't hotswap against a template the deployment replaced (G.6-D5).
+// The deploy and orphan actions call it when a deployment through CloudFormation starts, once it isn't skipped, whatever comes of it, as upstream's performDeployment does, so that neither tool hotswaps against, or refuses to skip because of, a template the deployment may have replaced.
 // A cache that doesn't exist is no error.
 func InvalidateHotswapCache(assemblyDir, stackName, account, region string) error {
 	err := os.Remove(hotswapCachePath(assemblyDir, stackName, account, region))

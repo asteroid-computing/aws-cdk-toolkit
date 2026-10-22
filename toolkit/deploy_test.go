@@ -25,6 +25,8 @@ import (
 	"github.com/asteroid-computing/aws-cdk-toolkit/cdkerr"
 	"github.com/asteroid-computing/aws-cdk-toolkit/cloudassembly"
 	"github.com/asteroid-computing/aws-cdk-toolkit/internal/awsfake"
+	"github.com/asteroid-computing/aws-cdk-toolkit/internal/cfntemplate"
+	"github.com/asteroid-computing/aws-cdk-toolkit/internal/deploy"
 	"github.com/asteroid-computing/aws-cdk-toolkit/internal/fixtures"
 	"github.com/asteroid-computing/aws-cdk-toolkit/iohost"
 	"github.com/asteroid-computing/aws-cdk-toolkit/toolkittest"
@@ -1163,7 +1165,7 @@ func TestDeployDecisions(t *testing.T) {
 			t.Errorf("calls %v, requests %+v, messages %+v; want no change, no request and (no changes)", mutating, e.rec.Requests(), e.rec.Messages())
 		}
 	})
-	t.Run("an executed change set, or a direct deployment that changes the stack, deletes the hotswap cache, and nothing else does (G.6-D5)", func(t *testing.T) {
+	t.Run("every deployment that isn't skipped deletes the hotswap cache when it starts, whatever comes of it, as upstream's performDeployment does", func(t *testing.T) {
 		cases := []struct {
 			name    string
 			setup   func(e *deployEnv)
@@ -1179,24 +1181,24 @@ func TestDeployDecisions(t *testing.T) {
 					}
 				})
 			}},
-			{name: "declined", setup: func(e *deployEnv) { e.rec.Responses = map[string]any{iohost.ToolkitI5060.ID: false} }},
+			{name: "declined", setup: func(e *deployEnv) { e.rec.Responses = map[string]any{iohost.ToolkitI5060.ID: false} }, removed: true},
 			{name: "forced, with no changes", setup: func(e *deployEnv) {
 				synctest.Test(t, func(t *testing.T) {
 					if _, err := e.tk.Deploy(t.Context(), strippedSource(t, "stack-with-bucket", ""), DeployOptions{}); err != nil {
 						t.Fatal(err)
 					}
 				})
-			}, opts: DeployOptions{Force: true}},
-			{name: "not executed", opts: DeployOptions{Method: &ChangeSetDeployment{NoExecute: true}}},
+			}, opts: DeployOptions{Force: true}, removed: true},
+			{name: "not executed", opts: DeployOptions{Method: &ChangeSetDeployment{NoExecute: true}}, removed: true},
 			{name: "a rollback first, declined", setup: func(e *deployEnv) {
 				e.paused("Stack1", "UPDATE_FAILED")
 				e.rec.Responses = map[string]any{iohost.ToolkitI5050.ID: false}
-			}},
+			}, removed: true},
 			{name: "a replacement's rollback, declined", setup: func(e *deployEnv) {
 				e.m.CreateStackSync(awsfake.StackSetup{Name: "Stack1", TemplateBody: `{"Resources": {"MyBucketF68F3FF0": {"Type": "AWS::S3::Bucket"}}}`})
 				e.m.OverrideNextChangeSetChanges([]types.Change{replacement("MyBucketF68F3FF0")})
 				e.rec.Responses = map[string]any{iohost.ToolkitI5050.ID: false}
-			}, opts: DeployOptions{Rollback: RollbackDisabled}},
+			}, opts: DeployOptions{Rollback: RollbackDisabled}, removed: true},
 			{name: "direct", opts: DeployOptions{Method: &DirectDeployment{}}, removed: true},
 			{name: "direct, forced, with no changes", setup: func(e *deployEnv) {
 				synctest.Test(t, func(t *testing.T) {
@@ -1204,7 +1206,7 @@ func TestDeployDecisions(t *testing.T) {
 						t.Fatal(err)
 					}
 				})
-			}, opts: DeployOptions{Method: &DirectDeployment{}, Force: true}},
+			}, opts: DeployOptions{Method: &DirectDeployment{}, Force: true}, removed: true},
 		}
 		for _, c := range cases {
 			t.Run(c.name, func(t *testing.T) {
@@ -1219,6 +1221,16 @@ func TestDeployDecisions(t *testing.T) {
 				}
 				if err := os.WriteFile(cache, []byte("{}"), 0o644); err != nil {
 					t.Fatal(err)
+				}
+				if !c.removed {
+					// A cache that holds another template stops the skip, as upstream's last check does, so the skipped deployment's holds the stack's own.
+					template, err := cfntemplate.ReadTemplateFile(filepath.Join(fixtures.CloudAssembly(t, "stack-with-bucket"), "Stack1.template.json"))
+					if err != nil {
+						t.Fatal(err)
+					}
+					if err := deploy.WriteHotswapCache(outdir, "Stack1", "123456789012", "us-east-1", template, nil); err != nil {
+						t.Fatal(err)
+					}
 				}
 				synctest.Test(t, func(t *testing.T) {
 					e.tk.Deploy(t.Context(), strippedSource(t, "stack-with-bucket", outdir), c.opts)

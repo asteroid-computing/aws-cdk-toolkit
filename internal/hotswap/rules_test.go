@@ -320,6 +320,44 @@ func TestClassificationRules(t *testing.T) {
 		wantSkipped(t, mode, res, err)
 		e.wantNoUpdate(t)
 	})
+	runModes(t, "a cancellation while evaluating an attribute escapes, and writes no cache", func(t *testing.T, e *env, mode iohost.HotswapMode) {
+		givenMachine(e)
+		machineWith := func(value string) string {
+			return `{"Resources": {"Bucket": {"Type": "AWS::S3::Bucket"}, "Machine": {"Type": "AWS::StepFunctions::StateMachine", "Properties": {"DefinitionString": {"Fn::Join": ["", ["` + value + `", {"Fn::GetAtt": ["Bucket", "UnknownAttribute"]}]]}, "StateMachineName": "my-machine"}}}}`
+		}
+		e.deployed(stackName, machineWith("old"))
+		e.resources(stackName, summary("Machine", stateMachine, stateMachineARN), summary("Bucket", "AWS::S3::Bucket", "my-bucket"))
+		stack := artifact(t, stackName, machineWith("new"), nil)
+		ctx, cancel := context.WithCancel(t.Context())
+		e.f.Handle("GetResource", func(awsfake.Call) awsfake.Response {
+			cancel()
+			return awsfake.Response{Status: 400, Body: `{"__type": "ResourceNotFoundException", "Message": "Resource not found"}`}
+		})
+		res, err := e.tryContext(ctx, t, mode, stack, nil)
+		if res != nil || !errors.Is(err, ctx.Err()) || IsEvaluationError(err) {
+			t.Fatalf("Try() = %+v, %v, want the cancellation", res, err)
+		}
+		e.wantNoUpdate(t)
+		if c := deploy.ReadHotswapCache(stack.Assembly.Dir, stackName, testEnv.Account, testEnv.Region, nil); c != nil {
+			t.Error("the cache was written")
+		}
+	})
+	run(t, "a cancellation after the operations writes no cache", func(t *testing.T, e *env) {
+		stack := artifact(t, stackName, changedMachine(t, e, false), nil)
+		ctx, cancel := context.WithCancel(t.Context())
+		// The update succeeds; the deployment is cancelled once its wait reads that.
+		e.f.Handle("GetResourceRequestStatus", func(awsfake.Call) awsfake.Response {
+			cancel()
+			return awsfake.Response{Status: 200, Body: `{"ProgressEvent": {"OperationStatus": "SUCCESS", "RequestToken": "token"}}`}
+		})
+		_, err := e.tryContext(ctx, t, iohost.HotswapOnly, stack, nil)
+		if !errors.Is(err, context.Canceled) {
+			t.Errorf("Try() error = %v, want the cancellation", err)
+		}
+		if c := deploy.ReadHotswapCache(stack.Assembly.Dir, stackName, testEnv.Account, testEnv.Region, nil); c != nil {
+			t.Error("the cache was written")
+		}
+	})
 	runModes(t, "an expression that can't be evaluated escapes, and leaves the span open", func(t *testing.T, e *env, mode iohost.HotswapMode) {
 		e.deployed(stackName, `{"Resources": {"NestedStack": `+nestedStack("nested.template.json", "https://www.amazoff.com", `{"P": {"Ref": "Missing"}}`)+`}}`)
 		e.deployed("NestedStack", `{"Resources": {"Machine": `+machineResource(`"old"`)+`}}`)

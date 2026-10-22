@@ -252,7 +252,7 @@ type DeployedStack struct {
 // Declining CDK_TOOLKIT_I5050 fails the stack with Code "RollbackAborted", or "ReplacementRollbackAborted".
 // Every message of the rollback carries the deploy action, its work's included, the event monitor's among them, where upstream's work sends its own with the rollback action (K.3-D8).
 // A deployed stack gets CDK_TOOLKIT_I5900, with "(no changes)" when nothing changed, CDK_TOOLKIT_I5000, CDK_TOOLKIT_W5902 for the resources express mode left stabilizing, and CDK_TOOLKIT_I5901 with its outputs and its ARN.
-// A change set that was executed, or a direct deployment that wasn't a no-op, also deletes the CDK CLI's hotswap cache for the stack, in the assembly's directory (G.6-D5).
+// Every deployment through CloudFormation that isn't skipped deletes the CDK CLI's hotswap cache for the stack, in its assembly's directory, when it starts, before it prepares, executes or deploys anything, whatever comes of it, as upstream's does; a hotswap writes it.
 //
 // A stack's error is "<stack name> failed: " and its cause, which errors.Is and errors.As find, as they do a cancellation's (K.3-D11); the errors of stacks that failed together are joined.
 // A change set the deployment prepared and didn't execute is deleted on every way out, and with it a stack that was only its shell.
@@ -718,6 +718,9 @@ func (st *stackDeployment) prepare(ctx context.Context, rollback deploy.Rollback
 		if err != nil {
 			return pass{}, err
 		}
+		if err := st.invalidateHotswapCache(); err != nil {
+			return pass{}, err
+		}
 		cs, err := deploy.DescribeExisting(ctx, target(deployed), cmp.Or(m.Name, deploy.DefaultChangeSetName))
 		if err != nil {
 			return pass{}, err
@@ -749,7 +752,7 @@ func (st *stackDeployment) prepare(ctx context.Context, rollback deploy.Rollback
 	}
 	changeSet()
 	hotswapMethod, isHotswap := method.(*HotswapDeployment)
-	skip, err := deploy.CanSkipWith(ctx, opts, st.template, params, deploy.SkipOptions{Hotswap: isHotswap, Environment: st.target.env})
+	skip, err := deploy.CanSkip(ctx, opts, st.template, params, deploy.SkipOptions{Environment: st.target.env, Hotswap: isHotswap})
 	if err != nil {
 		return pass{}, err
 	}
@@ -780,6 +783,9 @@ func (st *stackDeployment) prepare(ctx context.Context, rollback deploy.Rollback
 		opts.Target.CFN = cloudformation.New(st.target.cfn.Options(), func(o *cloudformation.Options) {
 			o.APIOptions = append(slices.Clip(o.APIOptions), awsmiddleware.AddUserAgentKeyValue("cdk-hotswap", "fallback"))
 		})
+	}
+	if err := st.invalidateHotswapCache(); err != nil {
+		return pass{}, err
 	}
 	if _, ok := method.(*DirectDeployment); ok {
 		return pass{direct: &deploy.DirectOptions{Target: opts.Target, StackInputs: opts.StackInputs}}, nil
@@ -823,21 +829,24 @@ func (st *stackDeployment) hotswap(ctx context.Context, m *HotswapDeployment, de
 	})
 	evalErr, isEval := errors.AsType[*hotswap.EvaluationError](err)
 	switch {
-	case isEval:
-		if err := io.Infof(ctx, "Could not perform a hotswap deployment, because the CloudFormation template could not be resolved: %s", evalErr.Msg); err != nil {
-			return nil, nil, err
-		}
-	case err != nil:
+	case err != nil && !isEval:
 		return nil, nil, err
 	case r != nil:
 		if err := io.Infof(ctx, "Your next non-hotswap deployment with %s should include '--revert-drift' to resolve the drift that was introduced while hotswapping.", env.Name); err != nil {
 			return nil, nil, err
 		}
 		return r, nil, nil
-	default:
-		if err := io.Infof(ctx, "Could not perform a hotswap deployment, as the stack %s contains non-Asset changes", s.DisplayName); err != nil {
+	}
+	// A cancelled deployment neither failed to resolve the template nor found changes it can't hotswap, so it falls back to nothing (G.10).
+	if err := ctx.Err(); err != nil {
+		return nil, nil, err
+	}
+	if isEval {
+		if err := io.Infof(ctx, "Could not perform a hotswap deployment, because the CloudFormation template could not be resolved: %s", evalErr.Msg); err != nil {
 			return nil, nil, err
 		}
+	} else if err := io.Infof(ctx, "Could not perform a hotswap deployment, as the stack %s contains non-Asset changes", s.DisplayName); err != nil {
+		return nil, nil, err
 	}
 	if m.Fallback != nil {
 		return nil, m.Fallback, io.Infof(ctx, "Falling back to doing a full deployment")
@@ -872,29 +881,16 @@ func (st *stackDeployment) publishAdded(ctx context.Context, m *assets.Manifest)
 }
 
 // execute executes a pass's change set, or deploys it directly.
-// A change set whose execution was sent, or a direct deployment that wasn't a no-op, deletes the CDK CLI's hotswap cache for the stack, whatever came of it, since either can replace the stack's template (G.6-D5).
 func (st *stackDeployment) execute(ctx context.Context, p pass) (deploy.Result, error) {
-	var r deploy.Result
-	var err error
-	invalidate := false
 	if p.direct != nil {
-		r, err = deploy.Direct(ctx, *p.direct)
-		d, ok := r.(*deploy.Deployed)
-		invalidate = !ok || !d.NoOp
-	} else {
-		r, err = p.cs.Execute(ctx)
-		switch r.(type) {
-		case *deploy.NeedsRollbackFirst, *deploy.ReplacementRequiresRollback:
-		default:
-			invalidate = !p.cs.HasNoChanges()
-		}
+		return deploy.Direct(ctx, *p.direct)
 	}
-	if invalidate {
-		if ierr := deploy.InvalidateHotswapCache(st.d.a.Dir, st.s.StackName, st.target.env.Account, st.target.env.Region); ierr != nil {
-			err = errors.Join(err, ierr)
-		}
-	}
-	return r, err
+	return p.cs.Execute(ctx)
+}
+
+// invalidateHotswapCache deletes the CDK CLI's hotswap cache for the stack, in its assembly's directory, as every deployment through CloudFormation does when it starts, after its skip check and before it prepares, executes or deploys anything: upstream's performDeployment, which deletes it whatever comes of the deployment, an empty change set's included, since any of them can replace the stack's template.
+func (st *stackDeployment) invalidateHotswapCache() error {
+	return deploy.InvalidateHotswapCache(st.s.Assembly.Dir, st.s.StackName, st.target.env.Account, st.target.env.Region)
 }
 
 // report sends the messages of a stack deployed, and adds its outputs to the outputs file; it returns how long the deployment took, which its span's end reports.

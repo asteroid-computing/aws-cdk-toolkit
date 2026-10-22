@@ -255,5 +255,7 @@
 //   - every update runs to its end before the stack fails, where upstream fails at the first error while the others carry on unwatched;
 //   - a changed nested stack that isn't CDK-managed, one without aws:asset:path metadata, can't be hotswapped, where upstream fails reading it.
 //
-// Cancelling the context stops the waits; an update already sent goes on.
+// Every deployment through CloudFormation that isn't skipped deletes the cache when it starts, as upstream's does, so that an unchanged deployment after a hotswap is reverted skips from the next one on.
+//
+// Cancelling the context stops the waits, and the deployment, with no cache written and no fallback started; an update already sent goes on.
 package toolkit

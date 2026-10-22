@@ -22,31 +22,16 @@ import (
 // The caller calls it after [Lookup] and resolving the parameters, and before building the template body and publishing it, as upstream's deployStack does.
 //
 // It refuses to skip, in upstream's order, a deployment that is forced, that won't execute its change set, that reverts drift, or of a stack that doesn't exist; then one whose template, tags, notification ARNs, termination protection or parameters differ from the stack's, or whose parameters come from SSM; then one of a stack in a failed state.
+// Last, as upstream's canSkipDeploy does for every caller, it refuses one whose template differs by [cfndiff.DiffTemplate] from the root template of the CDK CLI's hotswap template cache for the stack in skipOpts.Environment, since a hotswap left the stack's resources other than its template in CloudFormation says (M.1-D8); the cache is read only once every other check has passed, and only when opts.Artifact is set, from its assembly's directory, and a cache that can't be read is none.
 // The only call it makes is GetTemplate, once the checks before need it.
 // A skip is a no-op with the stack's ARN and outputs.
-// CanSkip reads no hotswap template cache; the deploy action calls [CanSkipWith], which does.
 //
 // It departs from upstream in three places:
 //
 //   - it runs before the change set is prepared, and opts.NoExecute means only that the caller won't execute it, so an unchanged deployment through a change set is skipped, where upstream prepares every change set with execute false and so never skips one (G.6-D2);
 //   - nil NotificationARNs, which leave the stack's as they are, aren't compared, where upstream compares them as none (G.6-D3);
 //   - a REVIEW_IN_PROGRESS stack counts as no stack, so its template isn't read, where upstream reads it (G.6-D4).
-func CanSkip(ctx context.Context, opts PrepareOptions, template *cfntemplate.Object, params ParameterValues) (*Deployed, error) {
-	return CanSkipWith(ctx, opts, template, params, SkipOptions{})
-}
-
-// SkipOptions are what [CanSkipWith] reads beyond a deployment's options: the deploy action's own.
-type SkipOptions struct {
-	// Hotswap says the deployment is a hotswap one, whose skip also says, at info level, that no hotswap happened, as upstream's does.
-	Hotswap bool
-
-	// Environment is the stack's environment, resolved, whose hotswap template cache in the assembly's directory is read; its zero value reads none.
-	Environment cloudassembly.Environment
-}
-
-// CanSkipWith is [CanSkip] with the deploy action's options, which add upstream's last check: a deployment isn't skipped when the CDK CLI's hotswap template cache for the stack in skipOpts.Environment holds a root template that differs from template by [cfndiff.DiffTemplate], since a hotswap left the stack's resources other than its template in CloudFormation says, as upstream's canSkipDeploy refuses for every method (M.1-D8).
-// The cache is read only once every other check has passed, and only when opts.Artifact is set, from its assembly's directory; a cache that can't be read is none.
-func CanSkipWith(ctx context.Context, opts PrepareOptions, template *cfntemplate.Object, params ParameterValues, skipOpts SkipOptions) (*Deployed, error) {
+func CanSkip(ctx context.Context, opts PrepareOptions, template *cfntemplate.Object, params ParameterValues, skipOpts SkipOptions) (*Deployed, error) {
 	t := opts.Target
 	name := t.Deployed.Name()
 	skip, err := canSkip(ctx, opts, template, params, skipOpts)
@@ -66,6 +51,15 @@ func CanSkipWith(ctx context.Context, opts PrepareOptions, template *cfntemplate
 	}
 	stackARN, _ := t.Deployed.StackID()
 	return &Deployed{NoOp: true, StackARN: stackARN, Outputs: t.Deployed.Outputs()}, nil
+}
+
+// SkipOptions are what [CanSkip] reads beyond a deployment's options.
+type SkipOptions struct {
+	// Environment is the stack's environment, resolved, whose hotswap template cache in the assembly's directory is read; its zero value reads none.
+	Environment cloudassembly.Environment
+
+	// Hotswap says the deployment is a hotswap one, whose skip also says, at info level, that no hotswap happened, as upstream's does.
+	Hotswap bool
 }
 
 func canSkip(ctx context.Context, opts PrepareOptions, template *cfntemplate.Object, params ParameterValues, skipOpts SkipOptions) (bool, error) {

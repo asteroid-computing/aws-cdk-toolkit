@@ -360,7 +360,7 @@ func (o *orphaning) deployStep(ctx context.Context, template *cfntemplate.Object
 		Force:       true,
 	}
 	// A forced deployment is never skipped; the check only says so, as upstream's canSkipDeploy does.
-	if _, err := deploy.CanSkip(ctx, opts, template, params); err != nil {
+	if _, err := deploy.CanSkip(ctx, opts, template, params, deploy.SkipOptions{Environment: st.target.env}); err != nil {
 		return nil, err
 	}
 	added := &assets.Manifest{}
@@ -371,6 +371,9 @@ func (o *orphaning) deployStep(ctx context.Context, template *cfntemplate.Object
 		return nil, err
 	}
 	if err := st.publishAdded(ctx, added); err != nil {
+		return nil, err
+	}
+	if err := st.invalidateHotswapCache(); err != nil {
 		return nil, err
 	}
 	cs, err := deploy.Prepare(ctx, opts)

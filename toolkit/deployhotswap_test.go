@@ -6,12 +6,15 @@
 package toolkit
 
 import (
+	"context"
 	"encoding/json/v2"
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
+	"testing/synctest"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/cloudformation/types"
@@ -529,6 +532,79 @@ func TestDeployHotswapDecisions(t *testing.T) {
 		}
 		if len(res.Stacks) != 1 || !e.hasText(hotStack+" (no changes)") {
 			t.Errorf("result = %+v, want the stack, a no-op", res)
+		}
+	})
+	for _, fallback := range []HotswapFallback{&ChangeSetDeployment{}, nil} {
+		name := "a cancellation while evaluating fails the stack, starts no fallback and writes no cache, with a fallback"
+		if fallback == nil {
+			name = "a cancellation while evaluating fails the stack and writes no cache, without a fallback"
+		}
+		t.Run(name, func(t *testing.T) {
+			e := newHotEnv(t)
+			resources := func(value string) map[string]any {
+				return map[string]any{"Bucket": map[string]any{"Type": "AWS::S3::Bucket"}, "Machine": machineDef(`{"Fn::Join": ["", ["` + value + `", {"Fn::GetAtt": ["Bucket", "UnknownAttribute"]}]]}`)}
+			}
+			deployed, err := json.Marshal(map[string]any{"Resources": resources("old")}, json.Deterministic(true))
+			if err != nil {
+				t.Fatal(err)
+			}
+			e.m.CreateStackSync(awsfake.StackSetup{Name: hotStack, TemplateBody: string(deployed), PhysicalIDs: map[string]string{"Machine": hotMachineARN, "Bucket": "my-bucket"}})
+			dir := hotAssembly(t, resources("new"), nil)
+			synctest.Test(t, func(t *testing.T) {
+				ctx, cancel := context.WithCancel(t.Context())
+				e.f.Handle("GetResource", func(awsfake.Call) awsfake.Response {
+					cancel()
+					return awsfake.Response{Status: 400, Body: `{"__type": "ResourceNotFoundException", "Message": "Resource not found"}`}
+				})
+				_, err = e.tk.Deploy(ctx, inDir(dir)(t), DeployOptions{Method: &HotswapDeployment{Fallback: fallback}})
+			})
+			if !errors.Is(err, context.Canceled) {
+				t.Errorf("Deploy() error = %v, want the cancellation", err)
+			}
+			if e.hasText("Falling back") || e.hasText("Could not perform a hotswap deployment") {
+				t.Error("the cancellation was taken for a stack that can't be hotswapped")
+			}
+			if got := e.calls("CreateChangeSet", "UpdateStack", "UpdateResource"); len(got) != 0 {
+				t.Errorf("calls %v, want none", got)
+			}
+			if cacheOf(dir) != nil {
+				t.Error("the cache was written")
+			}
+		})
+	}
+	t.Run("a deployment after a hotswap is reverted deletes the cache, though its change set is empty, so the next one skips", func(t *testing.T) {
+		e := newHotEnv(t)
+		e.givenHot(t, "")
+		reverted := hotAssembly(t, map[string]any{"Machine": machineDef(`"old"`)}, nil)
+		// T1 is hotswapped, and the cache holds it.
+		hotswapped := hotAssembly(t, map[string]any{"Machine": machineDef(`"new"`)}, nil)
+		if _, err := e.deploy(t, inDir(hotswapped), DeployOptions{Method: &HotswapDeployment{}}); err != nil {
+			t.Fatal(err)
+		}
+		// The CLI and this toolkit share the assembly directory, so the reverted app, T0, is synthesized where the cache is.
+		if err := os.Rename(filepath.Join(hotswapped, ".hotswap-cache"), filepath.Join(reverted, ".hotswap-cache")); err != nil {
+			t.Fatal(err)
+		}
+		if cacheOf(reverted) == nil {
+			t.Fatal("no cache after the hotswap")
+		}
+		// T0 is CloudFormation's template, so only the cache stops the skip; the change set is empty.
+		e.from = len(e.f.Calls())
+		if _, err := e.deploy(t, inDir(reverted), DeployOptions{}); err != nil {
+			t.Fatal(err)
+		}
+		if got := e.calls("CreateChangeSet", "ExecuteChangeSet"); !slices.Equal(got, []string{"CreateChangeSet"}) {
+			t.Errorf("calls %v, want an empty change set, not executed", got)
+		}
+		if cacheOf(reverted) != nil {
+			t.Error("the cache wasn't deleted")
+		}
+		e.from = len(e.f.Calls())
+		if _, err := e.deploy(t, inDir(reverted), DeployOptions{}); err != nil {
+			t.Fatal(err)
+		}
+		if got := e.calls("CreateChangeSet", "ExecuteChangeSet"); len(got) != 0 {
+			t.Errorf("calls %v, want the deployment skipped", got)
 		}
 	})
 	t.Run("a failed update fails the stack, and doesn't fall back (M.1-D6)", func(t *testing.T) {

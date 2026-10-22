@@ -24,6 +24,7 @@ import (
 	"github.com/asteroid-computing/aws-cdk-toolkit/cloudassembly"
 	"github.com/asteroid-computing/aws-cdk-toolkit/internal/cfnstack"
 	"github.com/asteroid-computing/aws-cdk-toolkit/internal/cfntemplate"
+	"github.com/asteroid-computing/aws-cdk-toolkit/internal/jsonjs"
 )
 
 // EvaluationError is a template expression the evaluator can't evaluate: upstream's CfnEvaluationException.
@@ -63,6 +64,7 @@ type evaluator struct {
 	cfn        cloudFormationAPI
 	cc         cloudControlAPI
 	nested     map[string]cfnstack.NestedStack // the root stack's nested stacks, which every evaluator searches
+	root       *cfntemplate.Object             // the root stack's synthesized template, whose order nested is searched in
 	resources  *lazyResources
 	exports    *lazyExports
 
@@ -83,6 +85,7 @@ type evaluatorOptions struct {
 	cfn        cloudFormationAPI
 	cc         cloudControlAPI
 	nested     map[string]cfnstack.NestedStack
+	root       *cfntemplate.Object // the root stack's synthesized template; nil means template
 }
 
 func newEvaluator(o evaluatorOptions) *evaluator {
@@ -93,7 +96,11 @@ func newEvaluator(o evaluatorOptions) *evaluator {
 	if o.template == nil {
 		o.template = &cfntemplate.Object{}
 	}
+	if o.root == nil {
+		o.root = o.template
+	}
 	return &evaluator{
+		root:       o.root,
 		artifact:   o.artifact,
 		stackName:  o.stackName,
 		template:   o.template,
@@ -133,6 +140,7 @@ func (e *evaluator) nestedEvaluator(ctx context.Context, stackName string, templ
 		cfn:        e.cfn,
 		cc:         e.cc,
 		nested:     e.nested,
+		root:       e.root,
 	}), nil
 }
 
@@ -409,7 +417,7 @@ func (e *evaluator) findGetAttTarget(ctx context.Context, logicalID, attribute s
 	}
 	found := resources[i]
 	if aws.ToString(found.ResourceType) == "AWS::CloudFormation::Stack" && strings.HasPrefix(attribute, "Outputs.") {
-		nested, ok := findNestedStack(logicalID, e.nested)
+		nested, ok := findNestedStack(logicalID, e.nested, e.root)
 		if !ok || nested.PhysicalName == "" {
 			// A nested stack created by this deployment can't be hotswapped.
 			return nil, nil
@@ -424,18 +432,22 @@ func (e *evaluator) findGetAttTarget(ctx context.Context, logicalID, attribute s
 	return e.formatResourceAttribute(ctx, found, attribute, hasAttribute)
 }
 
-// findNestedStack returns the nested stack with the logical ID in nested, at any depth, searching depth first in the order of their logical IDs, as upstream's findNestedStack searches in the template's order.
-func findNestedStack(logicalID string, nested map[string]cfnstack.NestedStack) (cfnstack.NestedStack, bool) {
-	ids := make([]string, 0, len(nested))
-	for id := range nested {
-		ids = append(ids, id)
+// findNestedStack returns the nested stack with the logical ID in nested, the nested stacks of the stack whose synthesized template is template, at any depth, searching depth first in the order of their resources in each template, as upstream's findNestedStack searches its nested stacks, which it holds in that order: upstream's findNestedStack.
+func findNestedStack(logicalID string, nested map[string]cfnstack.NestedStack, template *cfntemplate.Object) (cfnstack.NestedStack, bool) {
+	var ids []string
+	if resources, ok := member(template, "Resources").(*cfntemplate.Object); ok {
+		for _, id := range resources.Keys() {
+			if _, ok := nested[id]; ok {
+				ids = append(ids, id)
+			}
+		}
 	}
-	slices.Sort(ids)
+	ids = jsonjs.Order(ids)
 	for _, id := range ids {
 		if id == logicalID {
 			return nested[id], true
 		}
-		if n, ok := findNestedStack(logicalID, nested[id].Nested); ok {
+		if n, ok := findNestedStack(logicalID, nested[id].Nested, nested[id].Generated); ok {
 			return n, true
 		}
 	}
@@ -483,6 +495,10 @@ func (e *evaluator) formatResourceAttribute(ctx context.Context, r types.StackRe
 		}
 	}
 	if err != nil {
+		// A cancellation isn't the attribute's failure, so it escapes the evaluation rather than reject the change.
+		if cerr := cancellation(ctx, err); cerr != nil {
+			return nil, cerr
+		}
 		name, msg := errorNameAndMessage(err)
 		// The missing space after "because" is upstream's.
 		return nil, evaluationError("Could not find '%s' attribute of the '%s' resource because"+"an error occured while attempting to retrieve the information: '%s:%s'", attribute, resourceType, name, msg)
@@ -495,6 +511,18 @@ func (e *evaluator) formatResourceAttribute(ctx context.Context, r types.StackRe
 	return nil, evaluationError("We don't support the '%s' attribute of the '%s' resource. This is a CDK limitation. Please report it at https://github.com/aws/aws-cdk/issues/new/choose", attribute, resourceType)
 }
 
+// cancellation returns the error of a call that failed, err, when ctx is done, as a cancellation that errors.Is finds, so that the caller doesn't take it for the call's own failure; it returns nil while ctx isn't done.
+func cancellation(ctx context.Context, err error) error {
+	cerr := ctx.Err()
+	if cerr == nil {
+		return nil
+	}
+	if errors.Is(err, cerr) {
+		return err
+	}
+	return cerr
+}
+
 // jsError is an error with the name JavaScript would give it.
 type jsError struct {
 	name string
@@ -504,13 +532,13 @@ type jsError struct {
 func (e *jsError) Error() string { return e.err.Error() }
 func (e *jsError) Unwrap() error { return e.err }
 
-// errorNameAndMessage returns an error's name and message as JavaScript's SDK gives them: an AWS error's code and message, an evaluation error's class name, and otherwise Error and the error's text.
+// errorNameAndMessage returns an error's name and message as JavaScript gives them: an AWS error's code and message, and otherwise Error and the error's message, an evaluation error's included, since upstream's CfnEvaluationException doesn't set its name.
 func errorNameAndMessage(err error) (string, string) {
 	if e, ok := errors.AsType[*jsError](err); ok {
 		return e.name, e.Error()
 	}
 	if e, ok := errors.AsType[*EvaluationError](err); ok {
-		return "CfnEvaluationException", e.Msg
+		return "Error", e.Msg
 	}
 	if e, ok := errors.AsType[smithy.APIError](err); ok {
 		return e.ErrorCode(), e.ErrorMessage()
@@ -547,32 +575,39 @@ func (e *evaluator) cloudControlIdentifier(ctx context.Context, logicalID, resou
 }
 
 // createOnlyProperties returns the top-level properties the resource type's registry schema declares create-only, read with DescribeType once per type, or none when the schema can't be read: upstream's getCreateOnlyProperties.
-func (e *evaluator) createOnlyProperties(ctx context.Context, resourceType string) []string {
+// A cancellation is returned rather than taken for a schema that can't be read, so that it doesn't make every property hotswappable.
+func (e *evaluator) createOnlyProperties(ctx context.Context, resourceType string) ([]string, error) {
 	e.mu.Lock()
 	cached, ok := e.createOnly[resourceType]
 	e.mu.Unlock()
 	if ok {
-		return cached
+		return cached, nil
 	}
-	props := e.fetchCreateOnlyProperties(ctx, resourceType)
+	props, err := e.fetchCreateOnlyProperties(ctx, resourceType)
+	if err != nil {
+		return nil, err
+	}
 	e.mu.Lock()
 	e.createOnly[resourceType] = props
 	e.mu.Unlock()
-	return props
+	return props, nil
 }
 
-func (e *evaluator) fetchCreateOnlyProperties(ctx context.Context, resourceType string) []string {
+func (e *evaluator) fetchCreateOnlyProperties(ctx context.Context, resourceType string) ([]string, error) {
 	out, err := e.cfn.DescribeType(ctx, &cloudformation.DescribeTypeInput{Type: types.RegistryTypeResource, TypeName: aws.String(resourceType)})
+	if cerr := cancellation(ctx, err); err != nil && cerr != nil {
+		return nil, cerr
+	}
 	if err != nil || out.Schema == nil {
-		return []string{}
+		return []string{}, nil
 	}
 	schema, err := cfntemplate.ParseJSON([]byte(*out.Schema))
 	if err != nil {
-		return []string{}
+		return []string{}, nil
 	}
 	list, ok := member(schema, "createOnlyProperties").([]any)
 	if !ok {
-		return []string{}
+		return []string{}, nil
 	}
 	names := []string{}
 	for _, p := range list {
@@ -580,7 +615,7 @@ func (e *evaluator) fetchCreateOnlyProperties(ctx context.Context, resourceType 
 			names = append(names, name)
 		}
 	}
-	return names
+	return names, nil
 }
 
 // topLevelPropertyName returns the top-level property a createOnlyProperties JSON pointer names, such as QueueName for /properties/QueueName, or false for one that doesn't start with /properties/.
