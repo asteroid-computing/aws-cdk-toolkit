@@ -1,0 +1,380 @@
+// Copyright 2026 Asteroid Computing
+// SPDX-License-Identifier: Apache-2.0
+//
+// Portions derived from the AWS CDK (github.com/aws/aws-cdk-cli), Copyright Amazon.com, Inc. or its affiliates, licensed under the Apache License 2.0, and modified; see NOTICE.
+
+package toolkit
+
+import (
+	"cmp"
+	"context"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+
+	"github.com/aws/aws-sdk-go-v2/aws"
+	"github.com/aws/aws-sdk-go-v2/service/cloudformation"
+
+	"github.com/asteroid-computing/aws-cdk-toolkit/cdkerr"
+	"github.com/asteroid-computing/aws-cdk-toolkit/cfndiff"
+	"github.com/asteroid-computing/aws-cdk-toolkit/cloudassembly"
+	"github.com/asteroid-computing/aws-cdk-toolkit/internal/awsauth"
+	"github.com/asteroid-computing/aws-cdk-toolkit/internal/cfnstack"
+	"github.com/asteroid-computing/aws-cdk-toolkit/internal/cfntemplate"
+	"github.com/asteroid-computing/aws-cdk-toolkit/internal/deploy"
+	"github.com/asteroid-computing/aws-cdk-toolkit/internal/diagnose"
+	"github.com/asteroid-computing/aws-cdk-toolkit/internal/iohelper"
+	"github.com/asteroid-computing/aws-cdk-toolkit/iohost"
+)
+
+// DiffOptions are the options for [Toolkit.Diff]: upstream's DiffOptions.
+type DiffOptions struct {
+	// Stacks selects the stacks to diff; the zero Selector selects every stack, those in nested assemblies included, with no expansion.
+	Stacks cloudassembly.Selector
+
+	// Method is how each stack's diff is computed; nil means a change set, falling back to the templates when it can't be created, as upstream's default does (J.6-D1).
+	Method DiffMethod
+
+	// Strict shows the AWS::CDK::Metadata resource, the CheckBootstrapVersion rule and changes that are likely mangled characters, which are otherwise hidden.
+	Strict bool
+
+	// ContextLines is the number of unchanged lines shown around a change inside a JSON value; zero means 3, as upstream's does.
+	// J.8 adds IncludeMoves.
+	ContextLines int
+}
+
+// DiffMethod is how a stack's diff is computed: [*ChangeSetDiff], [*TemplateOnlyDiff] or [*LocalFileDiff]: upstream's DiffMethod.
+type DiffMethod interface {
+	diffMethod()
+}
+
+// ChangeSetDiff diffs each stack's deployed template against its new one with a change set, which CloudFormation computes and the toolkit deletes again, for the most accurate replacement information: upstream's DiffMethod.ChangeSet.
+// The change set is created through the stack's deploy role.
+type ChangeSetDiff struct {
+	// ProcessedTemplate diffs against the deployed template after CloudFormation processed its transforms, rather than the original: upstream's compareAgainstProcessedTemplate.
+	ProcessedTemplate bool
+
+	// NoFallback fails with a [cdkerr.KindToolkit] error with Code "ChangeSetCreationFailed" when the change set can't be created, rather than diffing the templates alone: upstream's fallbackToTemplate false, inverted so that the zero value is upstream's default, as ADR 0001 inverts default-true flags (J.6-D1).
+	NoFallback bool
+
+	// Parameters are the change set's parameter values, resolved as a deployment with the same parameters resolves them, so that the diff shows what [Toolkit.Deploy] would do; the zero value keeps every deployed value (J.6-D8).
+	Parameters StackParameters
+
+	// ImportExistingResources has CloudFormation import resources that already exist, rather than fail to create them.
+	ImportExistingResources bool
+
+	// ChangeSetName is the change set's name; empty means a unique name, cdk-diff-change-set-<uuid>.
+	ChangeSetName string
+}
+
+// TemplateOnlyDiff diffs each stack's deployed template against its new one without a change set, faster and needing no permission to create one, but less accurate: upstream's DiffMethod.TemplateOnly.
+type TemplateOnlyDiff struct {
+	// ProcessedTemplate diffs against the deployed template after CloudFormation processed its transforms, rather than the original: upstream's compareAgainstProcessedTemplate.
+	ProcessedTemplate bool
+}
+
+// LocalFileDiff diffs the one selected stack's new template against a template file, without reaching AWS: upstream's DiffMethod.LocalFile.
+type LocalFileDiff struct {
+	// Path is the template file, JSON or YAML.
+	Path string
+}
+
+func (*ChangeSetDiff) diffMethod()    {}
+func (*TemplateOnlyDiff) diffMethod() {}
+func (*LocalFileDiff) diffMethod()    {}
+
+// DiffResult is what [Toolkit.Diff] found: upstream's map of every stack's and nested stack's diff by name, as a tree (J.6-D2).
+type DiffResult struct {
+	// Stacks are the diffs of the selected stacks, in the order they were selected, each with its nested stacks' diffs.
+	Stacks []iohost.StackDiff
+}
+
+// Diff produces the cloud assembly from src and diffs each selected stack's new template against its deployed one, or against a file, with its nested stacks': upstream's diff.
+//
+// The diffs are a span, CDK_TOOLKIT_I4000 to CDK_TOOLKIT_I4001, which ends with "✨ Number of stacks with differences: <n>" and the totals and diffs in [iohost.DiffResult].
+// Each stack's diff is CDK_TOOLKIT_I4002, its text the stack's diff and its nested stacks', and a diff that broadens permissions is preceded by a warning and its security diff, at info.
+// The text has no colour, as every toolkit message has none; a host renders the payload's diffs with [cfndiff.Format] for colour (J.6-D11).
+// The selected stacks' validation findings aren't checked, and a selection of no stacks gets no message, as upstream's diff has none.
+//
+// With a change set or template only, each stack's deployed template, and its CDK-managed nested stacks', are read through its lookup role, or, when that fails, after a warning, through its deploy role, as upstream reads them, and the header names the stack's environment, resolved.
+// The change set is created as upstream's createDiffChangeSet creates it, after the stack's templates are published as its asset manifests publish them, and the change sets CloudFormation creates for its nested stacks are described and used for theirs.
+// When it can't be created, the diff falls back to the templates, with upstream's info line and the reason at debug level, unless NoFallback is set.
+// A local file diffs exactly one stack, without nested stacks or an environment; another selection fails with Code "SingleStackRequired", and a missing file with Code "TemplateFileNotFound", upstream's.
+//
+// It departs from upstream in these places (#76):
+//
+//   - the result, and the payloads, hold the diffs as a tree of each stack and its nested stacks, in selection order, where upstream's is one map by name, in which names collide (J.6-D2);
+//   - each nested stack's diff is computed and shown for itself, where upstream's two undeployed nested stacks with one logical ID under different parents both show the first one's (J.6-D3);
+//   - only the CheckBootstrapVersion rule is hidden, where upstream hides every change to Rules beside it (J.6-D4);
+//   - the re-diff that hides mangled characters keeps the import marking, and the diffs in the result and the payloads are those shown, where upstream's re-diff drops the import, and its result keeps the unfiltered, unmangled diff (J.6-D5);
+//   - the change set is cleaned up as a deployment's is, so that a REVIEW_IN_PROGRESS stack holding change sets someone prepared is kept, where upstream deletes it (J.6-D7);
+//   - the change set gets the parameters a deployment with the same [StackParameters] would send, deployed values kept by default, where upstream's gets the template's defaults, so that a parameter deployed with another value shows as changing back, and one without a default makes the change set fail (J.6-D8);
+//   - FormattedDiff.Security is the security diff, empty without security changes, where upstream's is the whole diff (J.6-D10);
+//   - the span ends when the diff fails, where upstream leaves it open (K.3-D10).
+//
+// Resource moves arrive with J.8, and the resource import that migrate.json triggers with G.13.
+//
+// Cancelling ctx stops the action before the next stack, after deleting the change set in progress, without falling back to the templates.
+func (t *Toolkit) Diff(ctx context.Context, src Source, opts DiffOptions) (*DiffResult, error) {
+	sv := t.services(iohost.ActionDiff)
+	a, err := synthAndMeasure(ctx, sv, src, opts.Stacks)
+	if err != nil {
+		return nil, err
+	}
+	defer a.Close()
+	return t.diff(ctx, sv, a.Assembly, opts)
+}
+
+// diff diffs the selected stacks of a: the body of upstream's diff.
+func (t *Toolkit) diff(ctx context.Context, sv services, a *cloudassembly.Assembly, opts DiffOptions) (*DiffResult, error) {
+	selection, err := selectStacks(a, opts.Stacks)
+	if err != nil {
+		return nil, err
+	}
+	span, err := iohelper.Begin(ctx, sv.io, iohelper.SpanDiffStack, iohost.StackSelectionDetails{Stacks: defaultSelector(opts.Stacks)})
+	if err != nil {
+		return nil, err
+	}
+	sio := span.Helper()
+	end := iohost.DiffResult{Stacks: []iohost.StackDiff{}}
+	endText := func() string {
+		return fmt.Sprintf("✨ Number of stacks with differences: %d", end.NumStacksWithChanges)
+	}
+	// fail ends the span with the totals so far, under WithoutCancel, since it is cleanup, and returns err, which fixes an upstream defect (K.3-D10, #82): upstream ends the span only on success, so a host timing the diff waits for an end that never comes.
+	fail := func(err error) (*DiffResult, error) {
+		_, _ = span.EndText(context.WithoutCancel(ctx), endText(), end)
+		return nil, err
+	}
+	formatters, err := t.diffInputs(ctx, sv, sio, selection.Stacks, opts)
+	if err != nil {
+		return fail(err)
+	}
+	for i, f := range formatters {
+		d, err := diffStack(ctx, sio, selection.Stacks[i], f, opts)
+		if err != nil {
+			return fail(err)
+		}
+		end.NumStacksWithChanges += d.NumStacksWithChanges
+		end.NumStacksWithSecurityChanges += d.NumStacksWithSecurityChanges
+		end.Stacks = append(end.Stacks, d)
+	}
+	if _, err := span.EndText(ctx, endText(), end); err != nil {
+		return nil, err
+	}
+	return &DiffResult{Stacks: end.Stacks}, nil
+}
+
+// diffStack formats one stack's diff and sends it: the body of upstream's loop.
+func diffStack(ctx context.Context, io *iohelper.Helper, s *cloudassembly.Stack, f *diffFormatter, opts DiffOptions) (iohost.StackDiff, error) {
+	stack, err := f.formatStackDiff(diffFormatOptions{strict: opts.Strict, contextLines: cmp.Or(opts.ContextLines, 3)})
+	if err != nil {
+		return iohost.StackDiff{}, err
+	}
+	security, err := f.formatSecurityDiff(false)
+	if err != nil {
+		return iohost.StackDiff{}, err
+	}
+	d := iohost.StackDiff{
+		StackDiffs:                   stack.diffs,
+		Stack:                        s,
+		NumStacksWithChanges:         stack.numStacksWithChanges,
+		NumStacksWithSecurityChanges: security.numStacksWithChanges,
+		PermissionChanges:            security.permissionChange,
+		FormattedDiff:                iohost.FormattedDiff{Diff: stack.text},
+	}
+	if security.permissionChange != cfndiff.PermissionChangeNone {
+		// J.6-D10: the security diff, where upstream's is the stack diff.
+		d.FormattedDiff.Security = security.text
+	}
+	// Only a change that broadens permissions is warned about.
+	if security.permissionChange == cfndiff.PermissionChangeBroadening {
+		if err := io.Warnf(ctx, "%s", "This deployment will make potentially sensitive changes according to your current security approval level.\nPlease confirm you intend to make the following modifications:\n"); err != nil {
+			return iohost.StackDiff{}, err
+		}
+		if err := io.Infof(ctx, "%s", security.text); err != nil {
+			return iohost.StackDiff{}, err
+		}
+	}
+	if err := io.Notify(ctx, iohost.ToolkitI4002.Msg(stack.text, d)); err != nil {
+		return iohost.StackDiff{}, err
+	}
+	return d, nil
+}
+
+// diffInputs returns a formatter of each stack, with its templates, change set and environment, as opts.Method says: upstream's prepareDiff.
+func (t *Toolkit) diffInputs(ctx context.Context, sv services, io *iohelper.Helper, stacks []*cloudassembly.Stack, opts DiffOptions) ([]*diffFormatter, error) {
+	var processed bool
+	var changeSet *ChangeSetDiff
+	switch m := opts.Method.(type) {
+	case *LocalFileDiff:
+		return localFileDiff(stacks, m.Path)
+	case *TemplateOnlyDiff:
+		processed = m.ProcessedTemplate
+	case *ChangeSetDiff:
+		processed, changeSet = m.ProcessedTemplate, m
+	default:
+		changeSet = &ChangeSetDiff{}
+	}
+	p, err := sv.aws(ctx)
+	if err != nil {
+		return nil, err
+	}
+	prep := newChangeSetPrep(io, p, t.toolkitStackName)
+	var out []*diffFormatter
+	for _, s := range stacks {
+		// Nothing new starts once ctx is done.
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		f, err := cloudFormationDiff(ctx, io, prep, s, processed, changeSet)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, f)
+	}
+	return out, nil
+}
+
+// localFileDiff returns the formatter of the one stack in stacks against the template file at path: upstream's localFileDiff.
+func localFileDiff(stacks []*cloudassembly.Stack, path string) ([]*diffFormatter, error) {
+	if len(stacks) != 1 {
+		return nil, &cdkerr.Error{Kind: cdkerr.KindToolkit, Code: "SingleStackRequired", Msg: "Can only select one stack when comparing to fixed template. Use --exclusively to avoid selecting multiple stacks."}
+	}
+	b, err := os.ReadFile(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, &cdkerr.Error{Kind: cdkerr.KindToolkit, Code: "TemplateFileNotFound", Msg: "There is no file at " + path}
+	}
+	if err != nil {
+		return nil, err
+	}
+	v, err := cfntemplate.ParseYAML(b)
+	if err != nil {
+		return nil, err
+	}
+	old, _ := v.(*cfntemplate.Object)
+	if old == nil {
+		old = &cfntemplate.Object{}
+	}
+	root, err := rootNode(stacks[0], old)
+	if err != nil {
+		return nil, err
+	}
+	return []*diffFormatter{{root: root}}, nil
+}
+
+// rootNode returns the node of stack s, whose deployed template is old.
+func rootNode(s *cloudassembly.Stack, old *cfntemplate.Object) (*diffNode, error) {
+	template, err := cfntemplate.ReadTemplateFile(s.TemplatePath())
+	if err != nil {
+		return nil, err
+	}
+	return &diffNode{name: cmp.Or(s.DisplayName, s.StackName), old: old, new: template, paths: logicalIDPaths(s, template)}, nil
+}
+
+// cloudFormationDiff returns the formatter of stack s against its deployed template and its nested stacks', with its change set when changeSet is set: the body of upstream's cfnDiff loop.
+func cloudFormationDiff(ctx context.Context, io *iohelper.Helper, prep *changeSetPrep, s *cloudassembly.Stack, processed bool, changeSet *ChangeSetDiff) (*diffFormatter, error) {
+	target, err := prep.access.ForLookupBestEffort(ctx, s)
+	if err != nil {
+		return nil, err
+	}
+	deployed, nested, err := cfnstack.LoadWithNestedStacks(ctx, cloudformation.NewFromConfig(target.Config, awsauth.CloudFormationOptions), s, processed)
+	if err != nil {
+		return nil, err
+	}
+	env, err := prep.access.ResolveStackEnvironment(ctx, s)
+	if err != nil {
+		return nil, err
+	}
+	root, err := rootNode(s, deployed)
+	if err != nil {
+		return nil, err
+	}
+	root.nested = newNestedNodes(root.new, nested)
+	if changeSet != nil {
+		if root.changeSet, err = diffChangeSet(ctx, io, prep, s, root.new, changeSet); err != nil {
+			return nil, err
+		}
+	}
+	if root.changeSet != nil {
+		read, err := prep.access.ForStack(ctx, s, awsauth.ForReading)
+		if err != nil {
+			return nil, err
+		}
+		if err := attachNestedChangeSets(ctx, io, cloudformation.NewFromConfig(read.Config, awsauth.CloudFormationOptions), root.changeSet, root.nested); err != nil {
+			return nil, err
+		}
+	}
+	return &diffFormatter{root: root, environment: "aws://" + env.Account + "/" + env.Region}, nil
+}
+
+// diffChangeSet creates, describes and deletes the change set of stack s, whose new template is template, and returns its description, or nil when it couldn't be created and m allows falling back to the templates: upstream's createDiffChangeSet.
+// A done ctx returns its error rather than falling back, since nothing new starts once it is done.
+func diffChangeSet(ctx context.Context, io *iohelper.Helper, prep *changeSetPrep, s *cloudassembly.Stack, template *cfntemplate.Object, m *ChangeSetDiff) (*cloudformation.DescribeChangeSetOutput, error) {
+	cs, err := createDiffChangeSet(ctx, prep, s, template, m)
+	if err == nil {
+		return cs, nil
+	}
+	if ctx.Err() != nil {
+		return nil, err
+	}
+	if m.NoFallback {
+		return nil, &cdkerr.Error{Kind: cdkerr.KindToolkit, Code: "ChangeSetCreationFailed", Msg: "Could not create a change set, and '--method=change-set' was specified. Please check your permissions or use '--method=auto' to allow falling back to a template diff.", Err: err}
+	}
+	if err := io.Debugf(ctx, "%s", err); err != nil {
+		return nil, err
+	}
+	return nil, io.Infof(ctx, "%s", "Could not create a change set, will base the diff on template differences (run again with -v to see the reason)\n")
+}
+
+// createDiffChangeSet prepares the stack's environment and creates its diff change set, with the parameters a deployment with m.Parameters would send (J.6-D8).
+func createDiffChangeSet(ctx context.Context, prep *changeSetPrep, s *cloudassembly.Stack, template *cfntemplate.Object, m *ChangeSetDiff) (*cloudformation.DescribeChangeSetOutput, error) {
+	env, err := prep.prepare(ctx, s)
+	if err != nil {
+		return nil, err
+	}
+	params, err := deploy.StackParameters{Values: m.Parameters.Values, ReplaceExisting: m.Parameters.ReplaceExisting}.Resolve(deploy.NewTemplateParameters(template), s.StackName, nil, env.target.Deployed.Parameters())
+	if err != nil {
+		return nil, err
+	}
+	return deploy.DiffChangeSet(ctx, deploy.DiffChangeSetOptions{
+		Target:                  env.target,
+		StackInputs:             deploy.StackInputs{Template: env.template, Parameters: params.API, Tags: deploy.StackTags(nil, s.Tags), RoleARN: env.role},
+		Name:                    m.ChangeSetName,
+		ImportExistingResources: m.ImportExistingResources,
+	})
+}
+
+// attachNestedChangeSets describes the change set CloudFormation created for each nested stack the change set cs changes, and gives it to the nested stack's node, at every depth: upstream's attachNestedChangeSetData.
+func attachNestedChangeSets(ctx context.Context, io *iohelper.Helper, cfn cloudformation.DescribeChangeSetAPIClient, cs *cloudformation.DescribeChangeSetOutput, nodes []*diffNode) error {
+	for _, c := range cs.Changes {
+		rc := c.ResourceChange
+		if rc == nil || aws.ToString(rc.ResourceType) != "AWS::CloudFormation::Stack" || aws.ToString(rc.ChangeSetId) == "" || aws.ToString(rc.LogicalResourceId) == "" {
+			continue
+		}
+		var n *diffNode
+		for _, candidate := range nodes {
+			if candidate.logicalID == aws.ToString(rc.LogicalResourceId) {
+				n = candidate
+			}
+		}
+		if n == nil {
+			continue
+		}
+		stack := aws.ToString(rc.LogicalResourceId)
+		if rc.PhysicalResourceId != nil {
+			stack = *rc.PhysicalResourceId
+		}
+		described, err := diagnose.NewDescriber(cfn, io, stack, aws.ToString(rc.ChangeSetId)).WaitForSettled(ctx)
+		if err != nil {
+			return err
+		}
+		n.changeSet = described
+		if len(n.nested) > 0 {
+			if err := attachNestedChangeSets(ctx, io, cfn, described, n.nested); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
