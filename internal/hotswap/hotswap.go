@@ -88,11 +88,9 @@ type Options struct {
 	// Environment is the stack's environment, resolved.
 	Environment cloudassembly.Environment
 
-	// Config is the configuration of the base credentials for writing in the environment, not the deploy role's, which can't update the resources, as upstream uses.
-	Config aws.Config
-
-	// Partition is the partition of Config's credentials.
-	Partition string
+	// Credentials returns the configuration of the base credentials for writing in the environment, not the deploy role's, which can't update the resources, and their partition.
+	// It is called once the deployment's span has begun, where upstream resolves them.
+	Credentials func(ctx context.Context) (aws.Config, string, error)
 
 	// Deployed is the stack as the deployment looked it up, whose ARN and outputs a hotswap's result carries.
 	Deployed *cfnstack.Stack
@@ -136,7 +134,11 @@ func Try(ctx context.Context, opts Options) (*deploy.Deployed, error) {
 // hotswapDeployment classifies the stack's changes and applies the hotswappable ones, unless in fall-back mode some aren't: upstream's hotswapDeployment.
 // An error applying them, or writing the cache, is in the result's Err.
 func hotswapDeployment(ctx context.Context, io *iohelper.Helper, opts Options) (iohost.HotswapResult, error) {
-	cfn := cloudformation.NewFromConfig(opts.Config, awsauth.CloudFormationOptions)
+	cfg, partition, err := opts.Credentials(ctx)
+	if err != nil {
+		return iohost.HotswapResult{}, err
+	}
+	cfn := cloudformation.NewFromConfig(cfg, awsauth.CloudFormationOptions)
 	env := opts.Environment
 	s := opts.Stack
 
@@ -146,7 +148,6 @@ func hotswapDeployment(ctx context.Context, io *iohelper.Helper, opts Options) (
 	if c := deploy.ReadHotswapCache(s.Assembly.Dir, s.StackName, env.Account, env.Region, opts.Template); c != nil {
 		deployedRoot, nested = c.Root, c.Nested
 	} else {
-		var err error
 		if deployedRoot, nested, err = cfnstack.LoadWithNestedStacks(ctx, cfn, s, false); err != nil {
 			return iohost.HotswapResult{}, err
 		}
@@ -163,9 +164,9 @@ func hotswapDeployment(ctx context.Context, io *iohelper.Helper, opts Options) (
 		parameters: params,
 		account:    env.Account,
 		region:     env.Region,
-		partition:  opts.Partition,
+		partition:  partition,
 		cfn:        cfn,
-		cc:         cloudcontrol.NewFromConfig(opts.Config),
+		cc:         cloudcontrol.NewFromConfig(cfg),
 		nested:     nested,
 	})
 	ops, rejected, err := classify(ctx, cfndiff.FullDiff(deployedRoot, opts.Template, cfndiff.Options{}), ev, nested)
@@ -190,7 +191,7 @@ func hotswapDeployment(ctx context.Context, io *iohelper.Helper, opts Options) (
 		return iohost.HotswapResult{HotswapDeploymentDetails: details, HotswapFallback: true}, nil
 	}
 
-	applyErr := applyAll(ctx, io, opts.Config, ops)
+	applyErr := applyAll(ctx, io, cfg, ops)
 	if applyErr == nil {
 		// The synthesized templates are the next hotswap's baseline (M.1-D9).
 		applyErr = deploy.WriteHotswapCache(s.Assembly.Dir, s.StackName, env.Account, env.Region, opts.Template, nested)

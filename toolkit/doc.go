@@ -238,4 +238,22 @@
 //   - a step's error is "orphan step <n>: " and its cause, which errors.As finds, such as the deployment's error and its diagnosis (M.5-D9);
 //   - cancelling the context stops the action between steps, and once step 3 has finished the result is returned beside the error, where upstream can't be cancelled (M.5-D9);
 //   - an attribute named by anything but a string, such as Fn::GetAtt's dynamic form, isn't resolved.
+//
+// # Hotswap
+//
+// [HotswapDeployment] deploys a stack's changes by updating the affected resources through their own APIs instead of through CloudFormation, as cdk deploy --hotswap and --hotswap-fallback do, for development only: the stack drifts from its template until a deployment through CloudFormation with --revert-drift reconciles it.
+// The stack's synthesized template is diffed against the templates deployed, nested stacks' included, or against the CDK CLI's hotswap template cache in the assembly's directory when a hotswap deployed last, which it reads and writes as the CLI does, so that either tool picks up where the other left off (M.1-D8).
+// Changed resources of the types upstream hotswaps through Cloud Control are updated by a JSON patch of their changed properties, except their create-only ones; changed outputs, resources created, deleted or retyped, and resources of other types can't be hotswapped.
+// Lambda functions, ECS services, AppSync resolvers, CodeBuild projects and S3 bucket deployments aren't hotswapped yet, so a change to one can't be hotswapped either (M.1-D1).
+// With a fallback, any change that can't be hotswapped deploys the stack through the fallback instead; without one, such changes are listed, skipped and left undeployed, and the synthesized templates are written to the cache all the same, as upstream writes them (M.1-D9).
+// The deployment is the HOTSWAP span, CDK_TOOLKIT_I5400 to CDK_TOOLKIT_I5410, with the plan in CDK_TOOLKIT_I5401, and CDK_TOOLKIT_I5402 and CDK_TOOLKIT_I5403 around each update.
+//
+// It departs from upstream where upstream is wrong:
+//
+//   - each Cloud Control update is waited for until it succeeds, bounded only by the context, and one that fails or is cancelled fails the stack with Code "HotswapFailed", where upstream reports success once the update is accepted, and never reports one that fails (M.1-D6);
+//   - each update's calls carry its own user agent, cdk-hotswap/success-<service>, where upstream adds it to the client every update shares, so that updates running at once carry each other's (M.1-D12);
+//   - every update runs to its end before the stack fails, where upstream fails at the first error while the others carry on unwatched;
+//   - a changed nested stack that isn't CDK-managed, one without aws:asset:path metadata, can't be hotswapped, where upstream fails reading it.
+//
+// Cancelling the context stops the waits; an update already sent goes on.
 package toolkit

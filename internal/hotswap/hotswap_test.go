@@ -141,12 +141,16 @@ func (e *env) tryContext(ctx context.Context, t *testing.T, mode iohost.HotswapM
 		Stack:       stack,
 		Template:    template,
 		Environment: testEnv,
-		Config:      cfg,
-		Partition:   testPartition,
+		Credentials: e.credentials,
 		Deployed:    deployed,
 		Parameters:  params,
 		Mode:        mode,
 	})
+}
+
+// credentials returns the fake's configuration, and the partition of upstream's STS mock.
+func (e *env) credentials(context.Context) (aws.Config, string, error) {
+	return e.f.ConfigFor(testEnv.Region), testPartition, nil
 }
 
 // update is a Cloud Control UpdateResource request.

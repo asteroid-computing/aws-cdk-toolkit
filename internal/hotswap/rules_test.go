@@ -316,7 +316,7 @@ func TestClassificationRules(t *testing.T) {
 			t.Fatal(err)
 		}
 		stack.StackName = "missing"
-		res, err := Try(t.Context(), Options{IO: iohelper.New(e.rec, iohost.ActionDeploy), Stack: stack, Template: template, Environment: testEnv, Config: cfg, Partition: testPartition, Deployed: missing, Mode: mode})
+		res, err := Try(t.Context(), Options{IO: iohelper.New(e.rec, iohost.ActionDeploy), Stack: stack, Template: template, Environment: testEnv, Credentials: e.credentials, Deployed: missing, Mode: mode})
 		wantSkipped(t, mode, res, err)
 		e.wantNoUpdate(t)
 	})
