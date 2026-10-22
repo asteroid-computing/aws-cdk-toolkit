@@ -38,11 +38,11 @@ type DiffChangeSetOptions struct {
 // It returns the change set, whose [ChangeSet.Description] is as CloudFormation described it, with and without property values, merged, with every page of its changes.
 // The caller deletes it with [ChangeSet.Cleanup] once it has read what it needs, the change sets CloudFormation created for the stack's nested stacks included, since deleting a change set created with IncludeNestedStacks deletes every change set of its hierarchy; upstream deletes the change set before it describes the nested ones, which then may already be gone (#76).
 // The change set is an UPDATE when the stack exists, other than as a REVIEW_IN_PROGRESS shell or one being deleted, and a CREATE otherwise, with nested stacks included, as upstream's is; a change set of the same name is deleted first when the stack exists, without waiting, as upstream's is.
-// A change set that can't be executed fails with its diagnosis' error, after the warning "Change set <ID> failed: <error>", as upstream's does.
+// A change set that can't be executed fails with its diagnosis' error, after the warning "Change set <ID> failed: <error>", as upstream's does; a wait cut short by ctx sends no such warning.
 //
-// On every other way out once the change set was created, DiffChangeSet deletes it itself.
+// On every other way out once the change set was created, DiffChangeSet deletes it itself, with [ChangeSet.CleanupOrWarn].
 // Either way it is deleted by [ChangeSet.Cleanup], as a deployment's is (G.1-D8), which fixes an upstream defect (J.6-D7, #76): the stack it created is deleted only when no change sets are left on it, where upstream deletes the stack whenever it didn't count as existing, so that a REVIEW_IN_PROGRESS stack holding a change set someone prepared, such as cdk deploy --method=prepare-change-set of a new stack, loses it.
-// An error from that cleanup is joined with the step's.
+// A cleanup that fails, as it does for a change set CloudFormation is still computing when ctx is done, is a warning naming what is left, not an error, as a failed deployment's is (G.10-D5).
 //
 // Resources to import, which upstream's diff reads from migrate.json, arrive with G.13.
 func DiffChangeSet(ctx context.Context, opts DiffChangeSetOptions) (_ *ChangeSet, err error) {
@@ -89,13 +89,13 @@ func DiffChangeSet(ctx context.Context, opts DiffChangeSetOptions) (_ *ChangeSet
 	}
 	stackID := cmp.Or(aws.ToString(out.StackId), name)
 	changeSetID := cmp.Or(aws.ToString(out.Id), csName)
-	c := &ChangeSet{t: t, id: id, owned: true, description: &cloudformation.DescribeChangeSetOutput{StackId: aws.String(stackID), ChangeSetId: aws.String(changeSetID)}}
+	c := &ChangeSet{t: t, id: id, owned: true, update: env.exists, created: !env.existedBefore, description: &cloudformation.DescribeChangeSetOutput{StackId: aws.String(stackID), ChangeSetId: aws.String(changeSetID)}}
 	defer func() {
 		if err == nil {
 			return
 		}
-		if cerr := c.Cleanup(ctx); cerr != nil {
-			err = errors.Join(err, cerr)
+		if werr := c.CleanupOrWarn(ctx); werr != nil {
+			err = errors.Join(err, werr)
 		}
 	}()
 	if err := t.IO.Debugf(ctx, "Initiated creation of changeset: %s; waiting for it to finish creating...", aws.ToString(out.Id)); err != nil {
@@ -103,6 +103,9 @@ func DiffChangeSet(ctx context.Context, opts DiffChangeSetOptions) (_ *ChangeSet
 	}
 	report, err := diagnose.NewDescriber(t.CFN, t.IO, stackID, changeSetID).WaitAndCheck(ctx, t.Diagnoser)
 	if err != nil {
+		if ctx.Err() != nil {
+			return nil, err
+		}
 		if werr := t.IO.Warnf(ctx, "Change set %s failed: %v", changeSetID, err); werr != nil {
 			return nil, errors.Join(err, werr)
 		}
@@ -110,4 +113,18 @@ func DiffChangeSet(ctx context.Context, opts DiffChangeSetOptions) (_ *ChangeSet
 	}
 	c.description = report.ChangeSet
 	return c, nil
+}
+
+// CleanupOrWarn deletes the change set as [ChangeSet.Cleanup] does, and when that fails, as it does for a change set CloudFormation is still computing, warns naming what is left, the change set and, for a new stack, the REVIEW_IN_PROGRESS stack it created, rather than failing, as a failed deployment's cleanup warns (G.10-D5).
+// It returns only a host's error from the warning.
+func (c *ChangeSet) CleanupOrWarn(ctx context.Context) error {
+	err := c.Cleanup(ctx)
+	if err == nil {
+		return nil
+	}
+	ctx = context.WithoutCancel(ctx)
+	if c.created {
+		return c.t.IO.Warnf(ctx, "Could not delete change set %s, so it is left on stack %s, which it created in REVIEW_IN_PROGRESS; delete the stack: %v", c.ARN(), c.t.Deployed.Name(), err)
+	}
+	return c.t.IO.Warnf(ctx, "Could not delete change set %s, so it is left on stack %s; delete it, or it goes when a change set is next executed on the stack: %v", c.ARN(), c.t.Deployed.Name(), err)
 }

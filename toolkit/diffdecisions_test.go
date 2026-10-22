@@ -4,6 +4,7 @@
 package toolkit
 
 import (
+	"context"
 	"errors"
 	"maps"
 	"net/http"
@@ -13,6 +14,8 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/cloudformation/types"
@@ -214,4 +217,39 @@ func TestDiffNestedChangeSets(t *testing.T) {
 			t.Errorf("the deeper stack %s's diff has %d differences, want some", d.PhysicalName, d.Diff.DifferenceCount())
 		}
 	})
+}
+
+// A change set CloudFormation is still computing when the context is done can't be deleted, so it is left, with a warning naming it and the stack it created, and the diff fails with the context's error, as the toolkit's Cancellation section says.
+func TestDiffCancelledWhileComputing(t *testing.T) {
+	e := newDiffEnv(t)
+	e.m.OverrideNextChangeSetStatus("CREATE_IN_PROGRESS", "", "UNAVAILABLE")
+	var err error
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+		defer cancel()
+		_, err = e.tk.Diff(ctx, fixtureSource(t, "stack-with-bucket", ""), DiffOptions{})
+	})
+	if !errors.Is(err, context.DeadlineExceeded) || strings.Contains(err.Error(), "InvalidChangeSetStatus") {
+		t.Errorf("error = %v, want the context's alone", err)
+	}
+	if w := textMessages(e.rec, iohost.LevelWarn); len(w) != 1 || !strings.Contains(w[0], "Could not delete change set arn:") || !strings.Contains(w[0], "cdk-diff-change-set-") || !strings.Contains(w[0], "left on stack Stack1, which it created in REVIEW_IN_PROGRESS") {
+		t.Errorf("warnings = %q, want one naming the change set and the stack left", w)
+	}
+	if e.hasText(fallbackInfo) || e.hasText(" failed: ") {
+		t.Error("want neither the fallback nor the change set's failure")
+	}
+	if s, ok := e.m.Stack("Stack1"); !ok || len(s.ChangeSets) != 1 {
+		t.Errorf("stack Stack1 = %+v, want it left with the change set", s)
+	}
+}
+
+// A change set that can't be deleted on the way out of a successful diff is a warning, and the diff goes on, rather than an error the fallback hides.
+func TestDiffCleanupFailureWarns(t *testing.T) {
+	e := newDiffEnv(t)
+	e.f.OnError("DeleteChangeSet", http.StatusBadRequest, accessDeniedResponse)
+	res := e.mustDiff(t, fixture("stack-with-bucket"), DiffOptions{Method: &ChangeSetDiff{NoFallback: true}})
+	if w := textMessages(e.rec, iohost.LevelWarn); len(w) != 1 || !strings.Contains(w[0], "Could not delete change set ") || !strings.Contains(w[0], "not allowed") {
+		t.Errorf("warnings = %q, want the failed deletion", w)
+	}
+	resource(t, res.Stacks[0].Diff, "MyBucketF68F3FF0")
 }

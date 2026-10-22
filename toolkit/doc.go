@@ -256,7 +256,8 @@
 //   - the change set gets the parameters a deployment with the same [StackParameters] would send, deployed values kept by default, where upstream's gets the template's defaults, so that a parameter deployed with another value shows as changing back, and one without a default makes the change set fail (J.6-D8);
 //   - FormattedDiff.Security is the security diff, empty without security changes, where upstream's is the whole diff (J.6-D10);
 //   - the span ends when the diff fails, where upstream's is left open (K.3-D10);
-//   - a cancelled context stops the diff, after deleting the change set in progress, where upstream can't be cancelled, and a change set cut short by the cancellation doesn't fall back to the templates.
+//   - a cancelled context stops the diff, after deleting the change set in progress, where upstream can't be cancelled, and a change set cut short by the cancellation doesn't fall back to the templates; one CloudFormation is still computing is left, with a warning naming it, as the Cancellation section says;
+//   - a change set that can't be deleted is a warning naming what is left, as a deployment's is, where upstream's error is hidden by the fallback to the templates.
 //
 // The template the change set's body parameter adds for upload, when a stack without a template asset has a template too large to pass directly, is still discarded, as upstream discards it, so that such a stack's change set fails and the diff falls back; J.6-D9 publishes it, which arrives with K.7's publishing.
 // Resource moves arrive with J.8, and the resource import that migrate.json triggers with G.13.

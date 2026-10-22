@@ -204,6 +204,7 @@ type ChangeSet struct {
 	noChanges   bool
 	update      bool // the stack existed, other than as a REVIEW_IN_PROGRESS shell
 	owned       bool // this deployment created the change set, so it may delete it
+	created     bool // the change set created the stack, as a REVIEW_IN_PROGRESS shell
 	executed    bool
 	deleted     bool
 }

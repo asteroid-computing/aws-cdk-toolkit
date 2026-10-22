@@ -115,7 +115,8 @@ type DiffResult struct {
 //
 // Resource moves arrive with J.8, and the resource import that migrate.json triggers with G.13.
 //
-// Cancelling ctx stops the action before the next stack, after deleting the change set in progress, without falling back to the templates.
+// Cancelling ctx stops the action before the next stack, after deleting the change set in progress, without falling back to the templates; a change set CloudFormation is still computing can't be deleted, and is left, with a warning naming it, and the REVIEW_IN_PROGRESS stack it created for a new stack, as the toolkit's Cancellation section says.
+// A change set that can't be deleted for another reason is left with the same warning, and the diff goes on.
 func (t *Toolkit) Diff(ctx context.Context, src Source, opts DiffOptions) (*DiffResult, error) {
 	sv := t.services(iohost.ActionDiff)
 	a, err := synthAndMeasure(ctx, sv, src, opts.Stacks)
@@ -300,8 +301,9 @@ func cloudFormationDiff(ctx context.Context, io *iohelper.Helper, prep *changeSe
 			root.changeSet = cs.Description()
 			// The nested stacks' change sets are described before the root's is deleted, since deleting it deletes them, where upstream deletes it first (#76).
 			err := attachNestedChangeSets(ctx, io, prep, s, root.changeSet, root.nested)
-			if cerr := cs.Cleanup(ctx); cerr != nil {
-				err = errors.Join(err, cerr)
+			// A cleanup that fails is a warning naming what is left, as a deployment's is, rather than an error the fallback would hide.
+			if werr := cs.CleanupOrWarn(ctx); werr != nil {
+				err = errors.Join(err, werr)
 			}
 			if err != nil {
 				return nil, err
