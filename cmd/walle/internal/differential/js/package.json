@@ -12,6 +12,11 @@
     "@aws-cdk/aws-service-spec": "0.1.212",
     "@aws-cdk/cloud-assembly-schema": "54.25.0",
     "@aws-cdk/cloudformation-diff": "2.187.5",
-    "@aws-cdk/service-spec-types": "0.0.278"
+    "@aws-cdk/cx-api@^2": "2.260.0",
+    "@aws-cdk/service-spec-types": "0.0.278",
+    "ajv@^8.0.1": "8.18.0",
+    "fs-extra@^11": "11.3.5",
+    "jsonfile@^6.0.1": "6.2.0",
+    "picomatch@^4": "4.0.4"
   }
 }

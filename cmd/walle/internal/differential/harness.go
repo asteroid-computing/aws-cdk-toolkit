@@ -5,6 +5,7 @@ package differential
 
 import (
 	"bytes"
+	"cmp"
 	"embed"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
@@ -44,12 +45,50 @@ const (
 //
 // toolkit-lib is upstream.ToolkitLibVersion.
 // Its declared ranges let the rest float: cloudformation-diff and cloud-assembly-schema are the versions released from upstream's repository last before the pin, and aws-service-spec and service-spec-types those the pin's yarn.lock resolves for cloudformation-diff, the resource database whose facts internal/spec's table holds (J.1-D1).
+// The [rangePins] are the packages the selection and the diff load whose dependents' ranges let them float too, each the version the pin's yarn.lock resolves for its dependent's range.
 type Pins map[string]string
 
-// pinned are the packages [Pins] holds, toolkit-lib first.
+// pinned are the packages whose every copy the harness pins, toolkit-lib first.
 var pinned = []string{ToolkitLib, CloudFormationDiff, CloudAssemblySchema, AWSServiceSpec, ServiceSpecTypes}
 
-// LockedPins returns the pins of aws-service-spec and service-spec-types, the versions the pinned commit's yarn.lock resolves.
+// rangePin is a package that toolkit-lib's selection or the diff loads, which its dependent's range lets float past the pin.
+// It is pinned to what the pin's yarn.lock resolves that range to, and only where that range asks for it, since other packages want other versions of it, as micromatch wants picomatch 2.
+type rangePin struct {
+	// Path is the chain of dependencies from the harness's root to the package, which is last.
+	Path []string
+
+	// Range is the range the package's dependent, the one before it in Path, declares for it.
+	Range string
+}
+
+func (p rangePin) pkg() string { return p.Path[len(p.Path)-1] }
+
+// descriptor is the package and range as yarn.lock names an entry.
+func (p rangePin) descriptor() string { return p.pkg() + "@npm:" + p.Range }
+
+// override is the package and range as package.json's overrides name a package wanted with that range.
+func (p rangePin) override() string { return p.pkg() + "@" + p.Range }
+
+// rangePins are the packages the selection and the diff load, beyond [pinned], whose resolution the pin's yarn.lock and npm's today differ on.
+// Every other package the driver loads either resolves as the pin's yarn.lock does or isn't used by a selection or a diff, such as the AWS SDK.
+var rangePins = []rangePin{
+	{Path: []string{ToolkitLib, "@aws-cdk/cx-api"}, Range: "^2"},
+	{Path: []string{ToolkitLib, "fs-extra"}, Range: "^11"},
+	{Path: []string{ToolkitLib, "fs-extra", "jsonfile"}, Range: "^6.0.1"},
+	{Path: []string{ToolkitLib, "picomatch"}, Range: "^4"},
+	{Path: []string{CloudFormationDiff, "table", "ajv"}, Range: "^8.0.1"},
+}
+
+// allPinned returns every package [Pins] holds.
+func allPinned() []string {
+	all := slices.Clone(pinned)
+	for _, p := range rangePins {
+		all = append(all, p.pkg())
+	}
+	return all
+}
+
+// LockedPins returns the pins the pinned commit's yarn.lock gives: aws-service-spec and service-spec-types, and the [rangePins].
 // The lockfile can't give the other pins: it resolves the monorepo's own packages to their workspaces, and other packages' ranges of cloud-assembly-schema to older releases.
 func LockedPins(yarnLock []byte) (Pins, error) {
 	pins := Pins{}
@@ -59,6 +98,13 @@ func LockedPins(yarnLock []byte) (Pins, error) {
 			return nil, err
 		}
 		pins[p] = v
+	}
+	for _, p := range rangePins {
+		v, err := spec.DescriptorVersion(yarnLock, p.descriptor())
+		if err != nil {
+			return nil, err
+		}
+		pins[p.pkg()] = v
 	}
 	return pins, nil
 }
@@ -78,9 +124,10 @@ type packageJSON struct {
 }
 
 // PackageJSON returns the harness's package.json for pins, at repository@commit.
-// It depends on toolkit-lib and on cloudformation-diff, which the driver also imports, and overrides each package but toolkit-lib with its pin, so that npm installs that version wherever the package is wanted.
+// It depends on toolkit-lib and on cloudformation-diff, which the driver also imports.
+// It overrides each of the other [pinned] packages with its pin, so that npm installs that version wherever the package is wanted, and each of the [rangePins] where it is wanted with its range.
 func PackageJSON(pins Pins, repository, commit string) ([]byte, error) {
-	for _, p := range pinned {
+	for _, p := range allPinned() {
 		if pins[p] == "" {
 			return nil, fmt.Errorf("no version for %s", p)
 		}
@@ -97,6 +144,9 @@ func PackageJSON(pins Pins, repository, commit string) ([]byte, error) {
 	for _, p := range pinned[1:] {
 		pkg.Overrides[p] = pins[p]
 	}
+	for _, p := range rangePins {
+		pkg.Overrides[p.override()] = pins[p.pkg()]
+	}
 	b, err := json.Marshal(pkg, json.Deterministic(true))
 	if err != nil {
 		return nil, err
@@ -108,18 +158,25 @@ func PackageJSON(pins Pins, repository, commit string) ([]byte, error) {
 	return append(v, '\n'), nil
 }
 
-// lockFile is the part of an npm lockfile, version 3, that the check reads.
-type lockFile struct {
-	LockfileVersion int `json:"lockfileVersion"`
-	Packages        map[string]struct {
-		Version string `json:"version"`
-	} `json:"packages"`
+// Baseline is what [CheckHarness] checks the harness against.
+type Baseline struct {
+	// Repository and Commit are the pinned upstream commit.
+	Repository, Commit string
+
+	// ToolkitLib is toolkit-lib's version at the commit, upstream.ToolkitLibVersion.
+	ToolkitLib string
+
+	// ResourceTable is internal/spec's table, generated from the aws-service-spec the harness must pin.
+	ResourceTable []byte
 }
 
 // CheckHarness checks the harness's package.json and package-lock.json offline, and returns the pins package.json records.
-// package.json must be what [PackageJSON] writes for its own pins at repository@commit, with toolkit-lib at toolkitLib, and the lockfile must resolve every copy of each pinned package to its pin.
+//
+//   - package.json must be what [PackageJSON] writes for its own pins at the baseline's commit, with toolkit-lib at the baseline's version and aws-service-spec at the resource table's.
+//   - The lockfile must install every copy of each [pinned] package at its pin, and each of the [rangePins] at its pin where its dependent wants it, with the range it is pinned for.
+//
 // So moving the baseline without running `./walle upstream differential` fails, and so does a lockfile that doesn't install the pins.
-func CheckHarness(pkgJSON, lock []byte, repository, commit, toolkitLib string) (Pins, error) {
+func CheckHarness(pkgJSON, lock []byte, b Baseline) (Pins, error) {
 	var pkg packageJSON
 	if err := json.Unmarshal(pkgJSON, &pkg); err != nil {
 		return nil, fmt.Errorf("%s: %w", PackageJSONFile, err)
@@ -128,15 +185,25 @@ func CheckHarness(pkgJSON, lock []byte, repository, commit, toolkitLib string) (
 	for _, p := range pinned[1:] {
 		pins[p] = pkg.Overrides[p]
 	}
-	want, err := PackageJSON(pins, repository, commit)
+	for _, p := range rangePins {
+		pins[p.pkg()] = pkg.Overrides[p.override()]
+	}
+	want, err := PackageJSON(pins, b.Repository, b.Commit)
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w; run ./walle upstream differential", PackageJSONFile, err)
 	}
 	if !bytes.Equal(pkgJSON, want) {
-		return nil, fmt.Errorf("%s isn't what ./walle upstream differential writes at %s@%s; run it", PackageJSONFile, repository, commit)
+		return nil, fmt.Errorf("%s isn't what ./walle upstream differential writes at %s@%s; run it", PackageJSONFile, b.Repository, b.Commit)
 	}
-	if pins[ToolkitLib] != toolkitLib {
-		return nil, fmt.Errorf("%s pins %s %s, but the baseline's is %s; run ./walle upstream differential", PackageJSONFile, ToolkitLib, pins[ToolkitLib], toolkitLib)
+	if pins[ToolkitLib] != b.ToolkitLib {
+		return nil, fmt.Errorf("%s pins %s %s, but the baseline's is %s; run ./walle upstream differential", PackageJSONFile, ToolkitLib, pins[ToolkitLib], b.ToolkitLib)
+	}
+	tableVersion, err := spec.TableVersion(b.ResourceTable)
+	if err != nil {
+		return nil, err
+	}
+	if pins[AWSServiceSpec] != tableVersion {
+		return nil, fmt.Errorf("%s pins %s %s, but %s was generated from %s; run ./walle upstream spec and ./walle upstream differential", PackageJSONFile, AWSServiceSpec, pins[AWSServiceSpec], spec.TablePath, tableVersion)
 	}
 	if err := checkLock(lock, pins); err != nil {
 		return nil, fmt.Errorf("%s: %w; run ./walle upstream differential", LockFile, err)
@@ -144,7 +211,18 @@ func CheckHarness(pkgJSON, lock []byte, repository, commit, toolkitLib string) (
 	return pins, nil
 }
 
-// checkLock fails unless the lockfile installs each pinned package, and every copy of it, at its pin.
+// lockFile is the part of an npm lockfile, version 3, that the check reads.
+type lockFile struct {
+	LockfileVersion int                  `json:"lockfileVersion"`
+	Packages        map[string]lockEntry `json:"packages"`
+}
+
+type lockEntry struct {
+	Version      string            `json:"version"`
+	Dependencies map[string]string `json:"dependencies"`
+}
+
+// checkLock fails unless the lockfile installs each [pinned] package, and every copy of it, at its pin, and each of the [rangePins] at its pin where its path resolves it, its dependent declaring the range it is pinned for.
 func checkLock(b []byte, pins Pins) error {
 	var lock lockFile
 	if err := json.Unmarshal(b, &lock); err != nil {
@@ -169,7 +247,62 @@ func checkLock(b []byte, pins Pins) error {
 			errs = append(errs, fmt.Errorf("it doesn't install %s", p))
 		}
 	}
+	for _, p := range rangePins {
+		dependent, err := resolve(lock.Packages, p.Path[:len(p.Path)-1])
+		if err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		if r := lock.Packages[dependent].Dependencies[p.pkg()]; r != p.Range {
+			errs = append(errs, fmt.Errorf("%s asks for %s %q, not the range it is pinned for, %q", dependent, p.pkg(), r, p.Range))
+			continue
+		}
+		key, err := resolve(lock.Packages, p.Path)
+		if err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		if v := lock.Packages[key].Version; v != pins[p.pkg()] {
+			errs = append(errs, fmt.Errorf("%s, which %s resolves, is %s, not the pin, %s", key, dependent, v, pins[p.pkg()]))
+		}
+	}
 	return errors.Join(errs...)
+}
+
+// resolve returns the lockfile key of the package path names, as Node resolves each from the one before it: in the dependent's own node_modules, then in each enclosing one, up to the root's.
+func resolve(packages map[string]lockEntry, path []string) (string, error) {
+	key := ""
+	for _, name := range path {
+		found := ""
+		for dir := key; ; {
+			candidate := "node_modules/" + name
+			if dir != "" {
+				candidate = dir + "/node_modules/" + name
+			}
+			if _, ok := packages[candidate]; ok {
+				found = candidate
+				break
+			}
+			if dir == "" {
+				break
+			}
+			dir, _, _ = cutLast(dir, "/node_modules/")
+		}
+		if found == "" {
+			return "", fmt.Errorf("%s resolves no %s", cmp.Or(key, "the root"), name)
+		}
+		key = found
+	}
+	return key, nil
+}
+
+// cutLast slices s around the last instance of sep, giving "" before it when there is none.
+func cutLast(s, sep string) (before, after string, found bool) {
+	i := strings.LastIndex(s, sep)
+	if i < 0 {
+		return "", s, false
+	}
+	return s[:i], s[i+len(sep):], true
 }
 
 func sortedKeys[V any](m map[string]V) []string {

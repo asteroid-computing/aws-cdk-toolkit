@@ -135,6 +135,41 @@ func TestTable(t *testing.T) {
 	if err := CheckHeader(got, "aws/aws-cdk-cli", "1111111111111111111111111111111111111111"); err == nil {
 		t.Error("CheckHeader with another commit succeeded")
 	}
+	if v, err := TableVersion(got); err != nil || v != "0.1.212" {
+		t.Errorf("TableVersion of the table it wrote = %q, %v, want 0.1.212", v, err)
+	}
+	if _, err := TableVersion([]byte("# another header\n")); err == nil {
+		t.Error("TableVersion of a header without a version succeeded")
+	}
+}
+
+func TestDescriptorVersion(t *testing.T) {
+	// The pinned yarn.lock's three picomatch entries, lines 12763 to 12779, without their checksums.
+	lock := `"picomatch@npm:^2.0.4, picomatch@npm:^2.2.3, picomatch@npm:^2.3.1":
+  version: 2.3.2
+  resolution: "picomatch@npm:2.3.2"
+
+"picomatch@npm:^4, picomatch@npm:^4.0.2, picomatch@npm:^4.0.3, picomatch@npm:^4.0.4":
+  version: 4.0.4
+  resolution: "picomatch@npm:4.0.4"
+
+"picomatch@npm:^4.0.7":
+  version: 4.0.7
+  resolution: "picomatch@npm:4.0.7"
+`
+	for descriptor, want := range map[string]string{"picomatch@npm:^4": "4.0.4", "picomatch@npm:^4.0.7": "4.0.7", "picomatch@npm:^2.3.1": "2.3.2"} {
+		if got, err := DescriptorVersion([]byte(lock), descriptor); err != nil || got != want {
+			t.Errorf("DescriptorVersion(%s) = %q, %v, want %s", descriptor, got, err, want)
+		}
+	}
+	for _, descriptor := range []string{"picomatch@npm:^4.0", "picomatch@npm:^3", "picomatch"} {
+		if got, err := DescriptorVersion([]byte(lock), descriptor); err == nil {
+			t.Errorf("DescriptorVersion(%s) = %q, want an error", descriptor, got)
+		}
+	}
+	if _, err := LockedVersion([]byte(lock), "picomatch"); err == nil {
+		t.Error("LockedVersion of a package with three entries succeeded")
+	}
 }
 
 func TestTableErrors(t *testing.T) {

@@ -16,6 +16,7 @@ import (
 	"strings"
 
 	"github.com/asteroid-computing/aws-cdk-toolkit/cmd/walle/internal/differential"
+	"github.com/asteroid-computing/aws-cdk-toolkit/cmd/walle/internal/spec"
 	"github.com/asteroid-computing/aws-cdk-toolkit/cmd/walle/internal/upstream"
 )
 
@@ -41,7 +42,11 @@ func (c *compareDifferentialCmd) Run(r *repo) error {
 		}
 		files[name] = b
 	}
-	pins, err := differential.CheckHarness(files[differential.PackageJSONFile], files[differential.LockFile], upstream.Repository, upstream.Commit, upstream.ToolkitLibVersion)
+	baseline, err := harnessBaseline(r)
+	if err != nil {
+		return err
+	}
+	pins, err := differential.CheckHarness(files[differential.PackageJSONFile], files[differential.LockFile], baseline)
 	if err != nil {
 		return err
 	}
@@ -65,7 +70,7 @@ func (c *compareDifferentialCmd) Run(r *repo) error {
 		}
 	}
 	fmt.Fprintf(os.Stderr, "==> npm ci --ignore-scripts: %s %s\n", differential.ToolkitLib, pins[differential.ToolkitLib])
-	if err := runEnv(js, nil, "npm", "ci", "--ignore-scripts", "--no-audit", "--no-fund"); err != nil {
+	if err := runWithoutAWS(js, "npm", "ci", "--ignore-scripts", "--no-audit", "--no-fund"); err != nil {
 		return fmt.Errorf("%w (kept %s)", err, work)
 	}
 
@@ -210,9 +215,30 @@ func runCases(cmd *exec.Cmd, casesFile, out string) (map[string]differential.Res
 	return differential.ReadResults(&stdout)
 }
 
-// withoutAWS returns env without the AWS variables, so that toolkit-lib finds only the dummy credentials and region it is given and never the developer's.
+// withoutAWS returns env without the AWS variables, so that toolkit-lib finds only the dummy credentials and region it is given and never the developer's, and npm sees none.
 func withoutAWS(env []string) []string {
 	return slices.DeleteFunc(slices.Clone(env), func(e string) bool { return strings.HasPrefix(e, "AWS_") })
+}
+
+// runWithoutAWS is run without the AWS variables in the environment the child inherits.
+func runWithoutAWS(dir, name string, args ...string) error {
+	cmd := exec.Command(name, args...)
+	cmd.Dir = dir
+	cmd.Env = withoutAWS(os.Environ())
+	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
+	if err := cmd.Run(); err != nil {
+		return fmt.Errorf("%s %v: %w", name, args, err)
+	}
+	return nil
+}
+
+// harnessBaseline returns what the harness is checked against: the pin, and internal/spec's resource table.
+func harnessBaseline(r *repo) (differential.Baseline, error) {
+	table, err := os.ReadFile(filepath.Join(r.root, filepath.FromSlash(spec.TablePath)))
+	if err != nil {
+		return differential.Baseline{}, err
+	}
+	return differential.Baseline{Repository: upstream.Repository, Commit: upstream.Commit, ToolkitLib: upstream.ToolkitLibVersion, ResourceTable: table}, nil
 }
 
 // writeTextDiffs writes each side's text of each case in names to work/text, as <n>.toolkit.txt and <n>.toolkit-lib.txt, with index.txt naming the case of each n, and prints each case's first differing line.

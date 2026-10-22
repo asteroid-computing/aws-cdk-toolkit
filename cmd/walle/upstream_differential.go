@@ -19,7 +19,7 @@ import (
 
 // upstreamDifferentialCmd regenerates the pins of `./walle compare differential`'s harness from the baseline (L.4-D2).
 //
-// toolkit-lib is upstream.ToolkitLibVersion; aws-service-spec and service-spec-types are the versions the pinned yarn.lock resolves; cloudformation-diff and cloud-assembly-schema are the releases last before the pin, by their tags, found through GitHub's API.
+// toolkit-lib is upstream.ToolkitLibVersion; aws-service-spec and service-spec-types are the versions the pinned yarn.lock resolves, and so are the packages the selection and the diff load whose dependents' ranges let them float, each for its dependent's range; cloudformation-diff and cloud-assembly-schema are the releases last before the pin, by their tags, found through GitHub's API.
 // It writes package.json and runs `npm install --package-lock-only --ignore-scripts`, which resolves the lockfile without installing anything, then checks the lockfile installs the pins.
 // With --check it writes nothing, and fails if the harness differs from what it would write.
 // The token comes from GITHUB_TOKEN, or GH_TOKEN, and is optional: it raises GitHub's rate limit.
@@ -76,7 +76,7 @@ func (c *upstreamDifferentialCmd) Run(ctx context.Context, r *repo) error {
 			return err
 		}
 		fmt.Fprintln(os.Stderr, "==> npm install --package-lock-only --ignore-scripts")
-		if err := run(dir, "npm", "install", "--package-lock-only", "--ignore-scripts", "--no-audit", "--no-fund"); err != nil {
+		if err := runWithoutAWS(dir, "npm", "install", "--package-lock-only", "--ignore-scripts", "--no-audit", "--no-fund"); err != nil {
 			return err
 		}
 	}
@@ -84,7 +84,11 @@ func (c *upstreamDifferentialCmd) Run(ctx context.Context, r *repo) error {
 	if err != nil {
 		return err
 	}
-	if _, err := differential.CheckHarness(want, lockFile, upstream.Repository, upstream.Commit, upstream.ToolkitLibVersion); err != nil {
+	baseline, err := harnessBaseline(r)
+	if err != nil {
+		return err
+	}
+	if _, err := differential.CheckHarness(want, lockFile, baseline); err != nil {
 		return err
 	}
 	verb := "wrote"

@@ -50,17 +50,31 @@ func Version(lock []byte) (string, error) {
 // LockedVersion returns the version of the npm package pkg that a yarn.lock resolves.
 // It fails unless the lockfile has exactly one entry for the package.
 func LockedVersion(lock []byte, pkg string) (string, error) {
+	return lockedVersion(lock, pkg, func(line string) bool { return strings.HasPrefix(line, `"`+pkg+"@") })
+}
+
+// DescriptorVersion returns the version a yarn.lock resolves the descriptor to, such as "picomatch@npm:^4": a package and the range a dependent asks for, which picks one entry where the package has several.
+// It fails unless exactly one entry lists the descriptor.
+func DescriptorVersion(lock []byte, descriptor string) (string, error) {
+	return lockedVersion(lock, descriptor, func(line string) bool {
+		list := strings.Trim(strings.TrimSuffix(line, ":"), `"`)
+		return slices.Contains(strings.Split(list, ", "), descriptor)
+	})
+}
+
+// lockedVersion returns the version of the one yarn.lock entry whose descriptor line inEntry reports true for; what names the entries, for the error.
+func lockedVersion(lock []byte, what string, inEntry func(line string) bool) (string, error) {
 	var versions []string
-	inEntry := false
+	in := false
 	sc := bufio.NewScanner(bytes.NewReader(lock))
 	for sc.Scan() {
 		line := sc.Text()
 		if !strings.HasPrefix(line, " ") {
 			// An entry's descriptor line, which may list several descriptors.
-			inEntry = strings.HasPrefix(line, `"`+pkg+"@")
+			in = inEntry(line)
 			continue
 		}
-		if v, ok := strings.CutPrefix(line, "  version: "); ok && inEntry {
+		if v, ok := strings.CutPrefix(line, "  version: "); ok && in {
 			versions = append(versions, strings.Trim(v, `"`))
 		}
 	}
@@ -68,9 +82,20 @@ func LockedVersion(lock []byte, pkg string) (string, error) {
 		return "", err
 	}
 	if len(versions) != 1 {
-		return "", fmt.Errorf("yarn.lock resolves %s to %d versions %q, want exactly one", pkg, len(versions), versions)
+		return "", fmt.Errorf("yarn.lock resolves %s to %d versions %q, want exactly one", what, len(versions), versions)
 	}
 	return versions[0], nil
+}
+
+// TableVersion returns the version of [Package] that a table's header says it was generated from.
+func TableVersion(table []byte) (string, error) {
+	first, _, _ := bytes.Cut(table, []byte("\n"))
+	_, rest, ok := bytes.Cut(first, []byte(" from "+Package+"@"))
+	if !ok {
+		return "", fmt.Errorf("%s's header names no version of %s", TablePath, Package)
+	}
+	version, _, _ := bytes.Cut(rest, []byte(","))
+	return string(version), nil
 }
 
 // Integrity returns the npm integrity string of a tarball: "sha512-" and the base64 of its SHA-512.

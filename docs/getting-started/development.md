@@ -145,6 +145,8 @@ It needs the CLI release `mise.toml` pins: the one built from the [upstream base
 - This is part 1 of L.4-D6, the selection through each side's list action and the diff through each side's diff library; part 2, the diff through each side's diff action, waits for J.6.
 
 The harness's `package.json` and `package-lock.json` pin toolkit-lib at the baseline's version, and the four packages whose ranges it lets float at the baseline's: `@aws-cdk/aws-service-spec` and `@aws-cdk/service-spec-types` as the pinned `yarn.lock` resolves them, and `@aws-cdk/cloudformation-diff` and `@aws-cdk/cloud-assembly-schema` as released from upstream last before the pinned commit (L.4-D2).
+They also pin the other packages a selection or a diff loads whose ranges would let npm install a newer version than the pin's, `@aws-cdk/cx-api`, `fs-extra`, `jsonfile`, `picomatch` and `ajv`, each where the package on the path asks for it, at the version the pinned `yarn.lock` resolves that range to; `rangePins` in `cmd/walle/internal/differential` lists them, with the path to each.
+`@aws-cdk/aws-service-spec`'s pin must also be the version `internal/spec/resources.tsv` was generated from.
 `./walle upstream differential` regenerates both, and `--check` checks them; it needs Node, npm and the network, and reads the release tags through GitHub's API, with `GITHUB_TOKEN` or `GH_TOKEN` if set:
 
 ```bash
