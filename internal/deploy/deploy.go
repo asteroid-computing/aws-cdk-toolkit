@@ -54,6 +54,7 @@
 //
 // [DiffChangeSet] creates the change set of the diff action, which is never executed, and returns its description, as upstream's createDiffChangeSet does (J.6-D7); falling back to a template diff when it fails is the caller's.
 // Its request is upstream's, field for field, and it reads the stack as the validation change set does; [Prepare] isn't reused, since its messages, description, client token, notification ARNs and deployment config are a deployment's.
+// It returns the change set for the caller to delete once it has described the change sets CloudFormation created for the stack's nested stacks, which deleting it deletes.
 // Its cleanup is a deployment's, [ChangeSet.Cleanup], so that a REVIEW_IN_PROGRESS stack is deleted only when no change sets are left on it, where upstream deletes the stack whenever it didn't count as existing, with any change sets someone prepared on it (J.6-D7).
 //
 // # Skipping unchanged deployments

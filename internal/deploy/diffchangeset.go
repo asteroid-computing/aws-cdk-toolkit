@@ -33,17 +33,19 @@ type DiffChangeSetOptions struct {
 	ImportExistingResources bool
 }
 
-// DiffChangeSet creates a change set of opts.Template that is never executed, waits for CloudFormation to compute it, has it checked, and always deletes it again: upstream's createDiffChangeSet, without its fallback, which is the caller's (J.6-D7).
+// DiffChangeSet creates a change set of opts.Template that is never executed, waits for CloudFormation to compute it, and has it checked: upstream's createDiffChangeSet, without its fallback, which is the caller's (J.6-D7).
 //
-// It returns the change set as CloudFormation described it, with and without property values, merged, with every page of its changes.
+// It returns the change set, whose [ChangeSet.Description] is as CloudFormation described it, with and without property values, merged, with every page of its changes.
+// The caller deletes it with [ChangeSet.Cleanup] once it has read what it needs, the change sets CloudFormation created for the stack's nested stacks included, since deleting a change set created with IncludeNestedStacks deletes every change set of its hierarchy; upstream deletes the change set before it describes the nested ones, which then may already be gone (#76).
 // The change set is an UPDATE when the stack exists, other than as a REVIEW_IN_PROGRESS shell or one being deleted, and a CREATE otherwise, with nested stacks included, as upstream's is; a change set of the same name is deleted first when the stack exists, without waiting, as upstream's is.
 // A change set that can't be executed fails with its diagnosis' error, after the warning "Change set <ID> failed: <error>", as upstream's does.
 //
-// The change set is deleted by [ChangeSet.Cleanup] on every way out once it was created, as a deployment's is (G.1-D8), which fixes an upstream defect (J.6-D7, #76): the stack it created is deleted only when no change sets are left on it, where upstream deletes the stack whenever it didn't count as existing, so that a REVIEW_IN_PROGRESS stack holding a change set someone prepared, such as cdk deploy --method=prepare-change-set of a new stack, loses it.
-// An error from the cleanup is joined with the step's.
+// On every other way out once the change set was created, DiffChangeSet deletes it itself.
+// Either way it is deleted by [ChangeSet.Cleanup], as a deployment's is (G.1-D8), which fixes an upstream defect (J.6-D7, #76): the stack it created is deleted only when no change sets are left on it, where upstream deletes the stack whenever it didn't count as existing, so that a REVIEW_IN_PROGRESS stack holding a change set someone prepared, such as cdk deploy --method=prepare-change-set of a new stack, loses it.
+// An error from that cleanup is joined with the step's.
 //
 // Resources to import, which upstream's diff reads from migrate.json, arrive with G.13.
-func DiffChangeSet(ctx context.Context, opts DiffChangeSetOptions) (_ *cloudformation.DescribeChangeSetOutput, err error) {
+func DiffChangeSet(ctx context.Context, opts DiffChangeSetOptions) (_ *ChangeSet, err error) {
 	t := opts.Target
 	env := newChangeSetEnv(t.Deployed)
 	name := t.Deployed.Name()
@@ -89,6 +91,9 @@ func DiffChangeSet(ctx context.Context, opts DiffChangeSetOptions) (_ *cloudform
 	changeSetID := cmp.Or(aws.ToString(out.Id), csName)
 	c := &ChangeSet{t: t, id: id, owned: true, description: &cloudformation.DescribeChangeSetOutput{StackId: aws.String(stackID), ChangeSetId: aws.String(changeSetID)}}
 	defer func() {
+		if err == nil {
+			return
+		}
 		if cerr := c.Cleanup(ctx); cerr != nil {
 			err = errors.Join(err, cerr)
 		}
@@ -103,5 +108,6 @@ func DiffChangeSet(ctx context.Context, opts DiffChangeSetOptions) (_ *cloudform
 		}
 		return nil, err
 	}
-	return report.ChangeSet, nil
+	c.description = report.ChangeSet
+	return c, nil
 }

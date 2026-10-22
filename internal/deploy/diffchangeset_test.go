@@ -23,12 +23,16 @@ import (
 
 // Tests of DiffChangeSet, J.6's change set, against L.1's model: upstream tests createDiffChangeSet through the diff action's tests, which the toolkit's port runs, so these are of the request upstream's code sends and J.6-D7's cleanup.
 
-// diffChangeSet creates the diff change set of fakeStack with inputs and the other options in opts.
+// diffChangeSet creates the diff change set of fakeStack with inputs and the other options in opts, and, when that succeeds, cleans it up as the diff action does once it has read it, and returns its description.
 func (e *env) diffChangeSet(t *testing.T, ctx context.Context, opts DiffChangeSetOptions) (*cloudformation.DescribeChangeSetOutput, error) {
 	t.Helper()
 	v := e.validationOptions(t, fakeStack(t), opts.StackInputs)
 	opts.Target, opts.StackInputs = v.Target, v.StackInputs
-	return DiffChangeSet(ctx, opts)
+	c, err := DiffChangeSet(ctx, opts)
+	if err != nil {
+		return nil, err
+	}
+	return c.Description(), c.Cleanup(ctx)
 }
 
 func TestDiffChangeSetRequest(t *testing.T) {

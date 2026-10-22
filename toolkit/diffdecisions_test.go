@@ -183,9 +183,10 @@ func TestDiffNestedChangeSets(t *testing.T) {
 	t.Run("with change sets", func(t *testing.T) {
 		e := newDiffEnv(t)
 		setup(t, e)
+		// The nested stacks' change sets are the hierarchy CloudFormation creates under the root's, which IncludeNestedStacks asks for, so deleting the root's deletes them too, and they must be described first.
 		// The deeper stack's change set has no changes, which hides the metadata-only difference its templates show.
 		deeperCS := e.m.CreateChangeSetSync(awsfake.ChangeSetSetup{StackName: "Root-Nested-1-Deeper-2", Name: "deeper", Changes: []types.Change{}})
-		nestedCS := e.m.CreateChangeSetSync(awsfake.ChangeSetSetup{StackName: "Root-Nested-1", Name: "nested", Changes: []types.Change{{Type: types.ChangeTypeResource, ResourceChange: &types.ResourceChange{Action: types.ChangeActionModify, LogicalResourceId: aws.String("Deeper"), PhysicalResourceId: aws.String(deeperARN), ResourceType: aws.String("AWS::CloudFormation::Stack"), ChangeSetId: aws.String(deeperCS)}}}})
+		nestedCS := e.m.CreateChangeSetSync(awsfake.ChangeSetSetup{StackName: "Root-Nested-1", Name: "nested", Changes: []types.Change{{Type: types.ChangeTypeResource, ResourceChange: &types.ResourceChange{Action: types.ChangeActionModify, LogicalResourceId: aws.String("Deeper"), PhysicalResourceId: aws.String(deeperARN), ResourceType: aws.String("AWS::CloudFormation::Stack"), ChangeSetId: aws.String(deeperCS)}}}, IncludeNestedStacks: true})
 		e.m.OverrideNextChangeSetChanges([]types.Change{{Type: types.ChangeTypeResource, ResourceChange: &types.ResourceChange{Action: types.ChangeActionModify, LogicalResourceId: aws.String("Nested"), PhysicalResourceId: aws.String(nestedARN), ResourceType: aws.String("AWS::CloudFormation::Stack"), ChangeSetId: aws.String(nestedCS)}}})
 		res := e.mustDiff(t, src, DiffOptions{Method: &ChangeSetDiff{NoFallback: true}})
 		var described []string
@@ -197,6 +198,12 @@ func TestDiffNestedChangeSets(t *testing.T) {
 		}
 		if n := res.Stacks[0].Nested[0].Nested[0].Diff.DifferenceCount(); n != 0 {
 			t.Errorf("the deeper stack's diff has %d differences, want none", n)
+		}
+		// Deleting the root's change set took the hierarchy with it.
+		for _, st := range e.m.Stacks() {
+			if len(st.ChangeSets) != 0 {
+				t.Errorf("stack %s has %d change sets left, want none", st.Name, len(st.ChangeSets))
+			}
 		}
 	})
 	t.Run("without, the templates' difference shows", func(t *testing.T) {

@@ -108,6 +108,7 @@ type DiffResult struct {
 //   - only the CheckBootstrapVersion rule is hidden, where upstream hides every change to Rules beside it (J.6-D4);
 //   - the re-diff that hides mangled characters keeps the import marking, and the diffs in the result and the payloads are those shown, where upstream's re-diff drops the import, and its result keeps the unfiltered, unmangled diff (J.6-D5);
 //   - the change set is cleaned up as a deployment's is, so that a REVIEW_IN_PROGRESS stack holding change sets someone prepared is kept, where upstream deletes it (J.6-D7);
+//   - the nested stacks' change sets are described before the stack's change set is deleted, which deletes them, where upstream deletes it first and its descriptions race the deletion; pending the owner's decision (#76);
 //   - the change set gets the parameters a deployment with the same [StackParameters] would send, deployed values kept by default, where upstream's gets the template's defaults, so that a parameter deployed with another value shows as changing back, and one without a default makes the change set fail (J.6-D8);
 //   - FormattedDiff.Security is the security diff, empty without security changes, where upstream's is the whole diff (J.6-D10);
 //   - the span ends when the diff fails, where upstream leaves it open (K.3-D10).
@@ -291,25 +292,28 @@ func cloudFormationDiff(ctx context.Context, io *iohelper.Helper, prep *changeSe
 	}
 	root.nested = newNestedNodes(root.new, nested)
 	if changeSet != nil {
-		if root.changeSet, err = diffChangeSet(ctx, io, prep, s, root.new, changeSet); err != nil {
-			return nil, err
-		}
-	}
-	if root.changeSet != nil {
-		read, err := prep.access.ForStack(ctx, s, awsauth.ForReading)
+		cs, err := diffChangeSet(ctx, io, prep, s, root.new, changeSet)
 		if err != nil {
 			return nil, err
 		}
-		if err := attachNestedChangeSets(ctx, io, cloudformation.NewFromConfig(read.Config, awsauth.CloudFormationOptions), root.changeSet, root.nested); err != nil {
-			return nil, err
+		if cs != nil {
+			root.changeSet = cs.Description()
+			// The nested stacks' change sets are described before the root's is deleted, since deleting it deletes them, where upstream deletes it first (#76).
+			err := attachNestedChangeSets(ctx, io, prep, s, root.changeSet, root.nested)
+			if cerr := cs.Cleanup(ctx); cerr != nil {
+				err = errors.Join(err, cerr)
+			}
+			if err != nil {
+				return nil, err
+			}
 		}
 	}
 	return &diffFormatter{root: root, environment: "aws://" + env.Account + "/" + env.Region}, nil
 }
 
-// diffChangeSet creates, describes and deletes the change set of stack s, whose new template is template, and returns its description, or nil when it couldn't be created and m allows falling back to the templates: upstream's createDiffChangeSet.
+// diffChangeSet creates and describes the change set of stack s, whose new template is template, and returns it for the caller to clean up, or nil when it couldn't be created and m allows falling back to the templates: upstream's createDiffChangeSet.
 // A done ctx returns its error rather than falling back, since nothing new starts once it is done.
-func diffChangeSet(ctx context.Context, io *iohelper.Helper, prep *changeSetPrep, s *cloudassembly.Stack, template *cfntemplate.Object, m *ChangeSetDiff) (*cloudformation.DescribeChangeSetOutput, error) {
+func diffChangeSet(ctx context.Context, io *iohelper.Helper, prep *changeSetPrep, s *cloudassembly.Stack, template *cfntemplate.Object, m *ChangeSetDiff) (*deploy.ChangeSet, error) {
 	cs, err := createDiffChangeSet(ctx, prep, s, template, m)
 	if err == nil {
 		return cs, nil
@@ -327,7 +331,7 @@ func diffChangeSet(ctx context.Context, io *iohelper.Helper, prep *changeSetPrep
 }
 
 // createDiffChangeSet prepares the stack's environment and creates its diff change set, with the parameters a deployment with m.Parameters would send (J.6-D8).
-func createDiffChangeSet(ctx context.Context, prep *changeSetPrep, s *cloudassembly.Stack, template *cfntemplate.Object, m *ChangeSetDiff) (*cloudformation.DescribeChangeSetOutput, error) {
+func createDiffChangeSet(ctx context.Context, prep *changeSetPrep, s *cloudassembly.Stack, template *cfntemplate.Object, m *ChangeSetDiff) (*deploy.ChangeSet, error) {
 	env, err := prep.prepare(ctx, s)
 	if err != nil {
 		return nil, err
@@ -344,8 +348,17 @@ func createDiffChangeSet(ctx context.Context, prep *changeSetPrep, s *cloudassem
 	})
 }
 
-// attachNestedChangeSets describes the change set CloudFormation created for each nested stack the change set cs changes, and gives it to the nested stack's node, at every depth: upstream's attachNestedChangeSetData.
-func attachNestedChangeSets(ctx context.Context, io *iohelper.Helper, cfn cloudformation.DescribeChangeSetAPIClient, cs *cloudformation.DescribeChangeSetOutput, nodes []*diffNode) error {
+// attachNestedChangeSets describes the change set CloudFormation created for each nested stack the change set cs of stack s changes, through s's deploy role, for reading, and gives it to the nested stack's node, at every depth: upstream's attachNestedChangeSetData.
+func attachNestedChangeSets(ctx context.Context, io *iohelper.Helper, prep *changeSetPrep, s *cloudassembly.Stack, cs *cloudformation.DescribeChangeSetOutput, nodes []*diffNode) error {
+	read, err := prep.access.ForStack(ctx, s, awsauth.ForReading)
+	if err != nil {
+		return err
+	}
+	return attachNested(ctx, io, cloudformation.NewFromConfig(read.Config, awsauth.CloudFormationOptions), cs, nodes)
+}
+
+// attachNested is attachNestedChangeSets' walk, with the client.
+func attachNested(ctx context.Context, io *iohelper.Helper, cfn cloudformation.DescribeChangeSetAPIClient, cs *cloudformation.DescribeChangeSetOutput, nodes []*diffNode) error {
 	for _, c := range cs.Changes {
 		rc := c.ResourceChange
 		if rc == nil || aws.ToString(rc.ResourceType) != "AWS::CloudFormation::Stack" || aws.ToString(rc.ChangeSetId) == "" || aws.ToString(rc.LogicalResourceId) == "" {
@@ -370,7 +383,7 @@ func attachNestedChangeSets(ctx context.Context, io *iohelper.Helper, cfn cloudf
 		}
 		n.changeSet = described
 		if len(n.nested) > 0 {
-			if err := attachNestedChangeSets(ctx, io, cfn, described, n.nested); err != nil {
+			if err := attachNested(ctx, io, cfn, described, n.nested); err != nil {
 				return err
 			}
 		}
