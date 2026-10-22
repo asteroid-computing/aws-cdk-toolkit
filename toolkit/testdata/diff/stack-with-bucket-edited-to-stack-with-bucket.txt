@@ -1,0 +1,10 @@
+--- result CDK_TOOLKIT_I4002
+Stack Stack1 (aws://123456789012/us-east-1)
+Resources
+[~] AWS::S3::Bucket MyBucket MyBucketF68F3FF0 replace
+ ├─ [-] BucketName (requires replacement)
+ │   └─ old-bucket-name
+ └─ [-] Tags
+     └─ [{"Key":"team","Value":"old"}]
+--- result CDK_TOOLKIT_I4001
+✨ Number of stacks with differences: 1
