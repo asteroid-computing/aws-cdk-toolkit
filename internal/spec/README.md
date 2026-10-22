@@ -8,4 +8,4 @@ See [upstream baseline](../../docs/getting-started/upstream-baseline.md#resource
 
 The table is extracted from `@aws-cdk/aws-service-spec`, built in [cdklabs/awscdk-service-spec](https://github.com/cdklabs/awscdk-service-spec), which is licensed under the Apache License, Version 2.0; the generator fails unless the package declares that licence.
 See the project's [LICENSE](https://github.com/cdklabs/awscdk-service-spec/blob/main/LICENSE); the package has no NOTICE file.
-This repository's own licence is still to be decided (see ADR 0001).
+This repository's [NOTICE](../../NOTICE) credits it; see [ADR 0002](../../docs/getting-started/adr-0002-licence-and-upstream-attribution.md).

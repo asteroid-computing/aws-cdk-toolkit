@@ -1,3 +1,8 @@
+// Copyright 2026 Asteroid Computing
+// SPDX-License-Identifier: Apache-2.0
+//
+// Portions derived from the AWS CDK (github.com/aws/aws-cdk-cli), Copyright Amazon.com, Inc. or its affiliates, licensed under the Apache License 2.0, and modified; see NOTICE.
+
 // Package bootstrap is the toolkit's side of the bootstrap contract it shares with the CDK CLI: reading an environment's toolkit stack and bootstrap version, as upstream's api/environment and toolkit-info.ts do (Epic E's EE-2).
 //
 // A [Registry] lives for one action, as upstream's EnvironmentResourcesRegistry does, and caches each environment's toolkit stack and the SSM version parameters read in it, by account and region, so that deploying many stacks reads them once.

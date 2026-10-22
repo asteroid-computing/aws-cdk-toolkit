@@ -1,3 +1,8 @@
+// Copyright 2026 Asteroid Computing
+// SPDX-License-Identifier: Apache-2.0
+//
+// Portions derived from the AWS CDK (github.com/aws/aws-cdk-cli), Copyright Amazon.com, Inc. or its affiliates, licensed under the Apache License 2.0, and modified; see NOTICE.
+
 // Package cfndiff computes and renders the difference between two CloudFormation templates, as `cdk diff` does.
 //
 // It holds what upstream's @aws-cdk/cloudformation-diff holds (EJ-1): the model, the diff, and, as their items are built, the change-set overlay (J.3), IAM and security-group changes (J.4), the renderer (J.5) and the table of moved resources (J.8).

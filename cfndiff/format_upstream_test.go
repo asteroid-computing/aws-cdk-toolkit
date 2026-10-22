@@ -1,3 +1,8 @@
+// Copyright 2026 Asteroid Computing
+// SPDX-License-Identifier: Apache-2.0
+//
+// Portions derived from the AWS CDK (github.com/aws/aws-cdk-cli), Copyright Amazon.com, Inc. or its affiliates, licensed under the Apache License 2.0, and modified; see NOTICE.
+
 package cfndiff
 
 // The tests in this file are ported from upstream's packages/@aws-cdk/cloudformation-diff/test at the pinned commit, as EJ-7 and its amendment give them to J.5: format.test.ts, format-foreach.test.ts's isForEachKey and ForEachDiffFormatter tests and the text assertions of its integration tests, and iam/broadening.test.ts's "permissions diff can be printed".

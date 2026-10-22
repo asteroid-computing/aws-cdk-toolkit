@@ -84,7 +84,7 @@ Refresh it with:
 
 Moving the baseline is a deliberate change, made in one pull request:
 
-1. Update `Commit` and `ToolkitLibVersion` in `cmd/walle/internal/upstream/upstream.go`, and the table above.
+1. Update `Commit` and `ToolkitLibVersion` in `cmd/walle/internal/upstream/upstream.go`, the table above, and the commit in `NOTICE`, copying it to the module roots, as `./walle check` requires ([ADR 0002](adr-0002-licence-and-upstream-attribution.md)).
 2. Run `./walle upstream fixtures`, `./walle upstream codes`, `./walle upstream schema`, `./walle upstream spec` and `./walle upstream bootstrap`, and review the fixture, message-code, schema, resource-spec and bootstrap template diffs.
    If the bootstrap template's version changed, update the version the test in `internal/bootstrap` expects.
    If the schema changed, update `cloudassembly`'s types and `SchemaVersion` until its tests pass, and regenerate our own fixtures with `./walle fixtures synth` against an `aws-cdk-go` release that writes the new version.

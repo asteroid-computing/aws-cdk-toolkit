@@ -1,3 +1,6 @@
+// Copyright 2026 Asteroid Computing
+// SPDX-License-Identifier: Apache-2.0
+
 package main
 
 import (
@@ -28,6 +31,9 @@ func (c *checkCmd) Run(r *repo) error {
 		return err
 	}
 	if err := generatedCheck(r); err != nil {
+		return err
+	}
+	if err := licenceCheck(r); err != nil {
 		return err
 	}
 	staticcheck, err := toolPath(r, "staticcheck")

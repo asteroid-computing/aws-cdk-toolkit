@@ -1,3 +1,6 @@
+// Copyright 2026 Asteroid Computing
+// SPDX-License-Identifier: Apache-2.0
+
 package main
 
 // Scenarios of our own: the shapes of cloud assembly the loader and later epics need that upstream's fixtures don't cover.

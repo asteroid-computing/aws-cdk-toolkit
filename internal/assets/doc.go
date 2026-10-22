@@ -1,3 +1,8 @@
+// Copyright 2026 Asteroid Computing
+// SPDX-License-Identifier: Apache-2.0
+//
+// Portions derived from the AWS CDK (github.com/aws/aws-cdk-cli), Copyright Amazon.com, Inc. or its affiliates, licensed under the Apache License 2.0, and modified; see NOTICE.
+
 // Package assets builds and publishes the assets of a cloud assembly: upstream's cdk-assets-lib, which toolkit-lib publishes with, and toolkit-lib's glue around it (H.2, H.3).
 //
 // A [Publisher] serves one action; the work graph's asset nodes call [Publisher.Build] and [Publisher.Publish], and its pruning calls [Publisher.IsPublished] (I.2).

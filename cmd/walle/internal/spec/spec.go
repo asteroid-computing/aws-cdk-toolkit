@@ -1,3 +1,6 @@
+// Copyright 2026 Asteroid Computing
+// SPDX-License-Identifier: Apache-2.0
+
 // Package spec generates internal/spec's table of CloudFormation resource facts from @aws-cdk/aws-service-spec, the database upstream's template diff loads (J.1).
 //
 // The diff reads two things from the database, and nothing else: each top-level property's causesReplacement, and the scrutinizable value of each resource and each top-level property (cloudformation-diff's diff/index.ts and diff/types.ts).

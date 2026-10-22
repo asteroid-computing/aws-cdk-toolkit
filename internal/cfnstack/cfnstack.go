@@ -1,3 +1,8 @@
+// Copyright 2026 Asteroid Computing
+// SPDX-License-Identifier: Apache-2.0
+//
+// Portions derived from the AWS CDK (github.com/aws/aws-cdk-cli), Copyright Amazon.com, Inc. or its affiliates, licensed under the Apache License 2.0, and modified; see NOTICE.
+
 // Package cfnstack is the toolkit's view of stacks deployed in CloudFormation, as upstream's api/cloudformation is: a deployed stack and its template, outputs and parameters, and the deployed templates of its nested stacks.
 //
 // Deploy, diff, drift, destroy and rollback all look stacks up through it, which is why it isn't part of a deploy package.

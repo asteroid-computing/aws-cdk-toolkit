@@ -1,10 +1,44 @@
+// Copyright 2026 Asteroid Computing
+// SPDX-License-Identifier: Apache-2.0
+
 package codes
 
 import (
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"os"
 	"strings"
 	"testing"
+
+	"github.com/asteroid-computing/aws-cdk-toolkit/cmd/walle/internal/licence"
 )
+
+// TestFilesLicenceHeader checks that the generated files start with the licence header and its derivation line, and that Go still recognises them as generated.
+func TestFilesLicenceHeader(t *testing.T) {
+	files, err := Files(snapshot(t), "aws/aws-cdk-cli", "abc123")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for path, src := range files {
+		if !strings.HasPrefix(string(src), licence.Header(true)+"\n// Code generated ") {
+			t.Errorf("%s doesn't start with the licence header, then the generated comment:\n%.400s", path, src)
+		}
+		if err := licence.Check(src, path); err != nil {
+			t.Errorf("%s: %v", path, err)
+		}
+		f, err := parser.ParseFile(token.NewFileSet(), path, src, parser.ParseComments|parser.PackageClauseOnly)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !ast.IsGenerated(f) {
+			t.Errorf("%s isn't recognised as generated", path)
+		}
+		if f.Doc != nil {
+			t.Errorf("%s has a package comment, %q", path, f.Doc.Text())
+		}
+	}
+}
 
 func snapshot(t *testing.T) []byte {
 	t.Helper()

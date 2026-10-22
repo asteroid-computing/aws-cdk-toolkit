@@ -1,3 +1,8 @@
+// Copyright 2026 Asteroid Computing
+// SPDX-License-Identifier: Apache-2.0
+//
+// Portions derived from the AWS CDK (github.com/aws/aws-cdk-cli), Copyright Amazon.com, Inc. or its affiliates, licensed under the Apache License 2.0, and modified; see NOTICE.
+
 // Package drift detects the drift of a deployed stack and formats it: upstream's api/drift, its detectStackDrift and its DriftFormatter (K.5).
 //
 // [Detect] starts CloudFormation's drift detection of a stack, waits for it, and reads the resources' drift records, as upstream's detectStackDrift does: it polls every 2 seconds, sends a trace every 10 seconds while it waits, and gives up after 5 minutes (K.5-D10).

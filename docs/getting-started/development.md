@@ -28,7 +28,7 @@ Before committing, run the gate that CI also runs:
 ./walle check
 ```
 
-It fails at the first problem it finds, in this order: gofmt drift, generated code that is out of date, then for each module `go vet`, `go vet` with `GOOS=windows` (CI runs on Linux, so this is what type-checks the Windows-only files), [staticcheck](https://staticcheck.dev/docs/), `go test -race` and `go mod tidy -diff`.
+It fails at the first problem it finds, in this order: gofmt drift, generated code that is out of date, a Go file without the licence header or a module root without copies of `LICENSE` and `NOTICE` ([ADR 0002](adr-0002-licence-and-upstream-attribution.md)), then for each module `go vet`, `go vet` with `GOOS=windows` (CI runs on Linux, so this is what type-checks the Windows-only files), [staticcheck](https://staticcheck.dev/docs/), `go test -race` and `go mod tidy -diff`.
 
 ## Modules
 

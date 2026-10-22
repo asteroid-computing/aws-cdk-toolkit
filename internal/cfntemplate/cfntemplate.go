@@ -1,3 +1,8 @@
+// Copyright 2026 Asteroid Computing
+// SPDX-License-Identifier: Apache-2.0
+//
+// Portions derived from the AWS CDK (github.com/aws/aws-cdk-cli), Copyright Amazon.com, Inc. or its affiliates, licensed under the Apache License 2.0, and modified; see NOTICE.
+
 // Package cfntemplate holds CloudFormation templates as values, and reads and writes them as upstream does.
 //
 // Upstream has no template type: a template is whatever JSON.parse returns, a plain JavaScript object.

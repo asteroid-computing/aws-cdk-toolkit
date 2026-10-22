@@ -1,3 +1,8 @@
+// Copyright 2026 Asteroid Computing
+// SPDX-License-Identifier: Apache-2.0
+//
+// Portions derived from the AWS CDK (github.com/aws/aws-cdk-cli), Copyright Amazon.com, Inc. or its affiliates, licensed under the Apache License 2.0, and modified; see NOTICE.
+
 // Package diagnose explains why a deployment failed, or why a change set failed to be created, as upstream's api/diagnosing does, and describes change sets, as its api/change-sets does (EG-2, G.9).
 //
 // A [Diagnoser] finds the problem from a deployment's resource errors ([Diagnoser.FromErrors]), from a change set ([Diagnoser.ChangeSet]), or from a stack's current state ([Diagnoser.FromFresh]).

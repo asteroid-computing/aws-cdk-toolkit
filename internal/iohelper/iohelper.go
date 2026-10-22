@@ -1,3 +1,8 @@
+// Copyright 2026 Asteroid Computing
+// SPDX-License-Identifier: Apache-2.0
+//
+// Portions derived from the AWS CDK (github.com/aws/aws-cdk-cli), Copyright Amazon.com, Inc. or its affiliates, licensed under the Apache License 2.0, and modified; see NOTICE.
+
 // Package iohelper is how the toolkit's own code sends messages to an [iohost.Host]: a port of upstream's IoHelper.
 //
 // A [Helper] binds a Host to the action being performed, so the code that sends a message never has to name the action.

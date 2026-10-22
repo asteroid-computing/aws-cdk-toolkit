@@ -1,3 +1,8 @@
+// Copyright 2026 Asteroid Computing
+// SPDX-License-Identifier: Apache-2.0
+//
+// Portions derived from the AWS CDK (github.com/aws/aws-cdk-cli), Copyright Amazon.com, Inc. or its affiliates, licensed under the Apache License 2.0, and modified; see NOTICE.
+
 // Package jsonjs reads and writes JSON as JavaScript's JSON.parse and JSON.stringify do, for files this toolkit shares with the TypeScript CLI, such as cdk.context.json.
 //
 // JavaScript differs from encoding/json in three ways that show in a file:

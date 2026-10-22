@@ -1,3 +1,6 @@
+// Copyright 2026 Asteroid Computing
+// SPDX-License-Identifier: Apache-2.0
+
 // Command deploycheck runs the toolkit's deployment steps against a real AWS account, one step per invocation, so that `./walle compare deploy` and `./walle compare validate` can interleave them with the CDK CLI's, and `./walle compare orphan` can check orphaning (G.1-D11, G.2-D6, G.6-D6, G.7-D8, K.3-D13, K.5-D11, M.10-D9, M.5-D10).
 //
 // Run it from the repository root, with credentials for the account to deploy to:

@@ -1,3 +1,8 @@
+// Copyright 2026 Asteroid Computing
+// SPDX-License-Identifier: Apache-2.0
+//
+// Portions derived from the AWS CDK (github.com/aws/aws-cdk-cli), Copyright Amazon.com, Inc. or its affiliates, licensed under the Apache License 2.0, and modified; see NOTICE.
+
 // Package orphan is the template work of orphaning resources from a stack, upstream's api/orphan helpers and the template half of its ResourceOrphaner (M.5): which stack and resources construct paths name, the attributes to resolve, the templates of the three deployments, and the mapping an import of the resources needs.
 //
 // Its functions read templates as upstream's read the objects JSON.parse returns, and the templates they return are copies, so the deployed template they start from is never changed, as upstream copies it with JSON.parse(JSON.stringify(...)); members keep their order.

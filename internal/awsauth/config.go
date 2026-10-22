@@ -1,3 +1,8 @@
+// Copyright 2026 Asteroid Computing
+// SPDX-License-Identifier: Apache-2.0
+//
+// Portions derived from the AWS CDK (github.com/aws/aws-cdk-cli), Copyright Amazon.com, Inc. or its affiliates, licensed under the Apache License 2.0, and modified; see NOTICE.
+
 // Package awsauth gives the toolkit its AWS access: the base configuration and the settings of every client made from it; the [Provider], which gives out configurations for environments, assuming the roles stack artifacts name; and the [Access] to stacks' environments built on it.
 //
 // The base configuration is the Go SDK's own default resolution, config.LoadDefaultConfig, as it is (Epic D's revised D.1).

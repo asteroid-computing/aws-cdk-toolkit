@@ -1,3 +1,8 @@
+// Copyright 2026 Asteroid Computing
+// SPDX-License-Identifier: Apache-2.0
+//
+// Portions derived from the AWS CDK (github.com/aws/aws-cdk-cli), Copyright Amazon.com, Inc. or its affiliates, licensed under the Apache License 2.0, and modified; see NOTICE.
+
 // Package deploy deploys, destroys and rolls back one stack at a time, as upstream's api/deployments does (EG-2).
 //
 // It has the rules for what a deployment sends CloudFormation besides the template (G.5): the stack's parameters, resolved from the values given, the deployed values and the template's defaults; its tags; its notification ARNs; its capabilities; and whether its termination protection changes.
