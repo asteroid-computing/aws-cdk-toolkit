@@ -28,7 +28,7 @@ import (
 	"github.com/asteroid-computing/aws-cdk-toolkit/iohost"
 )
 
-// DiffOptions are the options for [Toolkit.Diff]: upstream's DiffOptions.
+// DiffOptions are the options for [Toolkit.Diff]: upstream's DiffOptions, without includeMoves, which arrives with J.8.
 type DiffOptions struct {
 	// Stacks selects the stacks to diff; the zero Selector selects every stack, those in nested assemblies included, with no expansion.
 	Stacks cloudassembly.Selector
@@ -40,7 +40,6 @@ type DiffOptions struct {
 	Strict bool
 
 	// ContextLines is the number of unchanged lines shown around a change inside a JSON value; zero means 3, as upstream's does.
-	// J.8 adds IncludeMoves.
 	ContextLines int
 }
 
