@@ -82,14 +82,14 @@ var ToolkitI4000 = Code[StackSelectionDetails]{ID: "CDK_TOOLKIT_I4000", Level: L
 // ToolkitI4001 is CDK_TOOLKIT_I4001: Output of the diff command
 //
 // It is sent at result level.
-// Its payload is upstream's DiffResult, which is not ported yet, so Data is untyped.
-var ToolkitI4001 = Code[any]{ID: "CDK_TOOLKIT_I4001", Level: LevelResult, Description: "Output of the diff command"}
+// Its payload is [DiffResult].
+var ToolkitI4001 = Code[DiffResult]{ID: "CDK_TOOLKIT_I4001", Level: LevelResult, Description: "Output of the diff command"}
 
 // ToolkitI4002 is CDK_TOOLKIT_I4002: The diff for a single stack
 //
 // It is sent at result level.
-// Its payload is upstream's StackDiff, which is not ported yet, so Data is untyped.
-var ToolkitI4002 = Code[any]{ID: "CDK_TOOLKIT_I4002", Level: LevelResult, Description: "The diff for a single stack"}
+// Its payload is [StackDiff].
+var ToolkitI4002 = Code[StackDiff]{ID: "CDK_TOOLKIT_I4002", Level: LevelResult, Description: "The diff for a single stack"}
 
 // ToolkitI4500 is CDK_TOOLKIT_I4500: Drift detection is starting
 //
