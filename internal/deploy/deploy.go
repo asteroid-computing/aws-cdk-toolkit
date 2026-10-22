@@ -48,7 +48,13 @@
 //
 // [ValidationChangeSet] creates the change set of the validate action's online validation, which is never executed, and returns its diagnosis, as upstream's createValidationChangeSet does (M.10).
 // Its request is upstream's, field for field, and its cleanup is upstream's validation cleanup, not [ChangeSet.Cleanup]: it deletes the change set, and the stack only when no stack existed before, in any state, each failure a warning (M.10-D3).
-// What it reads of the stack before creating the change set, whether it exists for an UPDATE and whether it existed at all, is the part of upstream's prepareChangeSetEnv that J.6's diff change set will share (M.10-D2); the rest of that preparation, the roles, the template's publishing and its body, is the toolkit's, which the caller passes in [Target] and [StackInputs].
+// What it reads of the stack before creating the change set, whether it exists for an UPDATE and whether it existed at all, is the part of upstream's prepareChangeSetEnv that J.6's diff change set shares (M.10-D2); the rest of that preparation, the roles, the template's publishing and its body, is the toolkit's, which the caller passes in [Target] and [StackInputs].
+//
+// # Diff change set
+//
+// [DiffChangeSet] creates the change set of the diff action, which is never executed, and returns its description, as upstream's createDiffChangeSet does (J.6-D7); falling back to a template diff when it fails is the caller's.
+// Its request is upstream's, field for field, and it reads the stack as the validation change set does; [Prepare] isn't reused, since its messages, description, client token, notification ARNs and deployment config are a deployment's.
+// Its cleanup is a deployment's, [ChangeSet.Cleanup], so that a REVIEW_IN_PROGRESS stack is deleted only when no change sets are left on it, where upstream deletes the stack whenever it didn't count as existing, with any change sets someone prepared on it (J.6-D7).
 //
 // # Skipping unchanged deployments
 //

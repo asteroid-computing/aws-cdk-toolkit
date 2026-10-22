@@ -1,0 +1,107 @@
+// Copyright 2026 Asteroid Computing
+// SPDX-License-Identifier: Apache-2.0
+//
+// Portions derived from the AWS CDK (github.com/aws/aws-cdk-cli), Copyright Amazon.com, Inc. or its affiliates, licensed under the Apache License 2.0, and modified; see NOTICE.
+
+package deploy
+
+import (
+	"cmp"
+	"context"
+	"errors"
+	"uuid"
+
+	"github.com/aws/aws-sdk-go-v2/aws"
+	"github.com/aws/aws-sdk-go-v2/service/cloudformation"
+
+	"github.com/asteroid-computing/aws-cdk-toolkit/internal/diagnose"
+)
+
+// DiffChangeSetOptions are the options for [DiffChangeSet].
+type DiffChangeSetOptions struct {
+	// Target is the stack: its CFN, through the deploy role, IO, Deployed, as [cfnstack.Lookup] returned it, without deleting a failed creation, Artifact, Diagnoser and PollingInterval, which bounds the waits of the cleanup.
+	// Its other fields aren't used, since the change set is never executed.
+	Target
+
+	// StackInputs are the change set's Template, published already if it was uploaded, Parameters, Tags and RoleARN; its NotificationARNs aren't sent, as upstream's aren't.
+	StackInputs
+
+	// Name is the change set's name; empty means cdk-diff-change-set-<uuid>.
+	Name string
+
+	// ImportExistingResources has CloudFormation import resources that already exist, rather than fail to create them.
+	ImportExistingResources bool
+}
+
+// DiffChangeSet creates a change set of opts.Template that is never executed, waits for CloudFormation to compute it, has it checked, and always deletes it again: upstream's createDiffChangeSet, without its fallback, which is the caller's (J.6-D7).
+//
+// It returns the change set as CloudFormation described it, with and without property values, merged, with every page of its changes.
+// The change set is an UPDATE when the stack exists, other than as a REVIEW_IN_PROGRESS shell or one being deleted, and a CREATE otherwise, with nested stacks included, as upstream's is; a change set of the same name is deleted first when the stack exists, without waiting, as upstream's is.
+// A change set that can't be executed fails with its diagnosis' error, after the warning "Change set <ID> failed: <error>", as upstream's does.
+//
+// The change set is deleted by [ChangeSet.Cleanup] on every way out once it was created, as a deployment's is (G.1-D8), which fixes an upstream defect (J.6-D7, #76): the stack it created is deleted only when no change sets are left on it, where upstream deletes the stack whenever it didn't count as existing, so that a REVIEW_IN_PROGRESS stack holding a change set someone prepared, such as cdk deploy --method=prepare-change-set of a new stack, loses it.
+// An error from the cleanup is joined with the step's.
+//
+// Resources to import, which upstream's diff reads from migrate.json, arrive with G.13.
+func DiffChangeSet(ctx context.Context, opts DiffChangeSetOptions) (_ *cloudformation.DescribeChangeSetOutput, err error) {
+	t := opts.Target
+	env := newChangeSetEnv(t.Deployed)
+	name := t.Deployed.Name()
+	id := uuid.NewV4().String()
+	csName := cmp.Or(opts.Name, "cdk-diff-change-set-"+id)
+	if err := t.IO.Infof(ctx, "Hold on while we create a read-only change set to get a diff with accurate replacement information (use --method=template to use a less accurate but faster template-only diff)\n"); err != nil {
+		return nil, err
+	}
+	if env.exists {
+		if err := deleteChangeSet(ctx, t, name, csName); err != nil {
+			return nil, err
+		}
+	}
+	if err := t.IO.Debugf(ctx, "Attempting to create ChangeSet with name %s for stack %s", csName, name); err != nil {
+		return nil, err
+	}
+	in := &cloudformation.CreateChangeSetInput{
+		StackName:           aws.String(name),
+		ChangeSetName:       aws.String(csName),
+		ChangeSetType:       env.changeSetType(),
+		Description:         aws.String("CDK Changeset for diff " + id),
+		ClientToken:         aws.String("diff" + id),
+		TemplateURL:         optional(opts.Template.URL),
+		TemplateBody:        optional(opts.Template.Body),
+		Parameters:          opts.Parameters,
+		IncludeNestedStacks: aws.Bool(true),
+		RoleARN:             optional(opts.RoleARN),
+		Tags:                opts.Tags,
+		Capabilities:        Capabilities(),
+	}
+	if opts.ImportExistingResources {
+		in.ImportExistingResources = aws.Bool(true)
+	}
+	startCtx, err := startContext(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out, err := t.CFN.CreateChangeSet(startCtx, in)
+	if err != nil {
+		return nil, err
+	}
+	stackID := cmp.Or(aws.ToString(out.StackId), name)
+	changeSetID := cmp.Or(aws.ToString(out.Id), csName)
+	c := &ChangeSet{t: t, id: id, owned: true, description: &cloudformation.DescribeChangeSetOutput{StackId: aws.String(stackID), ChangeSetId: aws.String(changeSetID)}}
+	defer func() {
+		if cerr := c.Cleanup(ctx); cerr != nil {
+			err = errors.Join(err, cerr)
+		}
+	}()
+	if err := t.IO.Debugf(ctx, "Initiated creation of changeset: %s; waiting for it to finish creating...", aws.ToString(out.Id)); err != nil {
+		return nil, err
+	}
+	report, err := diagnose.NewDescriber(t.CFN, t.IO, stackID, changeSetID).WaitAndCheck(ctx, t.Diagnoser)
+	if err != nil {
+		if werr := t.IO.Warnf(ctx, "Change set %s failed: %v", changeSetID, err); werr != nil {
+			return nil, errors.Join(err, werr)
+		}
+		return nil, err
+	}
+	return report.ChangeSet, nil
+}
