@@ -44,6 +44,12 @@ const (
 // Version returns the version of [Package] that a yarn.lock resolves.
 // It fails unless the lockfile has exactly one entry for the package.
 func Version(lock []byte) (string, error) {
+	return LockedVersion(lock, Package)
+}
+
+// LockedVersion returns the version of the npm package pkg that a yarn.lock resolves.
+// It fails unless the lockfile has exactly one entry for the package.
+func LockedVersion(lock []byte, pkg string) (string, error) {
 	var versions []string
 	inEntry := false
 	sc := bufio.NewScanner(bytes.NewReader(lock))
@@ -51,7 +57,7 @@ func Version(lock []byte) (string, error) {
 		line := sc.Text()
 		if !strings.HasPrefix(line, " ") {
 			// An entry's descriptor line, which may list several descriptors.
-			inEntry = strings.HasPrefix(line, `"`+Package+"@")
+			inEntry = strings.HasPrefix(line, `"`+pkg+"@")
 			continue
 		}
 		if v, ok := strings.CutPrefix(line, "  version: "); ok && inEntry {
@@ -62,7 +68,7 @@ func Version(lock []byte) (string, error) {
 		return "", err
 	}
 	if len(versions) != 1 {
-		return "", fmt.Errorf("yarn.lock resolves %s to %d versions %q, want exactly one", Package, len(versions), versions)
+		return "", fmt.Errorf("yarn.lock resolves %s to %d versions %q, want exactly one", pkg, len(versions), versions)
 	}
 	return versions[0], nil
 }

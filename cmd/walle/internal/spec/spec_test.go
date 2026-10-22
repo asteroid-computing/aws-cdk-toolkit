@@ -40,6 +40,9 @@ func TestVersion(t *testing.T) {
 	if err != nil || got != "0.1.213" {
 		t.Errorf("Version of a joined descriptor = %q, %v, want 0.1.213", got, err)
 	}
+	if got, err := LockedVersion([]byte(lockExcerpt), "@aws-cdk/service-spec-types"); err != nil || got != "0.0.278" {
+		t.Errorf("LockedVersion of @aws-cdk/service-spec-types = %q, %v, want 0.0.278", got, err)
+	}
 	for name, lock := range map[string]string{
 		"missing":  "\"@aws-cdk/service-spec-types@npm:^0.0.278\":\n  version: 0.0.278\n",
 		"two":      lockExcerpt + "\n\"@aws-cdk/aws-service-spec@npm:^0.2.0\":\n  version: 0.2.1\n",
