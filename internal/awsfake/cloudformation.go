@@ -101,6 +101,8 @@ type CloudFormation struct {
 
 	driftDetections []*driftDetection
 	retained        []RetainedResource
+
+	schemas map[string]string // the registry schemas DescribeType answers with, by type name; see hotswap.go
 }
 
 // RetainedResource is a resource a stack no longer holds, which wasn't deleted because its DeletionPolicy is Retain.
@@ -236,6 +238,7 @@ var cloudFormationOps = []string{
 	"ContinueUpdateRollback", "RollbackStack", "UpdateTerminationProtection",
 	"DetectStackDrift", "DescribeStackDriftDetectionStatus", "DescribeStackResourceDrifts",
 	"ListStackResources",
+	"DescribeType", "ListExports",
 }
 
 // NewCloudFormation returns a model with opts, answering f's calls to the operations it covers.
@@ -262,6 +265,7 @@ func (m *CloudFormation) Reset(opts CloudFormationOptions) {
 	m.overrideChanges, m.hasOverrideChanges, m.overrideStatus = nil, false, nil
 	m.overrideEarlyValidation, m.hasOverrideEarly, m.overrideFailureEvents = nil, false, nil
 	m.driftDetections, m.retained = nil, nil
+	m.schemas = nil
 }
 
 // Serve answers a call to one of the operations the model covers.
@@ -314,6 +318,8 @@ func (m *CloudFormation) Serve(c Call) Response {
 		result, err = m.describeStackResourceDrifts(req)
 	case "ListStackResources":
 		result, err = m.listStackResources(req)
+	case "DescribeType", "ListExports":
+		result, err = m.serveHotswap(c.Op, req)
 	default:
 		err = validationError("the CloudFormation model doesn't answer %s", c.Op)
 	}
