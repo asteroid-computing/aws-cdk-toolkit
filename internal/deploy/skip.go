@@ -7,13 +7,12 @@ package deploy
 
 import (
 	"context"
-	"os"
-	"path/filepath"
-	"regexp"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/cloudformation/types"
 
+	"github.com/asteroid-computing/aws-cdk-toolkit/cfndiff"
+	"github.com/asteroid-computing/aws-cdk-toolkit/cloudassembly"
 	"github.com/asteroid-computing/aws-cdk-toolkit/internal/cfntemplate"
 )
 
@@ -25,18 +24,32 @@ import (
 // It refuses to skip, in upstream's order, a deployment that is forced, that won't execute its change set, that reverts drift, or of a stack that doesn't exist; then one whose template, tags, notification ARNs, termination protection or parameters differ from the stack's, or whose parameters come from SSM; then one of a stack in a failed state.
 // The only call it makes is GetTemplate, once the checks before need it.
 // A skip is a no-op with the stack's ARN and outputs.
+// CanSkip reads no hotswap template cache; the deploy action calls [CanSkipWith], which does.
 //
 // It departs from upstream in three places:
 //
 //   - it runs before the change set is prepared, and opts.NoExecute means only that the caller won't execute it, so an unchanged deployment through a change set is skipped, where upstream prepares every change set with execute false and so never skips one (G.6-D2);
 //   - nil NotificationARNs, which leave the stack's as they are, aren't compared, where upstream compares them as none (G.6-D3);
 //   - a REVIEW_IN_PROGRESS stack counts as no stack, so its template isn't read, where upstream reads it (G.6-D4).
-//
-// The hotswap template cache isn't read: without a hotswap method it can only turn a skip into an empty change set, since CloudFormation compares templates, not live resources (G.6-D5).
 func CanSkip(ctx context.Context, opts PrepareOptions, template *cfntemplate.Object, params ParameterValues) (*Deployed, error) {
+	return CanSkipWith(ctx, opts, template, params, SkipOptions{})
+}
+
+// SkipOptions are what [CanSkipWith] reads beyond a deployment's options: the deploy action's own.
+type SkipOptions struct {
+	// Hotswap says the deployment is a hotswap one, whose skip also says, at info level, that no hotswap happened, as upstream's does.
+	Hotswap bool
+
+	// Environment is the stack's environment, resolved, whose hotswap template cache in the assembly's directory is read; its zero value reads none.
+	Environment cloudassembly.Environment
+}
+
+// CanSkipWith is [CanSkip] with the deploy action's options, which add upstream's last check: a deployment isn't skipped when the CDK CLI's hotswap template cache for the stack in skipOpts.Environment holds a root template that differs from template by [cfndiff.DiffTemplate], since a hotswap left the stack's resources other than its template in CloudFormation says, as upstream's canSkipDeploy refuses for every method (M.1-D8).
+// The cache is read only once every other check has passed, and only when opts.Artifact is set, from its assembly's directory; a cache that can't be read is none.
+func CanSkipWith(ctx context.Context, opts PrepareOptions, template *cfntemplate.Object, params ParameterValues, skipOpts SkipOptions) (*Deployed, error) {
 	t := opts.Target
 	name := t.Deployed.Name()
-	skip, err := canSkip(ctx, opts, template, params)
+	skip, err := canSkip(ctx, opts, template, params, skipOpts)
 	if err != nil || !skip {
 		if err == nil {
 			err = t.IO.Debugf(ctx, "%s: deploying...", name)
@@ -46,11 +59,16 @@ func CanSkip(ctx context.Context, opts PrepareOptions, template *cfntemplate.Obj
 	if err := t.IO.Debugf(ctx, "%s: skipping deployment (use --force to override)", name); err != nil {
 		return nil, err
 	}
+	if skipOpts.Hotswap {
+		if err := t.IO.Infof(ctx, "\n ✨ %s\n", "hotswap deployment skipped - no changes were detected (use --force to override)"); err != nil {
+			return nil, err
+		}
+	}
 	stackARN, _ := t.Deployed.StackID()
 	return &Deployed{NoOp: true, StackARN: stackARN, Outputs: t.Deployed.Outputs()}, nil
 }
 
-func canSkip(ctx context.Context, opts PrepareOptions, template *cfntemplate.Object, params ParameterValues) (bool, error) {
+func canSkip(ctx context.Context, opts PrepareOptions, template *cfntemplate.Object, params ParameterValues, skipOpts SkipOptions) (bool, error) {
 	t := opts.Target
 	name := t.Deployed.Name()
 	io := t.IO
@@ -94,6 +112,13 @@ func canSkip(ctx context.Context, opts PrepareOptions, template *cfntemplate.Obj
 		return refuse("parameters have changed")
 	case t.Deployed.Status().IsFailure():
 		return refuse("stack is in a failure state")
+	}
+	// The hotswap template cache is the source of truth for what a hotswap left deployed, as upstream treats it.
+	if env := skipOpts.Environment; env.Account != "" && t.Artifact != nil {
+		c := ReadHotswapCache(t.Artifact.Assembly.Dir, t.Artifact.StackName, env.Account, env.Region, template)
+		if c != nil && cfndiff.DiffTemplate(c.Root, template).DifferenceCount() > 0 {
+			return refuse("template has changed in relation to last successful hotswap deployment")
+		}
 	}
 	return true, nil
 }
@@ -149,19 +174,4 @@ func sameSet(a, b []string) bool {
 		}
 	}
 	return true
-}
-
-// cacheKeyUnsafe matches the characters upstream's hotswap cache replaces in an environment's name.
-var cacheKeyUnsafe = regexp.MustCompile(`[^a-zA-Z0-9_-]`)
-
-// InvalidateHotswapCache deletes the hotswap template cache that the CDK CLI keeps for the stack named stackName in an environment, in the cloud assembly directory assemblyDir: upstream's invalidateHotswapTemplateCache.
-// The deploy action calls it whenever a deployment executed a change set, or deployed directly and changed something, so that a CLI sharing the assembly directory doesn't hotswap against a template the deployment replaced (G.6-D5).
-// A cache that doesn't exist is no error.
-func InvalidateHotswapCache(assemblyDir, stackName, account, region string) error {
-	key := cacheKeyUnsafe.ReplaceAllString(account+"/"+region, "_")
-	err := os.Remove(filepath.Join(assemblyDir, ".hotswap-cache", stackName+"."+key+".json"))
-	if os.IsNotExist(err) {
-		return nil
-	}
-	return err
 }

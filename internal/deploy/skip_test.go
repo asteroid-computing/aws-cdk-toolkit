@@ -14,6 +14,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/cloudformation/types"
 
+	"github.com/asteroid-computing/aws-cdk-toolkit/cloudassembly"
 	"github.com/asteroid-computing/aws-cdk-toolkit/internal/awsfake"
 	"github.com/asteroid-computing/aws-cdk-toolkit/internal/cfnstack"
 	"github.com/asteroid-computing/aws-cdk-toolkit/internal/cfntemplate"
@@ -27,6 +28,7 @@ type skipOptions struct {
 	options
 	values map[string]string
 	tags   []types.Tag
+	skip   SkipOptions
 }
 
 // deployOrSkip deploys the stack as K.3 will: Lookup, resolve the parameters, CanSkip, and only then build the body, Prepare and Execute, cleaning up a change set left unexecuted.
@@ -54,7 +56,7 @@ func (e *env) deployOrSkip(t *testing.T, o skipOptions) (Result, error) {
 		return nil, err
 	}
 	opts := PrepareOptions{Target: target, StackInputs: StackInputs{Parameters: params.API, Tags: StackTags(o.tags, stack.Tags), NotificationARNs: arns}, ChangeSet: o.changeSet, NoExecute: o.noExecute, Force: o.force}
-	if d, err := CanSkip(ctx, opts, template, params); d != nil || err != nil {
+	if d, err := CanSkipWith(ctx, opts, template, params, o.skip); d != nil || err != nil {
 		return d, err
 	}
 	if opts.Template, err = cfnstack.BodyParameter(ctx, e.io, stack, testEnvironment, nil, nil, nil); err != nil {
@@ -213,6 +215,38 @@ func TestCanSkip(t *testing.T) {
 		e.wantNotSkipped(t, "template has changed")
 		e.wantCalls(t, "ExecuteChangeSet", 1)
 	})
+	run(t, "deploy is not skipped if we are deploying and there is a change from the last hotswap deployment", func(t *testing.T, e *env) {
+		// Every other check would skip, but a hotswap left the resources as the cache's template says.
+		e.givenStackExists(func(s *awsfake.StackSetup) { s.TemplateBody = defaultTargetTemplate })
+		stack := fakeStack(t)
+		writeCache(t, stack, `{"Resources": {"Different": {"Type": "Test::Resource::Type"}}}`)
+		if _, err := e.deployOrSkip(t, skipOptions{options: options{stack: stack}, skip: SkipOptions{Environment: testEnvironment}}); err != nil {
+			t.Fatal(err)
+		}
+		e.wantNotSkipped(t, "template has changed in relation to last successful hotswap deployment")
+	})
+	run(t, "deploy is skipped if no changes detected between current and previous hotswap templates", func(t *testing.T, e *env) {
+		e.givenStackExists(func(s *awsfake.StackSetup) { s.TemplateBody = defaultTargetTemplate })
+		stack := fakeStack(t)
+		writeCache(t, stack, defaultTargetTemplate)
+		res, err := e.deployOrSkip(t, skipOptions{options: options{stack: stack}, skip: SkipOptions{Hotswap: true, Environment: testEnvironment}})
+		e.wantSkipped(t, res, err)
+		if !e.hasMessage(iohost.LevelInfo, "\n ✨ hotswap deployment skipped - no changes were detected (use --force to override)\n") {
+			t.Errorf("messages = %+v, want the hotswap skip announced", e.rec.Messages())
+		}
+	})
+}
+
+// writeCache writes the hotswap template cache of stack in testEnvironment, holding template as the deployed root template.
+func writeCache(t *testing.T, stack *cloudassembly.Stack, template string) {
+	t.Helper()
+	root, err := cfntemplate.ParseJSON([]byte(template))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := WriteHotswapCache(stack.Assembly.Dir, stack.StackName, testEnvironment.Account, testEnvironment.Region, root.(*cfntemplate.Object), nil); err != nil {
+		t.Fatal(err)
+	}
 }
 
 // Tests of G.6's fixes, and of what CanSkip adds to upstream's.

@@ -59,7 +59,7 @@
 //   - notification ARNs left alone aren't compared, so a stack whose topics are managed elsewhere can be skipped (G.6-D3);
 //   - a REVIEW_IN_PROGRESS stack counts as none (G.6-D4).
 //
-// The CDK CLI's hotswap template cache isn't read; [InvalidateHotswapCache] deletes it when a deployment executed a change set or deployed directly, where upstream deletes it when a deployment starts, before approval (G.6-D5).
+// The CDK CLI's hotswap template cache is read and written here, exactly as the CLI reads and writes it, so that the two can share an assembly directory (M.1-D8): [CanSkipWith] refuses to skip a deployment whose template differs from the cache's, upstream's last check, [ReadHotswapCache] and [WriteHotswapCache] are internal/hotswap's, and [InvalidateHotswapCache] deletes the cache when a deployment executed a change set or deployed directly, where upstream deletes it when a deployment starts, before approval (G.6-D5).
 //
 // # Direct deployment
 //
