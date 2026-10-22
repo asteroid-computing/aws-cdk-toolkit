@@ -38,6 +38,15 @@ type upstreamCmd struct {
 	Report    upstreamReportCmd    `cmd:"" help:"Compare each toolkit-lib release since the pin with the one before it, and print the issue it would open for each; --open-issues opens them. Never moves the pin."`
 	Bootstrap upstreamBootstrapCmd `cmd:"" help:"Refresh the copy of the bootstrap template at the pinned commit, which package bootstrap embeds."`
 	Mime      upstreamMimeCmd      `cmd:"" help:"Refresh the copy of the mime package's type lists, which upstream's cdk-assets-lib uses, from the npm registry, and regenerate the content-type table package assets embeds."`
+	Baseline  upstreamBaselineCmd  `cmd:"" help:"Print the Markdown line naming the pinned commit and its toolkit-lib version, which the release workflow appends to each release's notes."`
+}
+
+// upstreamBaselineCmd prints [upstream.Baseline], so the release workflow reads the pin from its source of truth rather than parsing Go or Markdown itself.
+type upstreamBaselineCmd struct{}
+
+func (c *upstreamBaselineCmd) Run() error {
+	_, err := fmt.Println(upstream.Baseline())
+	return err
 }
 
 // upstreamReportCmd reports upstream's toolkit-lib releases, one issue per release; package report records its design (L.7, #105).

@@ -53,6 +53,11 @@ var packageSets = []struct{ src, dst string }{
 	{"packages/@aws-cdk/cloud-assembly-schema/test/fixtures", "cloud-assembly-schema"},
 }
 
+// Baseline returns the Markdown line, naming [Commit] and [ToolkitLibVersion], that the release workflow appends to each GitHub release's notes (L.5-D1).
+func Baseline() string {
+	return fmt.Sprintf("Translated from [%s@%s](https://github.com/%s/tree/%s), `@aws-cdk/toolkit-lib` %s.", Repository, Commit[:7], Repository, Commit, ToolkitLibVersion)
+}
+
 // TarballURL returns the URL of the gzipped source tarball of [Repository] at [Commit].
 func TarballURL() string {
 	return "https://codeload.github.com/" + Repository + "/tar.gz/" + Commit

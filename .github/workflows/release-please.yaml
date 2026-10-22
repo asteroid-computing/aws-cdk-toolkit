@@ -14,7 +14,7 @@ on:
     branches:
       - main
 
-# The default GITHUB_TOKEN is not used: release-please works through the API with the App's token, and nothing is checked out.
+# The default GITHUB_TOKEN is not used: release-please works through the API with the App's token, which also checks out and edits the release's notes.
 permissions: {}
 
 # Never cancel a release run part-way: a cancelled run could leave a tag without its GitHub release.
@@ -42,9 +42,42 @@ jobs:
           permission-issues: write
 
       - name: Release
+        id: release
         # https://github.com/googleapis/release-please-action
         uses: googleapis/release-please-action@v5
         with:
           token: ${{ steps.app-token.outputs.token }}
           config-file: release-please-config.json
           manifest-file: .release-please-manifest.json
+
+      # The remaining steps run only in the run that created a release, and name the upstream baseline in its notes (L.5-D1).
+      # The line comes from the pin in cmd/walle/internal/upstream, through ./walle upstream baseline, so nothing here parses Go or Markdown.
+      # The App's token checks out, since the default GITHUB_TOKEN has no permissions here; it isn't kept in git's configuration.
+      - name: Checkout
+        if: steps.release.outputs.release_created == 'true'
+        # https://github.com/actions/checkout
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ steps.release.outputs.sha }}
+          token: ${{ steps.app-token.outputs.token }}
+          persist-credentials: false
+
+      # As in pull-request.yaml.
+      - name: Setup Go
+        if: steps.release.outputs.release_created == 'true'
+        # https://github.com/actions/setup-go
+        uses: actions/setup-go@v6
+        with:
+          go-version: "1.27"
+          cache-dependency-path: "**/go.sum"
+
+      - name: Add the upstream baseline to the release notes
+        if: steps.release.outputs.release_created == 'true'
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ steps.release.outputs.tag_name }}
+        run: |
+          baseline="$(./walle upstream baseline)"
+          notes="$(gh release view "$TAG" --json body --jq .body)"
+          printf '%s\n\n%s\n' "$notes" "$baseline" | gh release edit "$TAG" --notes-file -

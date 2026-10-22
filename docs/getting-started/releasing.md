@@ -11,7 +11,10 @@ The library is released as one Go module, `github.com/asteroid-computing/aws-cdk
 2. The release pull request runs the same checks as any other, since release-please opens it with a GitHub App's token rather than the default `GITHUB_TOKEN`, whose pull requests start no workflows.
 3. Merging the release pull request is the release.
    The next run tags `vX.Y.Z` on the merge commit and creates the GitHub release, with the version's changelog section as its notes.
-4. The tag is the module version, so `go get github.com/asteroid-computing/aws-cdk-toolkit@vX.Y.Z` resolves to it.
+4. The same run then appends to the release's notes the line `./walle upstream baseline` prints, naming the upstream commit and the toolkit-lib version the release was translated from (L.5-D1), with `gh release edit`.
+   The line is built from `upstream.Commit` and `upstream.ToolkitLibVersion` in [`cmd/walle/internal/upstream`](../../cmd/walle/internal/upstream/upstream.go), the pin's source of truth, so a release always names the pin of the commit it was tagged on.
+   It goes in the GitHub release rather than `CHANGELOG.md`, since release-please rewrites the release pull request on every push to `main` and would drop a hand edit.
+5. The tag is the module version, so `go get github.com/asteroid-computing/aws-cdk-toolkit@vX.Y.Z` resolves to it.
    No file in the repository carries the version: `internal/buildinfo` reads it back from a consumer's build, for `CDK_TOOLKIT_VERSION` and the AWS user agent.
 
 Only the owner merges a release pull request.
@@ -43,6 +46,14 @@ Pull requests are squash-merged, so each lands as one commit whose subject is th
 
 v0.1.0 waits for the open MVP stacks to merge, for L.6's licence files (#104), and for `main` to be green (L.5-D6).
 Until then the release pull request stays open and unmerged.
+
+## Planned checks on the release pull request
+
+Two checks the owner approved on #91 are not built yet:
+
+- **API compatibility (L.5-D4).** After v0.1.0 exists to compare against, a job on the release pull request (head branch `release-please--branches--main`) runs `gorelease` with the previous tag as the base and the proposed version, and fails when the version bump is too small for the API change.
+  Fetching the base of this private module needs `GOPRIVATE` and a token, which the job's first run will settle.
+- **The pre-release checklist (L.5-D5).** Once L.6's licence files (#104) and K.6's README and package docs (#85) land, the checklist becomes a job on the release pull request: `LICENSE` and `NOTICE` in place, `NOTICE` naming `upstream.Commit`, no `replace` in `go.mod`, and no doc still saying the API isn't usable.
 
 ## Mistakes
 
