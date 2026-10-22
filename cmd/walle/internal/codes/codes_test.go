@@ -24,7 +24,7 @@ func TestFilesLicenceHeader(t *testing.T) {
 		if !strings.HasPrefix(string(src), licence.Header(true)+"\n// Code generated ") {
 			t.Errorf("%s doesn't start with the licence header, then the generated comment:\n%.400s", path, src)
 		}
-		if err := licence.Check(src); err != nil {
+		if err := licence.Check(src, path); err != nil {
 			t.Errorf("%s: %v", path, err)
 		}
 		f, err := parser.ParseFile(token.NewFileSet(), path, src, parser.ParseComments|parser.PackageClauseOnly)

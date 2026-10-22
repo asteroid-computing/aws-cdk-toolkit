@@ -3,6 +3,7 @@
 - **Status:** Accepted
 - **Date:** 2026-10-20
 - **Decided:** 2026-10-06, by the owner, on [L.6](https://github.com/asteroid-computing/aws-cdk-toolkit/issues/104): L.6-D1 and L.6-D2 as stated, L.6-D3 to L.6-D7 as recommended
+- **Decided:** 2026-10-22, by the owner, on [#200](https://github.com/asteroid-computing/aws-cdk-toolkit/pull/200): the port of node-semver carries its own derivation line and the SPDX expression `Apache-2.0 AND ISC`, with node-semver's ISC licence kept beside the code, and no `THIRD_PARTY_LICENSES` file yet; the fixed 2026 year, and the derivation line's scope, as built
 - **Upstream baseline:** `@aws-cdk/toolkit-lib` 1.42.0, [aws/aws-cdk-cli@00fb6f6](https://github.com/aws/aws-cdk-cli/tree/00fb6f633ebd6f4693afd4bc2e1519d6b53e0091)
 - **Tracking:** [Epic L: Quality and release](https://github.com/orgs/asteroid-computing/projects/2), [L.6](https://github.com/asteroid-computing/aws-cdk-toolkit/issues/104)
 
@@ -11,6 +12,7 @@
 The repository is licensed under the Apache License, Version 2.0, and Asteroid Computing holds the copyright in our own work.
 `LICENSE` holds the licence's text, and `NOTICE` the attribution of what the port draws on.
 Every Go file starts with a copyright and SPDX header, and a file that ports upstream code says so in a third line.
+The port of node-semver is the one exception: its files say `Apache-2.0 AND ISC`, and their third line names node-semver.
 Material copied verbatim from elsewhere carries no header; a Licence section in a README beside it names its source and licence.
 
 This is not legal advice; if the repository is published, a lawyer's read of the licence, the holder and the headers is cheap insurance.
@@ -45,8 +47,11 @@ Our own work is "Copyright 2026 Asteroid Computing".
 - mime's MIT licence in full, because `internal/assets/mime_gen.go` is generated from mime's type lists and is in the library's module, while the copy of mime's `LICENSE` beside the lists is in `cmd/walle`'s, which the library's module zip leaves out (L.6-D5).
 
 It leaves out, as section 4(d) allows for notices that pertain to no part of the work, upstream's pointer to `THIRD_PARTY_LICENSES` and cloud-assembly-schema's notices for jsonschema and semver, which the port neither copies nor bundles.
-mime's licence stays in `NOTICE` while it is the only third party there; a `THIRD_PARTY_LICENSES` file takes over when a second arrives.
-node-semver, which `internal/notices/semver` ports (M.7, after this decision), keeps its ISC licence in the `LICENSE` beside the port, inside the library's module; whether it counts as that second third party is open on L.6.
+mime's licence is in `NOTICE` because its own copy doesn't reach the library's module; a `THIRD_PARTY_LICENSES` file would take over if a second licence needed carrying that way.
+
+`NOTICE` doesn't mention node-semver.
+`internal/notices/semver`, which ports node-semver's satisfies and coerce (M.7, after L.6 was approved), keeps node-semver's ISC licence in the `LICENSE` beside the port, inside the library's module, so the licence ships with the code it covers, as ISC asks, and each of its files names node-semver in its header (see Headers).
+The owner chose that on 2026-10-22 over moving the licence into `NOTICE` or a `THIRD_PARTY_LICENSES` file, which can wait until a licence doesn't reach the module by itself.
 
 `NOTICE` names the pinned commit, so moving the pin changes it, as [upstream baseline](upstream-baseline.md#moving-the-baseline) lists.
 
@@ -66,6 +71,7 @@ Upstream's sources have no headers, so section 4(c) has nothing per file to keep
 
 - `./walle headers` adds the header to every Go file that lacks it, and `./walle headers --derived <file>...` adds the derivation line to the files named.
 - `./walle check` fails unless every Go file in every module starts with the first two lines followed, after any further comment lines, by a blank line.
+  The lines must be exactly these, except in `internal/notices/semver`, where the SPDX line must be node-semver's variant below, which no other file may use.
   Only a reader knows whether a file ports upstream, so the derivation line is checked in review.
 - The generators write the header: `./walle upstream codes` with the derivation line, since the codes and spans come from upstream's message registry, and `./walle upstream mime` with a line pointing to mime's licence in `NOTICE` instead.
   The resource table, `internal/spec/resources.tsv`, isn't Go, and already names its licence in its header.
@@ -76,7 +82,17 @@ When the headers were added, the derivation line went on:
 - `internal/fixtures/apps/upstream.go`, which translates six of toolkit-lib's TypeScript fixture builders.
 
 It didn't go on code of our own, which ports nothing: `cmd/walle`, the rest of `internal/fixtures/apps`, `internal/fixtures`' helpers, `internal/awsfake`, `internal/tools`, and `toolkittest`.
-Nor on `internal/notices/semver`, which ports node-semver, not the AWS CDK: its ISC licence is in the `LICENSE` beside it, in the library's module, and its package documentation names it.
+Nor on `internal/notices/semver`, which ports node-semver, not the AWS CDK.
+Its files carry node-semver's variant of the header instead, which `./walle headers` writes for any file in that directory, the derivation line always included:
+
+```go
+// Copyright 2026 Asteroid Computing
+// SPDX-License-Identifier: Apache-2.0 AND ISC
+//
+// Portions derived from node-semver (github.com/npm/node-semver), Copyright (c) Isaac Z. Schlueter and Contributors, licensed under the ISC License, and modified; see the LICENSE file beside this one.
+```
+
+The SPDX expression says both licences apply to the file: our changes under Apache-2.0, and node-semver's code under ISC, whose notice is in the `LICENSE` beside it, with the copyright holder as that file gives it (approved 2026-10-22).
 
 ## Copied material (L.6-D4)
 
@@ -107,7 +123,9 @@ Four Node oracles in the library's testdata hold upstream code, and each names i
 - The licence obligations bite at the first release, or the first time the repository is shared outside its owners; until then nothing is distributed.
 - A new Go file needs the header, or `./walle check` fails, and a reviewer checks that a file porting upstream code has the derivation line.
 - A new module needs copies of `LICENSE` and `NOTICE`, or `./walle check` fails.
-- New copied material needs a Licence section beside it, and a new third-party source in the library's module needs its notice in `NOTICE`, or a `THIRD_PARTY_LICENSES` file once there are two.
+- New copied material needs a Licence section beside it.
+  A new third-party source in the library's module needs its notice to reach the module: beside the code, as node-semver's does, or in `NOTICE`, as mime's does, or in a `THIRD_PARTY_LICENSES` file once a second licence has to be carried that way.
+  A port of another third party's code needs its own header variant, and the check taught to accept it in that directory only.
 - Moving the pin changes the commit `NOTICE` names, in every copy.
 - The release process (L.5, [#91](https://github.com/asteroid-computing/aws-cdk-toolkit/issues/91)) and the weekly upstream report (L.7, [#105](https://github.com/asteroid-computing/aws-cdk-toolkit/issues/105)) watch the attribution: the first that `NOTICE`'s commit is the pin, the second for a new `NOTICE` or `THIRD_PARTY_LICENSES` entry upstream.
 

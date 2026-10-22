@@ -1,5 +1,7 @@
 // Copyright 2026 Asteroid Computing
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: Apache-2.0 AND ISC
+//
+// Portions derived from node-semver (github.com/npm/node-semver), Copyright (c) Isaac Z. Schlueter and Contributors, licensed under the ISC License, and modified; see the LICENSE file beside this one.
 
 // Package semver matches versions against ranges as node-semver does, for the notices filter: a port of node-semver 7's satisfies and coerce (M.7-D9).
 //

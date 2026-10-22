@@ -22,7 +22,7 @@ func TestGenerateLicenceHeader(t *testing.T) {
 	if !strings.HasPrefix(string(src), licence.Header(false)+"//\n// The table is generated from the type lists of mime 2.6.0, ") || !strings.Contains(string(src), "MIT License; see NOTICE.\n\n// Code generated ") {
 		t.Errorf("the table doesn't start with the licence header, then the generated comment:\n%.600s", src)
 	}
-	if err := licence.Check(src); err != nil {
+	if err := licence.Check(src, OutputPath); err != nil {
 		t.Error(err)
 	}
 	f, err := parser.ParseFile(token.NewFileSet(), OutputPath, src, parser.ParseComments|parser.PackageClauseOnly)

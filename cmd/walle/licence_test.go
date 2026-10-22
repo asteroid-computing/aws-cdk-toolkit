@@ -29,15 +29,20 @@ func licenceTree(t *testing.T, files map[string]string) string {
 	return root
 }
 
-const header = licence.Copyright + "\n" + licence.SPDX + "\n\n"
+const (
+	header       = licence.Copyright + "\n" + licence.SPDX + "\n\n"
+	semverHeader = licence.Copyright + "\n" + licence.SemverSPDX + "\n//\n" + licence.SemverDerived + "\n\n"
+	semverFile   = licence.SemverDir + "/semver.go"
+)
 
-// goodTree is a repository that passes the licence check: three modules, each with the root's LICENSE and NOTICE, and Go files with the header.
+// goodTree is a repository that passes the licence check: three modules, each with the root's LICENSE and NOTICE, and Go files with the header, node-semver's port with its own.
 func goodTree() map[string]string {
 	return map[string]string{
 		"go.mod":                 "module example.com/m\n",
 		"LICENSE":                "licence\n",
 		"NOTICE":                 "notice\n",
 		"a.go":                   header + "package a\n",
+		semverFile:               semverHeader + "package semver\n",
 		"pkg/b.go":               header + "//go:build unix\n\npackage pkg\n",
 		"tool/go.mod":            "module example.com/m/tool\n",
 		"tool/LICENSE":           "licence\n",
@@ -62,6 +67,8 @@ func TestLicenceCheck(t *testing.T) {
 		{name: "good"},
 		{name: "file without header", change: map[string]string{"pkg/c.go": "package pkg\n"}, wantErr: "pkg/c.go"},
 		{name: "header not followed by a blank line", change: map[string]string{"a.go": strings.TrimSuffix(header, "\n") + "package a\n"}, wantErr: "a.go: the licence header isn't followed"},
+		{name: "node-semver's header outside its directory", change: map[string]string{"pkg/c.go": semverHeader + "package pkg\n"}, wantErr: "pkg/c.go"},
+		{name: "plain header in node-semver's directory", change: map[string]string{semverFile: header + "package semver\n"}, wantErr: semverFile},
 		{name: "module NOTICE differs", change: map[string]string{"tool/NOTICE": "old notice\n"}, wantErr: "tool/NOTICE"},
 		{name: "module LICENSE missing", remove: []string{"apps/x/LICENSE"}, wantErr: "apps/x/LICENSE"},
 	}
@@ -93,7 +100,7 @@ func TestWalkGo(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := []string{"a.go", "pkg/b.go", "tool/main.go"}; !reflect.DeepEqual(files, want) {
+	if want := []string{"a.go", semverFile, "pkg/b.go", "tool/main.go"}; !reflect.DeepEqual(files, want) {
 		t.Errorf("files = %q, want %q", files, want)
 	}
 	if want := []string{"apps/x", "tool"}; !reflect.DeepEqual(modules, want) {
@@ -109,6 +116,7 @@ func TestHeadersCmd(t *testing.T) {
 		"has.go":       header + "package m\n",
 		"tool/go.mod":  "module example.com/m/tool\n",
 		"tool/main.go": "//go:build unix\n\npackage main\n",
+		semverFile:     "package semver\n",
 	})
 	r := &repo{root: root}
 	if err := (&headersCmd{Derived: true, Paths: []string{"ported.go"}}).Run(r); err != nil {
@@ -122,6 +130,7 @@ func TestHeadersCmd(t *testing.T) {
 		"ported.go":    licence.Header(true) + "\n// Package m ports things.\npackage m\n",
 		"has.go":       header + "package m\n",
 		"tool/main.go": header + "//go:build unix\n\npackage main\n",
+		semverFile:     semverHeader + "package semver\n",
 	}
 	for name, w := range want {
 		got, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(name)))

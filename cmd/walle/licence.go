@@ -42,7 +42,7 @@ func (c *headersCmd) Run(r *repo) error {
 		if err != nil {
 			return err
 		}
-		out, changed, err := licence.Add(src, c.Derived)
+		out, changed, err := licence.Add(src, filepath.ToSlash(filepath.Clean(p)), c.Derived)
 		if err != nil {
 			return fmt.Errorf("%s: %w", p, err)
 		}
@@ -71,7 +71,7 @@ func licenceCheck(r *repo) error {
 		if err != nil {
 			return err
 		}
-		if err := licence.Check(src); err != nil {
+		if err := licence.Check(src, f); err != nil {
 			bad = append(bad, f+": "+err.Error())
 		}
 	}
