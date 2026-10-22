@@ -6,6 +6,7 @@
 // That code is Copyright Amazon.com, Inc. or its affiliates, under the Apache License 2.0.
 //
 // The corpus's templates in a directory, other than empty files, are one set of stacks, named Stack1, Stack2 and so on in the order of their paths.
+// Each file's SHA-256 is recorded with its digests, so the Go test can tell when the corpus has changed since the table was written.
 // A case's templates are JSON text, read with JSON.parse, as the Go test reads them with cfntemplate.ParseJSON; its stacks are named as the corpus's, unless it names them.
 // The cases leave out the inputs on which upstream throws a TypeError, such as a null resource, and those whose JavaScript reading the port departs from, such as an array of resources; the Go tests cover those.
 
@@ -327,7 +328,8 @@ for (const file of [...walk(path.posix.join(corpusRoot, 'testdata')), ...walk(pa
 const corpus = Object.keys(byDir).sort().map((dir) => {
   const files = byDir[dir];
   const stacks = files.map((f, i) => ({ stackName: `Stack${i + 1}`, template: JSON.parse(fs.readFileSync(path.posix.join(corpusRoot, f), 'utf8')) }));
-  return { dir, files, ...digestsOf(stacks) };
+  const hashes = files.map((f) => crypto.createHash('sha256').update(fs.readFileSync(path.posix.join(corpusRoot, f))).digest('hex'));
+  return { dir, files, hashes, ...digestsOf(stacks) };
 });
 
 const table = cases.map((c) => {

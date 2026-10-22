@@ -6,6 +6,8 @@
 package refactor
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"maps"
 	"os"
@@ -314,6 +316,7 @@ func TestDigestsBeyondUpstream(t *testing.T) {
 type goldenDigests struct {
 	Dir       string      `json:"dir"`
 	Files     []string    `json:"files"`
+	Hashes    []string    `json:"hashes"`
 	Name      string      `json:"name"`
 	Names     []string    `json:"names"`
 	Templates []string    `json:"templates"`
@@ -342,12 +345,17 @@ func TestDigestsMatchUpstream(t *testing.T) {
 		}
 	}
 	var listed []string
+	changed := false
 	for _, row := range golden.Corpus {
 		listed = append(listed, row.Files...)
+		for i, f := range row.Files {
+			sum := sha256.Sum256(corpus[f])
+			changed = changed || i >= len(row.Hashes) || hex.EncodeToString(sum[:]) != row.Hashes[i]
+		}
 	}
 	slices.Sort(nonEmpty)
 	slices.Sort(listed)
-	if !slices.Equal(nonEmpty, listed) {
+	if changed || !slices.Equal(nonEmpty, listed) {
 		t.Fatalf("the oracle's corpus templates differ from the corpus's; regenerate digest.golden.json with digest.mjs")
 	}
 	check := func(t *testing.T, stacks []*Stack, row goldenDigests) {
