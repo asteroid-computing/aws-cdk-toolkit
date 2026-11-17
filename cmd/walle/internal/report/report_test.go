@@ -21,6 +21,12 @@ import (
 	"github.com/asteroid-computing/aws-cdk-toolkit/cmd/walle/internal/upstream"
 )
 
+// TestMain fixes the pin the tests' made-up releases follow, toolkit-lib 1.42.0, whatever the real pin is.
+func TestMain(m *testing.M) {
+	pinnedVersion = "1.42.0"
+	os.Exit(m.Run())
+}
+
 var update = flag.Bool("update", false, "rewrite the golden issue bodies in testdata")
 
 func rel(tag, commit string) release {

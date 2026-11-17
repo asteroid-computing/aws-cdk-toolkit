@@ -36,6 +36,10 @@ import (
 	"github.com/asteroid-computing/aws-cdk-toolkit/cmd/walle/internal/upstream"
 )
 
+// pinnedVersion is the toolkit-lib release at the pin, [upstream.ToolkitLibVersion].
+// The tests fix it, so that the releases they make up don't have to move with the pin.
+var pinnedVersion = upstream.ToolkitLibVersion
+
 // Label is the label every issue the report opens carries, by which it finds them again.
 const Label = "upstream-release"
 
@@ -81,13 +85,13 @@ func Run(ctx context.Context, o Options) error {
 	all, err := gh.releases(ctx, upstream.Repository, func(page []release) bool {
 		return slices.ContainsFunc(page, func(r release) bool {
 			v, ok := strings.CutPrefix(r.Tag, toolkitLibTag)
-			return ok && semver.Compare("v"+v, "v"+upstream.ToolkitLibVersion) <= 0
+			return ok && semver.Compare("v"+v, "v"+pinnedVersion) <= 0
 		})
 	})
 	if err != nil {
 		return err
 	}
-	sets := releaseSets(all, upstream.ToolkitLibVersion)
+	sets := releaseSets(all, pinnedVersion)
 
 	fmt.Fprintf(o.Log, "==> listing %s's issues labelled %s\n", o.Repo, Label)
 	issues, err := gh.issues(ctx, o.Repo, Label)
@@ -101,7 +105,7 @@ func Run(ctx context.Context, o Options) error {
 		return err
 	}
 	if len(todo) == 0 {
-		fmt.Fprintf(o.Log, "walle: no toolkit-lib release after %s to report\n", newest(reported, upstream.ToolkitLibVersion))
+		fmt.Fprintf(o.Log, "walle: no toolkit-lib release after %s to report\n", newest(reported, pinnedVersion))
 		return nil
 	}
 
@@ -232,11 +236,11 @@ func pick(sets []releaseSet, reported map[string]issue, tag string) ([]int, erro
 	if tag != "" {
 		i := slices.IndexFunc(sets, func(s releaseSet) bool { return s.Tag == tag })
 		if i < 0 {
-			return nil, fmt.Errorf("no toolkit-lib release %s after the pin, %s", tag, upstream.ToolkitLibVersion)
+			return nil, fmt.Errorf("no toolkit-lib release %s after the pin, %s", tag, pinnedVersion)
 		}
 		return []int{i}, nil
 	}
-	floor := newest(reported, upstream.ToolkitLibVersion)
+	floor := newest(reported, pinnedVersion)
 	var todo []int
 	for i, s := range sets {
 		if semver.Compare("v"+s.version, "v"+floor) > 0 {

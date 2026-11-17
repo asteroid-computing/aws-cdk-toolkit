@@ -307,7 +307,7 @@ func TestOldAssembly(t *testing.T) {
 }
 
 func TestVersionCheck(t *testing.T) {
-	err := loadFixtureErr(t, "cloud-assembly-schema/high-version", cdkerr.KindToolkit, "cloud assembly schema version mismatch: maximum schema version supported is 54.x.x, but found 99.99.99")
+	err := loadFixtureErr(t, "cloud-assembly-schema/high-version", cdkerr.KindToolkit, "cloud assembly schema version mismatch: maximum schema version supported is 55.x.x, but found 99.99.99")
 	if !errors.Is(err, cdkerr.ErrAssemblyVersionMismatch) {
 		t.Errorf("error = %v, want one matching ErrAssemblyVersionMismatch", err)
 	}

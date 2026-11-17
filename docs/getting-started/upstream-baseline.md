@@ -6,16 +6,16 @@ Every behaviour question is settled by reading the code at this commit.
 |                       |                                                                                                                                                   |
 | --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Repository            | [aws/aws-cdk-cli](https://github.com/aws/aws-cdk-cli)                                                                                             |
-| Commit                | [`00fb6f633ebd6f4693afd4bc2e1519d6b53e0091`](https://github.com/aws/aws-cdk-cli/tree/00fb6f633ebd6f4693afd4bc2e1519d6b53e0091)                    |
-| Package               | [`@aws-cdk/toolkit-lib`](https://github.com/aws/aws-cdk-cli/tree/00fb6f633ebd6f4693afd4bc2e1519d6b53e0091/packages/%40aws-cdk/toolkit-lib) 1.42.0 |
-| Cloud assembly schema | v54                                                                                                                                               |
-| Resource spec         | `@aws-cdk/aws-service-spec` 0.1.212                                                                                                               |
-| Bootstrap template    | v32                                                                                                                                               |
+| Commit                | [`fcf5e3404c03ffed5c708ee0506a6f9a357de6bf`](https://github.com/aws/aws-cdk-cli/tree/fcf5e3404c03ffed5c708ee0506a6f9a357de6bf)                    |
+| Package               | [`@aws-cdk/toolkit-lib`](https://github.com/aws/aws-cdk-cli/tree/fcf5e3404c03ffed5c708ee0506a6f9a357de6bf/packages/%40aws-cdk/toolkit-lib) 1.46.1 |
+| Cloud assembly schema | v55                                                                                                                                               |
+| Resource spec         | `@aws-cdk/aws-service-spec` 0.1.228                                                                                                               |
+| Bootstrap template    | v33                                                                                                                                               |
 | IO message codes      | 119                                                                                                                                               |
 | Owner                 | AJ Beck                                                                                                                                           |
 
-The commit is two commits past the `@aws-cdk/toolkit-lib@v1.42.0` release tag.
-Neither of those commits touches `packages/@aws-cdk/toolkit-lib`, so the package source is exactly the 1.42.0 release.
+The commit is the one the `@aws-cdk/toolkit-lib@v1.46.1` and `aws-cdk@v2.1148.1` release tags both name, so the package source is exactly the 1.46.1 release.
+The baseline moved here from toolkit-lib 1.42.0 (`00fb6f6`) on 2026-11-17; the move's pull request records what was carried over and what wasn't.
 
 The same commit is pinned in code as `upstream.Commit` in [`cmd/walle/internal/upstream`](../../cmd/walle/internal/upstream/upstream.go).
 A change to one must change the other.
@@ -27,7 +27,7 @@ git clone https://github.com/aws/aws-cdk-cli.git
 ```
 
 ```bash
-git -C aws-cdk-cli checkout 00fb6f633ebd6f4693afd4bc2e1519d6b53e0091
+git -C aws-cdk-cli checkout fcf5e3404c03ffed5c708ee0506a6f9a357de6bf
 ```
 
 ## Fixtures

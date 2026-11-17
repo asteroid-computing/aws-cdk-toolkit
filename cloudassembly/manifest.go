@@ -12,7 +12,7 @@ import (
 
 // SchemaVersion is the cloud assembly schema version this package reads: the version of upstream's schema at the pinned commit, as it appears in a manifest's version field.
 // Every change to the schema increments the major version.
-const SchemaVersion = "54.0.0"
+const SchemaVersion = "55.0.0"
 
 // Manifest is a cloud assembly's manifest.json, exactly as it is on disk: upstream's AssemblyManifest.
 type Manifest struct {

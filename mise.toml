@@ -7,4 +7,4 @@
 [tools]
 go = "1.27"
 node = "24"
-"npm:aws-cdk" = "2.1143.0"
+"npm:aws-cdk" = "2.1148.1"
