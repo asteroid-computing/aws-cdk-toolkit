@@ -5,7 +5,7 @@
 
 // Package toolkit synthesizes, diffs, deploys and destroys AWS CDK apps: a Go port of @aws-cdk/toolkit-lib.
 //
-// The package is being built: [Toolkit.Synth], [Toolkit.List], [Toolkit.Bootstrap], [Toolkit.Deploy], [Toolkit.Rollback], [Toolkit.Destroy], [Toolkit.Drift], [Toolkit.PublishAssets], [Toolkit.Validate] and [Toolkit.Orphan] are its first actions.
+// The package is being built: [Toolkit.Synth], [Toolkit.List], [Toolkit.Bootstrap], [Toolkit.Deploy], [Toolkit.Rollback], [Toolkit.Destroy], [Toolkit.Drift], [Toolkit.PublishAssets], [Toolkit.Validate], [Toolkit.Orphan] and [Toolkit.Diff] are its first actions.
 // Its design, and how it maps upstream's TypeScript API into Go, are recorded in docs/getting-started/adr-0001-port-toolkit-lib-to-go.md.
 //
 // # Toolkit
@@ -200,7 +200,7 @@
 // An app writes its validation report despite errors only when it is synthesized with the context value @aws-cdk/core:failSynthOnValidationErrors false, which the CLI sets for cdk validate and a caller sets in its source's context.
 //
 // Online validation creates a change set for each stack, publishing its template first, as deploy does (M.10-D5); it never executes the change set, and deletes it again, with the stack it created, as upstream's validation does, keeping a stack that existed before in any state (M.10-D3).
-// The change set's preparation is shared with the diff's change set to come, J.6 (M.10-D2).
+// The change set's preparation is shared with the diff's change set, [Toolkit.Diff] (M.10-D2).
 // An error in one stack's online validation is a warning, CDK_TOOLKIT_W9602, and the next stack is validated, as upstream's is.
 // It departs from upstream where upstream is wrong:
 //
@@ -238,4 +238,27 @@
 //   - a step's error is "orphan step <n>: " and its cause, which errors.As finds, such as the deployment's error and its diagnosis (M.5-D9);
 //   - cancelling the context stops the action between steps, and once step 3 has finished the result is returned beside the error, where upstream can't be cancelled (M.5-D9);
 //   - an attribute named by anything but a string, such as Fn::GetAtt's dynamic form, isn't resolved.
+//
+// # Diff
+//
+// [Toolkit.Diff] diffs each selected stack's new template against its deployed one, with its CDK-managed nested stacks', or against a template file, as cdk diff does: with a change set CloudFormation computes and the toolkit deletes again, falling back to the templates alone when it can't be created, or with the templates alone, or against a local file, without reaching AWS (J.6-D1).
+// The change set is created as a deployment's would be, through the stack's deploy role, after its templates are published as its asset manifests publish them, and the change sets CloudFormation creates for its nested stacks are used for theirs; its preparation is shared with online validation's (M.10-D2).
+// The diffs are rendered by cfndiff's Format and FormatSecurity, without colour, as every toolkit message is; a host that wants colour renders the payload's diffs itself (J.6-D11).
+// The diffs in the result and the payloads are Go values: cfndiff's collections don't encode as JSON yet.
+// It departs from upstream where upstream is wrong, or where Go idiom differs (#76):
+//
+//   - the result, and the payloads, hold the diffs as a tree of each stack and its nested stacks, in selection order, where upstream's is one map by name, in which names collide (J.6-D2);
+//   - each nested stack's diff is computed and shown for itself, where upstream caches diffs by name, so two undeployed nested stacks with one logical ID under different parents both show the first one's (J.6-D3);
+//   - only the CheckBootstrapVersion rule is hidden from a diff that isn't strict, where upstream hides every change to Rules beside it, so that cdk diff omits a changed rule and counts the stack as unchanged (J.6-D4);
+//   - the re-diff that hides likely mangled characters keeps the import marking, and the diffs returned are those shown, where upstream's re-diff drops the import, and its result keeps the unfiltered, unmangled diff (J.6-D5);
+//   - the change set is cleaned up as a deployment's is, so that a REVIEW_IN_PROGRESS stack holding change sets someone prepared is kept, where upstream deletes it with them (J.6-D7);
+//   - the change sets CloudFormation created for nested stacks are described before the stack's change set is deleted, since deleting it deletes them, where upstream deletes it first, so that its nested descriptions race the deletion and can find them gone; pending the owner's decision (#76);
+//   - the change set gets the parameters a deployment with the same [StackParameters] would send, deployed values kept by default, where upstream's gets the template's defaults, so that a parameter deployed with another value shows as changing back, and one without a default makes the change set fail (J.6-D8);
+//   - FormattedDiff.Security is the security diff, empty without security changes, where upstream's is the whole diff (J.6-D10);
+//   - the span ends when the diff fails, where upstream's is left open (K.3-D10);
+//   - a cancelled context stops the diff, after deleting the change set in progress, where upstream can't be cancelled, and a change set cut short by the cancellation doesn't fall back to the templates; one CloudFormation is still computing is left, with a warning naming it, as the Cancellation section says;
+//   - a change set that can't be deleted is a warning naming what is left, as a deployment's is, where upstream's error is hidden by the fallback to the templates.
+//
+// The template the change set's body parameter adds for upload, when a stack without a template asset has a template too large to pass directly, is still discarded, as upstream discards it, so that such a stack's change set fails and the diff falls back; J.6-D9 publishes it, which arrives with K.7's publishing.
+// Resource moves arrive with J.8, and the resource import that migrate.json triggers with G.13.
 package toolkit

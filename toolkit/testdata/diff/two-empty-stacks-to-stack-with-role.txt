@@ -1,0 +1,26 @@
+--- warn
+This deployment will make potentially sensitive changes according to your current security approval level.
+Please confirm you intend to make the following modifications:
+--- info
+Stack Stack1 (aws://11111/eu-west-3)
+IAM Statement Changes
+┌───┬─────────────┬────────┬────────────────┬───────────┬───────────┐
+│   │ Resource    │ Effect │ Action         │ Principal │ Condition │
+├───┼─────────────┼────────┼────────────────┼───────────┼───────────┤
+│ + │ ${Role.Arn} │ Allow  │ sts:AssumeRole │ AWS:arn   │           │
+└───┴─────────────┴────────┴────────────────┴───────────┴───────────┘
+(NOTE: There may be security-related changes not in this list. See https://github.com/aws/aws-cdk/issues/1299)
+--- result CDK_TOOLKIT_I4002
+Stack Stack1 (aws://11111/eu-west-3)
+IAM Statement Changes
+┌───┬─────────────┬────────┬────────────────┬───────────┬───────────┐
+│   │ Resource    │ Effect │ Action         │ Principal │ Condition │
+├───┼─────────────┼────────┼────────────────┼───────────┼───────────┤
+│ + │ ${Role.Arn} │ Allow  │ sts:AssumeRole │ AWS:arn   │           │
+└───┴─────────────┴────────┴────────────────┴───────────┴───────────┘
+(NOTE: There may be security-related changes not in this list. See https://github.com/aws/aws-cdk/issues/1299)
+
+Resources
+[+] AWS::IAM::Role Role Role1ABCC5F0
+--- result CDK_TOOLKIT_I4001
+✨ Number of stacks with differences: 1

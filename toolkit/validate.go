@@ -235,7 +235,7 @@ func validationParameters(s *cloudassembly.Stack, template *cfntemplate.Object, 
 	return params.API, nil
 }
 
-// changeSetPrep prepares stacks' environments for change sets that are never executed, those of online validation here and of J.6's diff to come: what upstream's prepareChangeSetEnv needs of its Deployments (M.10-D2).
+// changeSetPrep prepares stacks' environments for change sets that are never executed, those of online validation here and of the diff in diff.go: what upstream's prepareChangeSetEnv needs of its Deployments (M.10-D2).
 type changeSetPrep struct {
 	io       *iohelper.Helper
 	access   *awsauth.Access

@@ -56,6 +56,7 @@ import (
 //   - ExecuteChangeSet: the change set must be AVAILABLE, else InvalidChangeSetStatus; it is removed from the stack at once, other change sets left alone, and its template, and its non-empty parameters, tags and capabilities, are applied.
 //     CREATE_IN_PROGRESS or UPDATE_IN_PROGRESS, then as UpdateStack's outcome: *_COMPLETE, *_FAILED with DisableRollback, or a rollback after a further delay, which for an update restores the stack's previous template, parameters, tags and capabilities.
 //   - DeleteChangeSet: nothing when the change set doesn't exist, when the stack does or wasn't named; InvalidChangeSetStatus in CREATE_IN_PROGRESS or DELETE_IN_PROGRESS; a REVIEW_IN_PROGRESS stack stays when its last change set goes.
+//     A change set created with IncludeNestedStacks takes its hierarchy with it: the change sets its changes name by ChangeSetId, and theirs, which a test sets up, since the model doesn't create nested stacks' change sets.
 //   - DescribeStacks: by name or ID, ValidationError "Stack with id X does not exist" otherwise; without a name, every stack but deleted ones, a page at a time.
 //   - ListStacks: every stack, deleted ones too, filtered by status, a page at a time.
 //   - GetTemplate: the stack's or change set's template as JSON.stringify writes it.
@@ -207,6 +208,9 @@ type FakeChangeSet struct {
 	Description     string
 	Changes         []types.Change
 	CreationTime    time.Time
+
+	// IncludeNestedStacks is whether the change set was created with IncludeNestedStacks, so that deleting it deletes its hierarchy.
+	IncludeNestedStacks bool
 
 	// FailureEvents and EarlyValidationErrors are what DescribeEvents returns for the change set.
 	FailureEvents         []types.OperationEvent
@@ -449,6 +453,9 @@ type ChangeSetSetup struct {
 	Tags         []types.Tag
 	Capabilities []string
 	Description  string
+
+	// IncludeNestedStacks marks the change set as created with IncludeNestedStacks, so that deleting it deletes the change sets its Changes name by ChangeSetId.
+	IncludeNestedStacks bool
 }
 
 // CreateChangeSetSync sets up a change set in its final state, at once, and returns its ID: upstream's createChangeSetSync.
@@ -501,6 +508,8 @@ func (m *CloudFormation) CreateChangeSetSync(s ChangeSetSetup) string {
 		Description:     s.Description,
 		Changes:         changes,
 		CreationTime:    time.Now(),
+
+		IncludeNestedStacks: s.IncludeNestedStacks,
 	}
 	st.ChangeSets = append(st.ChangeSets, cs)
 	st.LastChangeSetTemplate = tpl
@@ -915,6 +924,8 @@ func (m *CloudFormation) createChangeSet(r cfnRequest) (any, *cfnError) {
 		Capabilities:    r.list("Capabilities"),
 		Description:     r.Get("Description"),
 		CreationTime:    time.Now(),
+
+		IncludeNestedStacks: r.Get("IncludeNestedStacks") == "true",
 	}
 	st.ChangeSets = append(st.ChangeSets, cs)
 	st.LastChangeSetTemplate = tpl
@@ -1070,8 +1081,9 @@ func (m *CloudFormation) deleteChangeSet(r cfnRequest) (any, *cfnError) {
 	if cs.Status == "CREATE_IN_PROGRESS" || cs.Status == "DELETE_IN_PROGRESS" {
 		return nil, &cfnError{"InvalidChangeSetStatus", fmt.Sprintf("ChangeSet [%s] is in %s state and cannot be deleted", cs.Name, cs.Status)}
 	}
-	id := cs.ID
-	st.ChangeSets = slices.DeleteFunc(st.ChangeSets, func(c FakeChangeSet) bool { return c.ID == id })
+	deleted := *cs
+	st.ChangeSets = slices.DeleteFunc(st.ChangeSets, func(c FakeChangeSet) bool { return c.ID == deleted.ID })
+	m.deleteNestedChangeSets(deleted)
 	return nil, nil
 }
 

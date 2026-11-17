@@ -1,0 +1,19 @@
+--- result CDK_TOOLKIT_I4002
+Stack Producer (aws://123456789012/us-east-1)
+Parameters
+[+] Parameter BootstrapVersion BootstrapVersion: {"Type":"AWS::SSM::Parameter::Value<String>","Default":"/cdk-bootstrap/hnb659fds/version","Description":"Version of the CDK Bootstrap resources in this environment, automatically retrieved from SSM Parameter Store. [cdk:skip]"}
+
+Resources
+[+] AWS::S3::Bucket Bucket Bucket83908E77
+
+Outputs
+[+] Output Exports/Output{"Ref":"Bucket83908E77"} ExportsOutputRefBucket83908E7781C90AC0: {"Value":{"Ref":"Bucket83908E77"},"Export":{"Name":"Producer:ExportsOutputRefBucket83908E7781C90AC0"}}
+--- result CDK_TOOLKIT_I4002
+Stack Consumer (consumer-with-its-own-name) (aws://123456789012/us-east-1)
+Parameters
+[+] Parameter BootstrapVersion BootstrapVersion: {"Type":"AWS::SSM::Parameter::Value<String>","Default":"/cdk-bootstrap/hnb659fds/version","Description":"Version of the CDK Bootstrap resources in this environment, automatically retrieved from SSM Parameter Store. [cdk:skip]"}
+
+Resources
+[+] AWS::SSM::Parameter BucketName BucketName742CD8B0
+--- result CDK_TOOLKIT_I4001
+✨ Number of stacks with differences: 2

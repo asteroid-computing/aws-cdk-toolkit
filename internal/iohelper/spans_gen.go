@@ -24,7 +24,7 @@ var SpanRollbackStack = SpanDef[iohost.StackRollbackProgress, iohost.SpanEnd]{Na
 // SpanDiffStack is upstream's DIFF_STACK span, "Diff".
 // It starts with CDK_TOOLKIT_I4000 and ends with CDK_TOOLKIT_I4001.
 // Its start code is shared with SpanDriftApp, as upstream's is.
-var SpanDiffStack = SpanDef[iohost.StackSelectionDetails, any]{Name: "Diff", Start: iohost.ToolkitI4000, End: iohost.ToolkitI4001}
+var SpanDiffStack = SpanDef[iohost.StackSelectionDetails, iohost.DiffResult]{Name: "Diff", Start: iohost.ToolkitI4000, End: iohost.ToolkitI4001}
 
 // SpanDriftApp is upstream's DRIFT_APP span, "Drift".
 // It starts with CDK_TOOLKIT_I4000 and ends with CDK_TOOLKIT_I4592.
