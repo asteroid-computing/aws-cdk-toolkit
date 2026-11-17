@@ -36,9 +36,13 @@ import (
 	"github.com/asteroid-computing/aws-cdk-toolkit/cmd/walle/internal/upstream"
 )
 
-// pinnedVersion is the toolkit-lib release at the pin, [upstream.ToolkitLibVersion].
-// The tests fix it, so that the releases they make up don't have to move with the pin.
-var pinnedVersion = upstream.ToolkitLibVersion
+// The pin the reports compare against: [upstream.Commit], [upstream.ToolkitLibVersion] and [upstream.CLIVersion].
+// The tests fix them, so that the releases they make up, and the goldens, don't have to move with the pin.
+var (
+	pinnedCommit  = upstream.Commit
+	pinnedVersion = upstream.ToolkitLibVersion
+	pinnedCLI     = upstream.CLIVersion
+)
 
 // Label is the label every issue the report opens carries, by which it finds them again.
 const Label = "upstream-release"
@@ -129,7 +133,7 @@ func Run(ctx context.Context, o Options) error {
 	}
 
 	for n, i := range todo {
-		e := &entry{set: sets[i], behind: i + 1, prevName: "the pinned commit `" + upstream.Commit[:12] + "`", prevRef: upstream.Commit[:12]}
+		e := &entry{set: sets[i], behind: i + 1, prevName: "the pinned commit `" + pinnedCommit[:12] + "`", prevRef: pinnedCommit[:12]}
 		prevURL := o.PinTarball
 		if i > 0 {
 			prev := sets[i-1]

@@ -1,6 +1,6 @@
 [`@aws-cdk/toolkit-lib@v1.43.0`](https://github.com/aws/aws-cdk-cli/releases/tag/@aws-cdk/toolkit-lib@v1.43.0), compared with `@aws-cdk/toolkit-lib@v1.42.2` ([changes](https://github.com/aws/aws-cdk-cli/compare/@aws-cdk/toolkit-lib@v1.42.2...@aws-cdk/toolkit-lib@v1.43.0)).
-The pin, [`fcf5e3404c03`](https://github.com/aws/aws-cdk-cli/tree/fcf5e3404c03ffed5c708ee0506a6f9a357de6bf) (toolkit-lib 1.42.0), is 3 releases behind; [every change since the pin](https://github.com/aws/aws-cdk-cli/compare/fcf5e3404c03...@aws-cdk/toolkit-lib@v1.43.0).
-The CLI in this release is 2.1146.0; `mise.toml` and `upstream.CLIVersion` pin 2.1148.1.
+The pin, [`00fb6f633ebd`](https://github.com/aws/aws-cdk-cli/tree/00fb6f633ebd6f4693afd4bc2e1519d6b53e0091) (toolkit-lib 1.42.0), is 3 releases behind; [every change since the pin](https://github.com/aws/aws-cdk-cli/compare/00fb6f633ebd...@aws-cdk/toolkit-lib@v1.43.0).
+The CLI in this release is 2.1146.0; `mise.toml` and `upstream.CLIVersion` pin 2.1143.0.
 
 **Watched areas that changed:** registry, schema, bootstrap, toolkit-lib actions, toolkit-lib engine, cloudformation-diff, fixtures, licensing, dependencies; 1 file changed elsewhere.
 
