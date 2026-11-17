@@ -239,7 +239,7 @@ func TestGenerateSpans(t *testing.T) {
 		"var SpanSynthAssembly = SpanDef[iohost.StackSelectionDetails, iohost.Operation]{Name: \"Synthesis\", Start: iohost.ToolkitI1001, End: iohost.ToolkitI1000}",
 		"var SpanDeployStack = SpanDef[iohost.StackDeployProgress, iohost.SpanEnd]{",
 		"// Its start code is shared with SpanDiffStack, as upstream's is.\nvar SpanDriftApp = SpanDef[iohost.StackSelectionDetails, iohost.SpanEnd]{Name: \"Drift\", Start: iohost.ToolkitI4000, End: iohost.ToolkitI4592}",
-		"var SpanHotswap = SpanDef[any, any]{Name: \"hotswap-deployment\",",
+		"var SpanHotswap = SpanDef[iohost.HotswapDeploymentAttempt, iohost.HotswapResult]{Name: \"hotswap-deployment\",",
 	} {
 		if !strings.Contains(src, want) {
 			t.Errorf("generated spans do not contain %q", want)

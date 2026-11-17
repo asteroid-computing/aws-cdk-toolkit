@@ -281,32 +281,32 @@ var ToolkitI5315 = Code[any]{ID: "CDK_TOOLKIT_I5315", Level: LevelInfo, Descript
 // ToolkitI5400 is CDK_TOOLKIT_I5400: Attempting a hotswap deployment
 //
 // It is sent at trace level.
-// Its payload is upstream's HotswapDeploymentAttempt, which is not ported yet, so Data is untyped.
-var ToolkitI5400 = Code[any]{ID: "CDK_TOOLKIT_I5400", Level: LevelTrace, Description: "Attempting a hotswap deployment"}
+// Its payload is [HotswapDeploymentAttempt].
+var ToolkitI5400 = Code[HotswapDeploymentAttempt]{ID: "CDK_TOOLKIT_I5400", Level: LevelTrace, Description: "Attempting a hotswap deployment"}
 
 // ToolkitI5401 is CDK_TOOLKIT_I5401: Computed details for the hotswap deployment
 //
 // It is sent at trace level.
-// Its payload is upstream's HotswapDeploymentDetails, which is not ported yet, so Data is untyped.
-var ToolkitI5401 = Code[any]{ID: "CDK_TOOLKIT_I5401", Level: LevelTrace, Description: "Computed details for the hotswap deployment"}
+// Its payload is [HotswapDeploymentDetails].
+var ToolkitI5401 = Code[HotswapDeploymentDetails]{ID: "CDK_TOOLKIT_I5401", Level: LevelTrace, Description: "Computed details for the hotswap deployment"}
 
 // ToolkitI5402 is CDK_TOOLKIT_I5402: A hotswappable change is processed as part of a hotswap deployment
 //
 // It is sent at info level.
-// Its payload is upstream's HotswappableChange, which is not ported yet, so Data is untyped.
-var ToolkitI5402 = Code[any]{ID: "CDK_TOOLKIT_I5402", Level: LevelInfo, Description: "A hotswappable change is processed as part of a hotswap deployment"}
+// Its payload is [HotswappableChange].
+var ToolkitI5402 = Code[HotswappableChange]{ID: "CDK_TOOLKIT_I5402", Level: LevelInfo, Description: "A hotswappable change is processed as part of a hotswap deployment"}
 
 // ToolkitI5403 is CDK_TOOLKIT_I5403: The hotswappable change has completed processing
 //
 // It is sent at info level.
-// Its payload is upstream's HotswappableChange, which is not ported yet, so Data is untyped.
-var ToolkitI5403 = Code[any]{ID: "CDK_TOOLKIT_I5403", Level: LevelInfo, Description: "The hotswappable change has completed processing"}
+// Its payload is [HotswappableChange].
+var ToolkitI5403 = Code[HotswappableChange]{ID: "CDK_TOOLKIT_I5403", Level: LevelInfo, Description: "The hotswappable change has completed processing"}
 
 // ToolkitI5410 is CDK_TOOLKIT_I5410: Hotswap deployment has ended, a full deployment might still follow if needed
 //
 // It is sent at info level.
-// Its payload is upstream's HotswapResult, which is not ported yet, so Data is untyped.
-var ToolkitI5410 = Code[any]{ID: "CDK_TOOLKIT_I5410", Level: LevelInfo, Description: "Hotswap deployment has ended, a full deployment might still follow if needed"}
+// Its payload is [HotswapResult].
+var ToolkitI5410 = Code[HotswapResult]{ID: "CDK_TOOLKIT_I5410", Level: LevelInfo, Description: "Hotswap deployment has ended, a full deployment might still follow if needed"}
 
 // ToolkitI5501 is CDK_TOOLKIT_I5501: Stack Monitoring: Start monitoring of a single stack
 //

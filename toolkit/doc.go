@@ -261,4 +261,25 @@
 //
 // The template the change set's body parameter adds for upload, when a stack without a template asset has a template too large to pass directly, is still discarded, as upstream discards it, so that such a stack's change set fails and the diff falls back; J.6-D9 publishes it, which arrives with K.7's publishing.
 // Resource moves arrive with J.8, and the resource import that migrate.json triggers with G.13.
+//
+// # Hotswap
+//
+// [HotswapDeployment] deploys a stack's changes by updating the affected resources through their own APIs instead of through CloudFormation, as cdk deploy --hotswap and --hotswap-fallback do, for development only: the stack drifts from its template until a deployment through CloudFormation with --revert-drift reconciles it.
+// The stack's synthesized template is diffed against the templates deployed, nested stacks' included, or against the CDK CLI's hotswap template cache in the assembly's directory when a hotswap deployed last, which it reads and writes as the CLI does, so that either tool picks up where the other left off (M.1-D8).
+// Changed resources of the types upstream hotswaps through Cloud Control are updated by a JSON patch of their changed properties, except their create-only ones; changed outputs, resources created, deleted or retyped, and resources of other types can't be hotswapped.
+// Lambda functions, ECS services, AppSync resolvers, CodeBuild projects and S3 bucket deployments aren't hotswapped yet, so a change to one can't be hotswapped either (M.1-D1).
+// With a fallback, any change that can't be hotswapped deploys the stack through the fallback instead; without one, such changes are listed, skipped and left undeployed, and the synthesized templates are written to the cache all the same, as upstream writes them (M.1-D9).
+// The deployment is the HOTSWAP span, CDK_TOOLKIT_I5400 to CDK_TOOLKIT_I5410, with the plan in CDK_TOOLKIT_I5401, and CDK_TOOLKIT_I5402 and CDK_TOOLKIT_I5403 around each update.
+//
+// It departs from upstream where upstream is wrong:
+//
+//   - each Cloud Control update is waited for until it succeeds, bounded only by the context, and one that fails or is cancelled fails the stack with Code "HotswapFailed", where upstream reports success once the update is accepted, and never reports one that fails (M.1-D6);
+//   - each update's calls carry its own user agent, cdk-hotswap/success-<service>, where upstream adds it to the client every update shares, so that updates running at once carry each other's (M.1-D12);
+//   - every update runs to its end before the stack fails, where upstream fails at the first error while the others carry on unwatched;
+//   - a changed nested stack that isn't CDK-managed, one without aws:asset:path metadata, can't be hotswapped, where upstream fails reading it.
+//
+// A deployment through CloudFormation deletes the cache only once a change set is executed, or a direct deployment changes the stack, where upstream deletes it when the deployment starts, before approval (G.6-D5).
+// So after a hotswap is reverted in the app, a deployment whose change set is empty keeps the cache, since the resources are still as the hotswap left them, and the next deployment isn't skipped either, until one deploys through CloudFormation with --revert-drift or changes the stack.
+//
+// Cancelling the context stops the waits, and the deployment, with no cache written and no fallback started; an update already sent goes on.
 package toolkit

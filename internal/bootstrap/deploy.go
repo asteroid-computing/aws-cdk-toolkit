@@ -315,7 +315,7 @@ func update(ctx context.Context, o DeployOptions, name string, info *ToolkitInfo
 	}
 	opts := deploy.PrepareOptions{Target: target, StackInputs: deploy.StackInputs{Parameters: values.API, Tags: o.Tags}, ChangeSet: changeSet, NoExecute: o.NoExecute, Force: o.Force}
 	// An unchanged bootstrap stack is left alone unless forced, as upstream's is (G.6).
-	if d, err := deploy.CanSkip(ctx, opts, o.Template, values); err != nil {
+	if d, err := deploy.CanSkip(ctx, opts, o.Template, values, deploy.SkipOptions{Environment: o.Environment}); err != nil {
 		return Result{}, err
 	} else if d != nil {
 		return Result{NoOp: true}, nil

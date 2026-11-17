@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
+	awsmiddleware "github.com/aws/aws-sdk-go-v2/aws/middleware"
 	"github.com/aws/aws-sdk-go-v2/service/cloudformation"
 	"github.com/aws/aws-sdk-go-v2/service/cloudformation/types"
 
@@ -28,6 +29,7 @@ import (
 	"github.com/asteroid-computing/aws-cdk-toolkit/internal/cfntemplate"
 	"github.com/asteroid-computing/aws-cdk-toolkit/internal/deploy"
 	"github.com/asteroid-computing/aws-cdk-toolkit/internal/diagnose"
+	"github.com/asteroid-computing/aws-cdk-toolkit/internal/hotswap"
 	"github.com/asteroid-computing/aws-cdk-toolkit/internal/iohelper"
 	"github.com/asteroid-computing/aws-cdk-toolkit/internal/stackevents"
 	"github.com/asteroid-computing/aws-cdk-toolkit/internal/validation"
@@ -35,13 +37,13 @@ import (
 	"github.com/asteroid-computing/aws-cdk-toolkit/iohost"
 )
 
-// DeployOptions are the options for [Toolkit.Deploy]: upstream's DeployOptions, without those of the hotswap method, traceLogs and reuseAssets (K.3-D3).
+// DeployOptions are the options for [Toolkit.Deploy]: upstream's DeployOptions, without traceLogs and reuseAssets (K.3-D3).
 type DeployOptions struct {
 	// Stacks selects the stacks to deploy; the zero Selector selects every stack, those in nested assemblies included, with no expansion.
 	// cdk deploy adds the stacks the ones named depend on, ExpandUpstream, which the default doesn't.
 	Stacks cloudassembly.Selector
 
-	// Method is how each stack is deployed: [*ChangeSetDeployment], [*DirectDeployment] or [*ExecuteChangeSetDeployment]; nil means a change set, prepared and then executed, as cdk deploy does (EG-3).
+	// Method is how each stack is deployed: [*ChangeSetDeployment], [*DirectDeployment], [*ExecuteChangeSetDeployment] or [*HotswapDeployment]; nil means a change set, prepared and then executed, as cdk deploy does (EG-3).
 	Method DeploymentMethod
 
 	// RoleARN is the role CloudFormation deploys the stacks with, in place of each stack's execution role; placeholders such as ${AWS::AccountId} are replaced.
@@ -108,7 +110,7 @@ const (
 	AssetBuildJustInTime
 )
 
-// DeploymentMethod is how a stack is deployed: [*ChangeSetDeployment], [*DirectDeployment] or [*ExecuteChangeSetDeployment]: upstream's DeploymentMethod, without its hotswap method, which isn't ported yet.
+// DeploymentMethod is how a stack is deployed: [*ChangeSetDeployment], [*DirectDeployment], [*ExecuteChangeSetDeployment] or [*HotswapDeployment]: upstream's DeploymentMethod.
 type DeploymentMethod interface {
 	deploymentMethod()
 }
@@ -138,9 +140,26 @@ type ExecuteChangeSetDeployment struct {
 	Name string
 }
 
+// HotswapDeployment deploys a stack's changes by updating the affected resources through their own APIs, short-circuiting CloudFormation, where it can: upstream's HotswapDeployment, without its ECS properties, which come with the ECS hotswap (M.1-D4).
+// It deliberately introduces drift, so it is for development only; see the toolkit's Hotswap section.
+type HotswapDeployment struct {
+	// Fallback deploys the stack when a change can't be hotswapped, or the template can't be resolved; nil skips such changes, leaving them undeployed: upstream's fallback.
+	Fallback HotswapFallback
+}
+
+// HotswapFallback is how a [HotswapDeployment] deploys a stack it can't hotswap: [*ChangeSetDeployment] or [*DirectDeployment] (M.1-D4).
+type HotswapFallback interface {
+	DeploymentMethod
+	hotswapFallback()
+}
+
 func (*ChangeSetDeployment) deploymentMethod()        {}
 func (*DirectDeployment) deploymentMethod()           {}
 func (*ExecuteChangeSetDeployment) deploymentMethod() {}
+func (*HotswapDeployment) deploymentMethod()          {}
+
+func (*ChangeSetDeployment) hotswapFallback() {}
+func (*DirectDeployment) hotswapFallback()    {}
 
 // RollbackMode is whether a failed deployment rolls back (G.1-D4).
 type RollbackMode int
@@ -223,12 +242,17 @@ type DeployedStack struct {
 // An existing change set, for [ExecuteChangeSetDeployment], is waited for and checked, then CDK_TOOLKIT_I5060 asks to deploy it even when it has no changes, and it is described again when it is executed, failing then unless it can be, as upstream's is.
 // CDK_TOOLKIT_I5060 defaults to yes, so that a host that doesn't answer requests, console.Default() included, deploys without asking, as upstream's non-interactive host does; a decline fails the stack with a [cdkerr.KindAborted] error with Code "DeployAborted".
 //
+// [HotswapDeployment] sends CDK_TOOLKIT_W5400 once, before any stack, and asks CDK_TOOLKIT_I5060 for each stack before it starts, as a direct deployment does, and its fallback doesn't ask again (M.1-D5).
+// Each stack is then looked up, its parameters resolved, and skipped when nothing changed, with "hotswap deployment skipped - no changes were detected (use --force to override)", its template body prepared and published as for any method, and its changes hotswapped, as the toolkit's Hotswap section describes.
+// A stack hotswapped gets a recommendation to include --revert-drift in its next deployment that isn't a hotswap; one that can't be is deployed by the fallback, whose CloudFormation calls carry the user agent cdk-hotswap/fallback, or, without a fallback, left as it is, a no-op.
+// A failed hotswap fails the stack, and isn't deployed by the fallback.
+//
 // The deployment is a span, CDK_TOOLKIT_I5100 to CDK_TOOLKIT_I5001.
 // A stack paused in a failed state is rolled back first, as [Toolkit.Rollback] rolls it back, with opts.RoleARN and the polling interval, once CDK_TOOLKIT_I5050 confirms it, and deployed again with rollback enabled, without asking CDK_TOOLKIT_I5060 again (K.3-D6); a deployment with rollback disabled whose change set replaces a resource asks CDK_TOOLKIT_I5050 too, then executes the change set approved, with rollback enabled, where upstream prepares a new one and executes it (K.3-D5).
 // Declining CDK_TOOLKIT_I5050 fails the stack with Code "RollbackAborted", or "ReplacementRollbackAborted".
 // Every message of the rollback carries the deploy action, its work's included, the event monitor's among them, where upstream's work sends its own with the rollback action (K.3-D8).
 // A deployed stack gets CDK_TOOLKIT_I5900, with "(no changes)" when nothing changed, CDK_TOOLKIT_I5000, CDK_TOOLKIT_W5902 for the resources express mode left stabilizing, and CDK_TOOLKIT_I5901 with its outputs and its ARN.
-// A change set that was executed, or a direct deployment that wasn't a no-op, also deletes the CDK CLI's hotswap cache for the stack, in the assembly's directory (G.6-D5).
+// A change set that was executed, or a direct deployment that wasn't a no-op, also deletes the CDK CLI's hotswap cache for the stack, in the stack's assembly's directory (G.6-D5).
 //
 // A stack's error is "<stack name> failed: " and its cause, which errors.Is and errors.As find, as they do a cancellation's (K.3-D11); the errors of stacks that failed together are joined.
 // A change set the deployment prepared and didn't execute is deleted on every way out, and with it a stack that was only its shell.
@@ -321,6 +345,11 @@ func (t *Toolkit) deploy(ctx context.Context, sv services, a *cloudassembly.Asse
 	p, err := sv.aws(ctx)
 	if err != nil {
 		return nil, err
+	}
+	if _, ok := d.method.(*HotswapDeployment); ok {
+		if err := io.Notify(ctx, iohost.ToolkitW5400.Msg("⚠️ Hotswap deployments deliberately introduce CloudFormation drift to speed up deployments\n⚠️ They should only be used for development - never use them for your production Stacks!", nil)); err != nil {
+			return nil, err
+		}
 	}
 	d.registry = bootstrap.NewRegistry(t.toolkitStackName, io)
 	d.access = awsauth.NewAccess(p, io, d.registry)
@@ -496,11 +525,14 @@ type stackDeployment struct {
 	keep bool              // the change set is the deployment's result, as with NoExecute
 }
 
-// pass is what one pass of the deploy loop deploys: a result already final, such as a skip's; a change set to execute; or a direct deployment.
+// pass is what one pass of the deploy loop deploys: a result already final, such as a skip's or a hotswap's; a change set to execute; or a direct deployment.
 type pass struct {
 	final  *deploy.Deployed
 	cs     *deploy.ChangeSet
 	direct *deploy.DirectOptions
+
+	// noExecute leaves the change set for someone to execute, as the method that prepared it says: the deployment's, or a hotswap's fallback.
+	noExecute bool
 }
 
 // run deploys the stack, which has resources resources.
@@ -604,7 +636,7 @@ func (st *stackDeployment) deploy(ctx context.Context, sio *iohelper.Helper, fir
 		if p.final != nil {
 			return p.final, nil
 		}
-		if m, ok := d.method.(*ChangeSetDeployment); ok && m.NoExecute {
+		if p.noExecute {
 			st.keep = true
 			return p.cs.Unexecuted(), nil
 		}
@@ -707,11 +739,17 @@ func (st *stackDeployment) prepare(ctx context.Context, rollback deploy.Rollback
 		StackInputs: deploy.StackInputs{Parameters: params.API, Tags: deploy.StackTags(sdkTags(d.opts.Tags), s.Tags), NotificationARNs: st.arns, RoleARN: st.target.role},
 		Force:       d.opts.Force,
 	}
-	if m, ok := d.method.(*ChangeSetDeployment); ok {
-		opts.ChangeSet = deploy.ChangeSetOptions{Name: m.Name, ImportExistingResources: m.ImportExistingResources, RevertDrift: m.RevertDrift}
-		opts.NoExecute = m.NoExecute
+	// The method is the deployment's on every pass, so that a pass after a rollback attempts the hotswap again, as upstream's does.
+	method := d.method
+	changeSet := func() {
+		if m, ok := method.(*ChangeSetDeployment); ok {
+			opts.ChangeSet = deploy.ChangeSetOptions{Name: m.Name, ImportExistingResources: m.ImportExistingResources, RevertDrift: m.RevertDrift}
+			opts.NoExecute = m.NoExecute
+		}
 	}
-	skip, err := deploy.CanSkip(ctx, opts, st.template, params)
+	changeSet()
+	hotswapMethod, isHotswap := method.(*HotswapDeployment)
+	skip, err := deploy.CanSkip(ctx, opts, st.template, params, deploy.SkipOptions{Environment: st.target.env, Hotswap: isHotswap})
 	if err != nil {
 		return pass{}, err
 	}
@@ -728,7 +766,22 @@ func (st *stackDeployment) prepare(ctx context.Context, rollback deploy.Rollback
 	if err := st.publishAdded(ctx, added); err != nil {
 		return pass{}, err
 	}
-	if _, ok := d.method.(*DirectDeployment); ok {
+	if isHotswap {
+		r, fallback, err := st.hotswap(ctx, hotswapMethod, deployed, params.Values)
+		if err != nil {
+			return pass{}, err
+		}
+		if r != nil {
+			return pass{final: r}, nil
+		}
+		// The fallback's calls carry the user agent cdk-hotswap/fallback, as upstream adds it to the stack's SDK before the full deployment (M.1-D12).
+		method = fallback
+		changeSet()
+		opts.Target.CFN = cloudformation.New(st.target.cfn.Options(), func(o *cloudformation.Options) {
+			o.APIOptions = append(slices.Clip(o.APIOptions), awsmiddleware.AddUserAgentKeyValue("cdk-hotswap", "fallback"))
+		})
+	}
+	if _, ok := method.(*DirectDeployment); ok {
 		return pass{direct: &deploy.DirectOptions{Target: opts.Target, StackInputs: opts.StackInputs}}, nil
 	}
 	cs, err := deploy.Prepare(ctx, opts)
@@ -736,7 +789,64 @@ func (st *stackDeployment) prepare(ctx context.Context, rollback deploy.Rollback
 		return pass{}, err
 	}
 	st.cs = cs
-	return pass{cs: cs}, nil
+	return pass{cs: cs, noExecute: opts.NoExecute}, nil
+}
+
+// hotswap attempts a hotswap deployment of the stack, deployed as it is, with the parameter values: upstream's deployStack, from its attempt to short-circuit the deployment.
+// It returns the hotswap's result, or the method to fall back to; without a fallback, a stack that can't be hotswapped is left as it is, with a no-op result.
+// The changes are applied with the base credentials for writing, not the deploy role's, which can't update the resources, as upstream's are.
+func (st *stackDeployment) hotswap(ctx context.Context, m *HotswapDeployment, deployed *cfnstack.Stack, params map[string]string) (*deploy.Deployed, DeploymentMethod, error) {
+	d, s := st.d, st.s
+	io := d.sv.io
+	env := st.target.env
+	mode := iohost.HotswapOnly
+	if m.Fallback != nil {
+		mode = iohost.HotswapFallBack
+	}
+	r, err := hotswap.Try(ctx, hotswap.Options{
+		IO:          io,
+		Stack:       s,
+		Template:    st.template,
+		Environment: env,
+		Deployed:    deployed,
+		Parameters:  params,
+		Mode:        mode,
+		Credentials: func(ctx context.Context) (aws.Config, string, error) {
+			p := d.access.Provider()
+			cfg, _, err := p.ForEnvironment(ctx, env, awsauth.ForWriting, nil)
+			if err != nil {
+				return aws.Config{}, "", err
+			}
+			a, err := p.CurrentAccount(ctx, cfg)
+			return cfg, a.Partition, err
+		},
+	})
+	evalErr, isEval := errors.AsType[*hotswap.EvaluationError](err)
+	switch {
+	case err != nil && !isEval:
+		return nil, nil, err
+	case r != nil:
+		if err := io.Infof(ctx, "Your next non-hotswap deployment with %s should include '--revert-drift' to resolve the drift that was introduced while hotswapping.", env.Name); err != nil {
+			return nil, nil, err
+		}
+		return r, nil, nil
+	}
+	// A cancelled deployment neither failed to resolve the template nor found changes it can't hotswap, so it falls back to nothing (G.10).
+	if err := ctx.Err(); err != nil {
+		return nil, nil, err
+	}
+	if isEval {
+		if err := io.Infof(ctx, "Could not perform a hotswap deployment, because the CloudFormation template could not be resolved: %s", evalErr.Msg); err != nil {
+			return nil, nil, err
+		}
+	} else if err := io.Infof(ctx, "Could not perform a hotswap deployment, as the stack %s contains non-Asset changes", s.DisplayName); err != nil {
+		return nil, nil, err
+	}
+	if m.Fallback != nil {
+		return nil, m.Fallback, io.Infof(ctx, "Falling back to doing a full deployment")
+	}
+	stackARN, _ := deployed.StackID()
+	return &deploy.Deployed{NoOp: true, StackARN: stackARN, Outputs: deployed.Outputs()}, nil, nil
 }
 
 // publishAdded builds and then publishes each asset the deployment added to m, the template too large to pass directly that F.3 uploads, before the change set is created: upstream's publishAssets of its legacy asset manifest, here through the action's publisher, a build then a publish (H.2).
@@ -765,7 +875,7 @@ func (st *stackDeployment) publishAdded(ctx context.Context, m *assets.Manifest)
 }
 
 // execute executes a pass's change set, or deploys it directly.
-// A change set whose execution was sent, or a direct deployment that wasn't a no-op, deletes the CDK CLI's hotswap cache for the stack, whatever came of it, since either can replace the stack's template (G.6-D5).
+// A change set whose execution was sent, or a direct deployment that wasn't a no-op, deletes the CDK CLI's hotswap cache for the stack, in the stack's own assembly's directory, whatever came of it, since either can replace the stack's template (G.6-D5).
 func (st *stackDeployment) execute(ctx context.Context, p pass) (deploy.Result, error) {
 	var r deploy.Result
 	var err error
@@ -783,7 +893,8 @@ func (st *stackDeployment) execute(ctx context.Context, p pass) (deploy.Result, 
 		}
 	}
 	if invalidate {
-		if ierr := deploy.InvalidateHotswapCache(st.d.a.Dir, st.s.StackName, st.target.env.Account, st.target.env.Region); ierr != nil {
+		// The stack's own assembly's directory, a nested assembly's for a stack in a stage, is where the cache is read and written, as upstream's stackArtifact.assembly.directory is.
+		if ierr := deploy.InvalidateHotswapCache(st.s.Assembly.Dir, st.s.StackName, st.target.env.Account, st.target.env.Region); ierr != nil {
 			err = errors.Join(err, ierr)
 		}
 	}

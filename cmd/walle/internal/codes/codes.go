@@ -72,6 +72,10 @@ var payloads = map[string]string{
 	"AssetsPayload":                      "AssetsPayload",
 	"DiffResult":                         "DiffResult",
 	"StackDiff":                          "StackDiff",
+	"HotswapDeploymentAttempt":           "HotswapDeploymentAttempt",
+	"HotswapDeploymentDetails":           "HotswapDeploymentDetails",
+	"HotswappableChange":                 "HotswappableChange",
+	"HotswapResult":                      "HotswapResult",
 }
 
 // Entry is one code in upstream's registry.

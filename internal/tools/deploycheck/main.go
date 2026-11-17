@@ -242,7 +242,7 @@ func run(ctx context.Context, args []string, profile, region string, noRollback,
 		fmt.Println(string(b))
 		return nil
 	case "skip":
-		return skip(ctx, io, target, stack)
+		return skip(ctx, io, target, stack, env)
 	case "delete-change-set":
 		id, err := deployed.StackID()
 		if err != nil {
@@ -325,7 +325,7 @@ func direct(ctx context.Context, io *iohelper.Helper, t deploy.Target, stack *cl
 	return nil
 }
 
-func skip(ctx context.Context, io *iohelper.Helper, t deploy.Target, stack *cloudassembly.Stack) error {
+func skip(ctx context.Context, io *iohelper.Helper, t deploy.Target, stack *cloudassembly.Stack, env cloudassembly.Environment) error {
 	template, err := cfntemplate.ReadTemplateFile(stack.TemplatePath())
 	if err != nil {
 		return err
@@ -338,7 +338,7 @@ func skip(ctx context.Context, io *iohelper.Helper, t deploy.Target, stack *clou
 	if err != nil {
 		return err
 	}
-	d, err := deploy.CanSkip(ctx, deploy.PrepareOptions{Target: t, StackInputs: deploy.StackInputs{Parameters: params.API, Tags: deploy.StackTags(nil, stack.Tags), NotificationARNs: arns}}, template, params)
+	d, err := deploy.CanSkip(ctx, deploy.PrepareOptions{Target: t, StackInputs: deploy.StackInputs{Parameters: params.API, Tags: deploy.StackTags(nil, stack.Tags), NotificationARNs: arns}}, template, params, deploy.SkipOptions{Environment: env})
 	if err != nil {
 		return err
 	}
