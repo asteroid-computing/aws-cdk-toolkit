@@ -69,6 +69,13 @@ When the fixtures change, regenerate it from the repository root:
 node cloudassembly/testdata/asset-entries/expand.mjs
 ```
 
+Likewise, a test checks that the refactor digests of every template in the corpus are upstream's, against `internal/refactor/testdata/digest/digest.golden.json`, which `digest.mjs` beside it writes with upstream's own digest code.
+When the fixtures change, regenerate it too:
+
+```bash
+node internal/refactor/testdata/digest/digest.mjs
+```
+
 ## Upstream releases
 
 `./walle upstream report` compares each toolkit-lib release since the [upstream baseline](upstream-baseline.md) with the release before it, the first with the pinned commit, and prints the issue it would open for each:
