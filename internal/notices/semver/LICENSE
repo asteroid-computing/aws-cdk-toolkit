@@ -1,4 +1,4 @@
-This package is a Go port of parts of node-semver (https://github.com/npm/node-semver), version 7.8.5, the version the pinned aws-cdk-cli commit 00fb6f6 depends on and bundles; its licence, as that commit's packages/aws-cdk/THIRD_PARTY_LICENSES records it, follows.
+This package is a Go port of parts of node-semver (https://github.com/npm/node-semver), version 7.8.6, the version the pinned aws-cdk-cli commit fcf5e34 depends on and bundles; its licence, as that commit's packages/aws-cdk/THIRD_PARTY_LICENSES records it, follows.
 
 The ISC License
 
