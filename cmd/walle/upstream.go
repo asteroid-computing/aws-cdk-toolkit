@@ -34,14 +34,15 @@ const fixturesDir = "internal/fixtures/testdata"
 
 // upstreamCmd groups the commands that work with the pinned upstream commit.
 type upstreamCmd struct {
-	Fixtures  upstreamFixturesCmd  `cmd:"" help:"Replace internal/fixtures/testdata with toolkit-lib's fixtures at the pinned commit."`
-	Codes     upstreamCodesCmd     `cmd:"" help:"Refresh the copy of toolkit-lib's message registry at the pinned commit and regenerate the message codes and span definitions from it."`
-	Schema    upstreamSchemaCmd    `cmd:"" help:"Refresh the copy of the cloud assembly JSON Schemas at the pinned commit, which package cloudassembly's tests check its types against."`
-	Spec      upstreamSpecCmd      `cmd:"" help:"Regenerate internal/spec's resource table from the @aws-cdk/aws-service-spec version yarn.lock resolves at the pinned commit."`
-	Report    upstreamReportCmd    `cmd:"" help:"Compare each toolkit-lib release since the pin with the one before it, and print the issue it would open for each; --open-issues opens them. Never moves the pin."`
-	Bootstrap upstreamBootstrapCmd `cmd:"" help:"Refresh the copy of the bootstrap template at the pinned commit, which package bootstrap embeds."`
-	Mime      upstreamMimeCmd      `cmd:"" help:"Refresh the copy of the mime package's type lists, which upstream's cdk-assets-lib uses, from the npm registry, and regenerate the content-type table package assets embeds."`
-	Baseline  upstreamBaselineCmd  `cmd:"" help:"Print the Markdown line naming the pinned commit and its toolkit-lib version, which the release workflow appends to each release's notes."`
+	Fixtures     upstreamFixturesCmd     `cmd:"" help:"Replace internal/fixtures/testdata with toolkit-lib's fixtures at the pinned commit."`
+	Codes        upstreamCodesCmd        `cmd:"" help:"Refresh the copy of toolkit-lib's message registry at the pinned commit and regenerate the message codes and span definitions from it."`
+	Schema       upstreamSchemaCmd       `cmd:"" help:"Refresh the copy of the cloud assembly JSON Schemas at the pinned commit, which package cloudassembly's tests check its types against."`
+	Spec         upstreamSpecCmd         `cmd:"" help:"Regenerate internal/spec's resource table from the @aws-cdk/aws-service-spec version yarn.lock resolves at the pinned commit."`
+	Report       upstreamReportCmd       `cmd:"" help:"Compare each toolkit-lib release since the pin with the one before it, and print the issue it would open for each; --open-issues opens them. Never moves the pin."`
+	Bootstrap    upstreamBootstrapCmd    `cmd:"" help:"Refresh the copy of the bootstrap template at the pinned commit, which package bootstrap embeds."`
+	Mime         upstreamMimeCmd         `cmd:"" help:"Refresh the copy of the mime package's type lists, which upstream's cdk-assets-lib uses, from the npm registry, and regenerate the content-type table package assets embeds."`
+	Baseline     upstreamBaselineCmd     `cmd:"" help:"Print the Markdown line naming the pinned commit and its toolkit-lib version, which the release workflow appends to each release's notes."`
+	Differential upstreamDifferentialCmd `cmd:"" help:"Regenerate the pins of compare differential's harness, toolkit-lib and the four packages its ranges let float, from the pinned commit's yarn.lock and release tags, and its lockfile with npm, scripts off; --check checks them instead. Needs Node, npm and the network."`
 }
 
 // upstreamBaselineCmd prints [upstream.Baseline], so the release workflow reads the pin from its source of truth rather than parsing Go or Markdown itself.

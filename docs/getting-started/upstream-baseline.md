@@ -88,10 +88,11 @@ Moving the baseline is a deliberate change, made in one pull request:
 2. Run `./walle upstream fixtures`, `./walle upstream codes`, `./walle upstream schema`, `./walle upstream spec` and `./walle upstream bootstrap`, and review the fixture, message-code, schema, resource-spec and bootstrap template diffs.
    If the bootstrap template's version changed, update the version the test in `internal/bootstrap` expects.
    If the schema changed, update `cloudassembly`'s types and `SchemaVersion` until its tests pass, and regenerate our own fixtures with `./walle fixtures synth` against an `aws-cdk-go` release that writes the new version.
-3. Review the upstream changes between the old and new commits in areas already ported, and record what was carried over or deliberately not.
+3. Run `./walle upstream differential`, and review `./walle compare differential`'s report, since a new upstream release changes the reference and the port together (L.4-D8).
+4. Review the upstream changes between the old and new commits in areas already ported, and record what was carried over or deliberately not.
 
 ## Upstream releases
 
-`./walle upstream report` reports each toolkit-lib release since the baseline, one issue per release labelled `upstream-release`, which step 3 above starts from.
+`./walle upstream report` reports each toolkit-lib release since the baseline, one issue per release labelled `upstream-release`, which step 4 above starts from.
 [Development](development.md#upstream-releases) describes it.
 It never moves the baseline.

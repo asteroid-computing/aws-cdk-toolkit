@@ -69,6 +69,13 @@ When the fixtures change, regenerate it from the repository root:
 node cloudassembly/testdata/asset-entries/expand.mjs
 ```
 
+Likewise, a test checks that the refactor digests of every template in the corpus are upstream's, against `internal/refactor/testdata/digest/digest.golden.json`, which `digest.mjs` beside it writes with upstream's own digest code.
+When the fixtures change, regenerate it too:
+
+```bash
+node internal/refactor/testdata/digest/digest.mjs
+```
+
 ## Upstream releases
 
 `./walle upstream report` compares each toolkit-lib release since the [upstream baseline](upstream-baseline.md) with the release before it, the first with the pinned commit, and prints the issue it would open for each:
@@ -125,6 +132,35 @@ It needs the CLI release `mise.toml` pins: the one built from the [upstream base
 - `--cli-reads-only` runs only the cases in which the CLI reads an assembly directory, so the CLI never runs an app.
 - It runs in a temporary directory; on a failure, walle keeps it and prints its path.
 - POSIX only, since the apps are shell scripts.
+
+`./walle compare differential` runs the published `@aws-cdk/toolkit-lib` and the toolkit on the same stack selections and template diffs, and fails if the stacks they select or their diffs' models differ (L.4, #90):
+
+```bash
+./walle compare differential
+```
+
+- The reference is toolkit-lib itself, not the CLI, because the CLI exposes neither the selector's strategies and expansions nor the diff's model (L.4-D1).
+  A small driver, `cmd/walle/internal/differential/js/driver.mjs`, runs it; the toolkit's side is `internal/tools/diffcheck`.
+  It needs Node and npm, which `mise install` provides, and the network, for `npm ci --ignore-scripts`, which installs the harness from its committed lockfile in a temporary directory with no install script run; it needs no AWS, and runs the driver without any of the machine's AWS settings.
+- The cases come from the fixture corpus (L.4-D4).
+  Each assembly is listed with every strategy and expansion, against patterns made from its stacks and globs beyond the subset B.4 supports; each stack's template is diffed against `{}` and against itself; and so is each of `cfndiff`'s golden cases in `cfndiff/testdata/format`, with its options but without colour.
+  A template pair in a directory of `internal/fixtures/diffpairs/`, as `old.json` and `new.json`, is diffed too: when a difference this finds is fixed, leave its case there.
+- A selection must give the same stacks in the same order, or fail with the same error, toolkit-lib's error's name being our `cdkerr.Error`'s `Code`; a diff must give the same model, normalized as `diffcheck`'s `model` documents; the diffs' text is compared and reported, not failed, since [ADR 0001](adr-0001-port-toolkit-lib-to-go.md) defines our own (L.4-D3).
+- A difference fails unless one of the `Divergences` in `cmd/walle/internal/differential` explains it, each naming the approved decision it comes from; a divergence that explains no difference fails too (L.4-D5).
+  A pull request that fixes an upstream defect adds its entry.
+- It runs on copies of the fixtures in a temporary directory; when anything differs, the text included, walle keeps it and prints its path, with each side's results and each differing text.
+- This is part 1 of L.4-D6, the selection through each side's list action and the diff through each side's diff library; part 2, the diff through each side's diff action, waits for J.6.
+
+The harness's `package.json` and `package-lock.json` pin toolkit-lib at the baseline's version, and the four packages whose ranges it lets float at the baseline's: `@aws-cdk/aws-service-spec` and `@aws-cdk/service-spec-types` as the pinned `yarn.lock` resolves them, and `@aws-cdk/cloudformation-diff` and `@aws-cdk/cloud-assembly-schema` as released from upstream last before the pinned commit (L.4-D2).
+They also pin the other packages a selection or a diff loads whose ranges would let npm install a newer version than the pin's, `@aws-cdk/cx-api`, `fs-extra`, `jsonfile`, `picomatch` and `ajv`, each where the package on the path asks for it, at the version the pinned `yarn.lock` resolves that range to; `rangePins` in `cmd/walle/internal/differential` lists them, with the path to each.
+`@aws-cdk/aws-service-spec`'s pin must also be the version `internal/spec/resources.tsv` was generated from.
+`./walle upstream differential` regenerates both, and `--check` checks them; it needs Node, npm and the network, and reads the release tags through GitHub's API, with `GITHUB_TOKEN` or `GH_TOKEN` if set:
+
+```bash
+./walle upstream differential
+```
+
+A test under `./walle check` fails when the files don't match the baseline, and `./walle compare differential` refuses to run.
 
 `./walle compare lookups` needs credentials for a real AWS account.
 

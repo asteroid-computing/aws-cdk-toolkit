@@ -70,6 +70,8 @@ var payloads = map[string]string{
 	"DriftResultPayload":                 "DriftResultPayload",
 	"SingleStack":                        "SingleStack",
 	"AssetsPayload":                      "AssetsPayload",
+	"DiffResult":                         "DiffResult",
+	"StackDiff":                          "StackDiff",
 	"HotswapDeploymentAttempt":           "HotswapDeploymentAttempt",
 	"HotswapDeploymentDetails":           "HotswapDeploymentDetails",
 	"HotswappableChange":                 "HotswappableChange",
