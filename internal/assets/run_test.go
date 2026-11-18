@@ -98,8 +98,7 @@ func TestRunLineErrorStops(t *testing.T) {
 func TestRunCancelled(t *testing.T) {
 	dir := t.TempDir()
 	late := filepath.Join(dir, "late")
-	// The background subshell prints "started" only after its last fork, so the cancellation never lands while a process is being forked.
-	// A process forked while the group is being killed can escape the kill and hold the output open until it exits, which made this test flaky when the main script printed "started" as the subshell forked sleep.
+	// The background subshell prints "started" only after its last fork, so this test checks the kill of a group that isn't forking; TestRunCancelledWhileForking in run_unix_test.go covers a fork in flight.
 	tool := script(t, dir, "tool", "(sleep 2 & echo started; wait; echo late > '"+late+"') &\nwait\n")
 	ctx, cancel := context.WithCancel(t.Context())
 	var cancelled time.Time
