@@ -60,6 +60,7 @@
 //   - It marks as an import each changed resource the change set imports.
 //   - It skips a resource whose type changed or contains AWS::Serverless, since CloudFormation applies the SAM transform before it creates the change set (J.3-D7).
 //     For a resource only the change set knows, the guard reads the change's type, which on a real change set is the transformed one, so a SAM resource unchanged in the template whose function changes shows as an AWS::Lambda::Function difference.
+//     Such a resource the change set gives as an AWS::CloudFormation::Stack, as the transform makes of an AWS::Serverless::Application, has a TemplateURL into a Serverless Application Repository change-set bucket compared by its location alone, without the file name and signature the repository makes anew for every change set, so an unchanged application isn't shown as changing (withSARTemplateURLLocation).
 //   - It doesn't change the IAM and security-group changes, which upstream computes before it (J.4).
 //
 // A context that doesn't parse as a JSON object is absent, where upstream's would also take a JSON array (see J.2-D8).

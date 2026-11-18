@@ -5,7 +5,7 @@
 
 package cfndiff
 
-// The tests in this file are ported from upstream's packages/@aws-cdk/cloudformation-diff/test/template-and-changeset-diff-merger.test.ts at the pinned commit, as J.3-D8 and EJ-7 list them, with the tests upstream has added since: the 21 that call fullDiff with a change set, the 24 method tests of the merger's parts, and the five that J.2 ports without a change set, run again here with the empty one they pass.
+// The tests in this file are ported from upstream's packages/@aws-cdk/cloudformation-diff/test/template-and-changeset-diff-merger.test.ts at the pinned commit, as J.3-D8 and EJ-7 list them, with the tests upstream has added since: the 28 that call fullDiff with a change set, the 24 method tests of the merger's parts, and the five that J.2 ports without a change set, run again here with the empty one they pass.
 // Each names its upstream test.
 // The method tests build an overlay with a hand-made resources map, where upstream's pass changeSetResources, its option "only specifiable for testing" (J.3-D2).
 // Upstream's change sets and fixtures from test/util.ts are written as the SDK's structs; contexts upstream gives as objects are written as the JSON strings CloudFormation sends, without the members it sets to undefined, and a change whose Type and ResourceChange are undefined is a zero types.Change.
@@ -467,10 +467,27 @@ func TestDoesNotAddAddRemoveImportChangeSetActionsAsSynthesizedChanges(t *testin
 	checkCount(t, "resources.differenceCount", d.Resources.DifferenceCount(), 0)
 }
 
-// template-and-changeset-diff-merger.test.ts: "changeset-only resource changes (issue #641)", "skips SAM resources reported by the change set".
-func TestSkipsSAMResourcesReportedByTheChangeSet(t *testing.T) {
-	tmpl := `{"Resources": {"ServerlessFunction": {"Type": "AWS::Serverless::Function", "Properties": {"CodeUri": "s3://bucket/handler.zip"}}}}`
-	d := diffWithChangeSet(t, tmpl, tmpl, changeSetOf(resourceChange(types.ResourceChange{
+// serverlessFunctionTemplate is the template of the SAM tests of "changeset-only resource changes (issue #641)": a SAM function, the same on both sides.
+const serverlessFunctionTemplate = `{"Resources": {"ServerlessFunction": {"Type": "AWS::Serverless::Function", "Properties": {"CodeUri": "s3://bucket/handler.zip"}}}}`
+
+// template-and-changeset-diff-merger.test.ts: "changeset-only resource changes (issue #641)", "reports deploy-time changes on transformed SAM resources".
+func TestReportsDeployTimeChangesOnTransformedSAMResources(t *testing.T) {
+	d := diffWithChangeSet(t, serverlessFunctionTemplate, serverlessFunctionTemplate, changeSetOf(resourceChange(types.ResourceChange{
+		Action:            types.ChangeActionModify,
+		LogicalResourceId: aws.String("ServerlessFunction"),
+		ResourceType:      aws.String("AWS::Lambda::Function"),
+		Replacement:       types.ReplacementFalse,
+		Details:           []types.ResourceChangeDetail{},
+		BeforeContext:     aws.String(`{"Properties":{"Code":{"S3Bucket":"bucket","S3Key":"old.zip"}}}`),
+		AfterContext:      aws.String(`{"Properties":{"Code":{"S3Bucket":"bucket","S3Key":"new.zip"}}}`),
+	})))
+	checkCount(t, "resources.differenceCount", d.Resources.DifferenceCount(), 1)
+	propertyUpdate(t, getResource(t, d, "ServerlessFunction"), "Code")
+}
+
+// template-and-changeset-diff-merger.test.ts: "changeset-only resource changes (issue #641)", "skips change set entries that still carry a SAM resource type".
+func TestSkipsChangeSetEntriesThatStillCarryASAMResourceType(t *testing.T) {
+	d := diffWithChangeSet(t, serverlessFunctionTemplate, serverlessFunctionTemplate, changeSetOf(resourceChange(types.ResourceChange{
 		Action:            types.ChangeActionModify,
 		LogicalResourceId: aws.String("ServerlessFunction"),
 		ResourceType:      aws.String("AWS::Serverless::Function"),
@@ -480,6 +497,121 @@ func TestSkipsSAMResourcesReportedByTheChangeSet(t *testing.T) {
 		AfterContext:      aws.String(`{"Properties":{"CodeUri":"s3://bucket/new.zip"}}`),
 	})))
 	checkCount(t, "resources.differenceCount", d.Resources.DifferenceCount(), 0)
+}
+
+// stackChange returns a Modify of an AWS::CloudFormation::Stack, as the SAM transform turns an AWS::Serverless::Application into, with no details and the contexts given.
+func stackChange(id, beforeContext, afterContext string) types.Change {
+	return resourceChange(types.ResourceChange{
+		Action:            types.ChangeActionModify,
+		LogicalResourceId: aws.String(id),
+		ResourceType:      aws.String("AWS::CloudFormation::Stack"),
+		Replacement:       types.ReplacementFalse,
+		Details:           []types.ResourceChangeDetail{},
+		BeforeContext:     aws.String(beforeContext),
+		AfterContext:      aws.String(afterContext),
+	})
+}
+
+// templateURLContext returns a context whose only property is a TemplateURL.
+func templateURLContext(templateURL string) string {
+	return `{"Properties":{"TemplateURL":"` + templateURL + `"}}`
+}
+
+// checkNoPropertyUpdate fails the test if r's named property is changed, as upstream's propertyUpdates[name] being undefined checks.
+func checkNoPropertyUpdate(t *testing.T, r *ResourceDifference, name string) {
+	t.Helper()
+	if p, ok := r.Properties.Get(name); ok && p.IsDifferent() {
+		t.Errorf("propertyUpdates has %s: %s to %s", name, format(t, p.Old), format(t, p.New))
+	}
+}
+
+// template-and-changeset-diff-merger.test.ts: "changeset-only resource changes (issue #641)", "skips an AWS::Serverless::Application reported as an AWS::CloudFormation::Stack with a regenerated TemplateURL".
+func TestSkipsAnAWSServerlessApplicationReportedAsAStackWithARegeneratedTemplateURL(t *testing.T) {
+	tmpl := `{"Mappings": {"SARMapping": {"aws": {"semanticVersion": "1.1.671"}}}, "Resources": {"DatabaseRotationSingleUser65F55654": {"Type": "AWS::Serverless::Application", "Properties": {"Location": {"ApplicationId": "arn:aws:serverlessrepo:us-east-1:297356227824:applications/SecretsManagerRDSMySQLRotationSingleUser", "SemanticVersion": {"Fn::FindInMap": ["SARMapping", "aws", "semanticVersion"]}}, "Parameters": {"functionName": "RotationFunction"}}}}}`
+	context := func(templateURL string) string {
+		return `{"Properties":{"TemplateURL":"` + templateURL + `","Tags":[{"Key":"serverlessrepo:semanticVersion","Value":"1.1.671"}],"Parameters":{"functionName":"RotationFunction"}}}`
+	}
+	const (
+		beforeURL = "https://awsserverlessrepo-changesets-abc123.s3.us-east-1.amazonaws.com/123456789012/arn%3Aaws%3Aserverlessrepo%3Aus-east-1%3A297356227824%3Aapplications-SecretsManagerRDSMySQLRotationSingleUser-versions-1.1.671/3ed23c6d.yaml?X-Amz-Date=20261007T103150Z"
+		afterURL  = "https://awsserverlessrepo-changesets-abc123.s3.us-east-1.amazonaws.com/123456789012/arn%3Aaws%3Aserverlessrepo%3Aus-east-1%3A297356227824%3Aapplications-SecretsManagerRDSMySQLRotationSingleUser-versions-1.1.671/47919d9d.yaml?X-Amz-Date=20261007T104147Z"
+	)
+	change := stackChange("DatabaseRotationSingleUser65F55654", context(beforeURL), context(afterURL))
+	change.ResourceChange.Details = []types.ResourceChangeDetail{propertyDetail("TemplateURL", types.RequiresRecreationNever, types.EvaluationTypeStatic, withValues("/Properties/TemplateURL", beforeURL, afterURL))}
+	d := diffWithChangeSet(t, tmpl, tmpl, changeSetOf(change))
+	checkCount(t, "differenceCount", d.DifferenceCount(), 0)
+}
+
+// template-and-changeset-diff-merger.test.ts: "changeset-only resource changes (issue #641)", "ignores a regenerated TemplateURL on an AWS::Serverless::Application when the change set has no contexts".
+func TestIgnoresARegeneratedTemplateURLOnAnAWSServerlessApplicationWhenTheChangeSetHasNoContexts(t *testing.T) {
+	tmpl := `{"Resources": {"App": {"Type": "AWS::Serverless::Application", "Properties": {"Location": {"ApplicationId": "arn:aws:serverlessrepo:us-east-1:123456789012:applications/App", "SemanticVersion": "1.0.0"}}}}}`
+	d := diffWithChangeSet(t, tmpl, tmpl, changeSetOf(resourceChange(types.ResourceChange{
+		Action:            types.ChangeActionModify,
+		LogicalResourceId: aws.String("App"),
+		ResourceType:      aws.String("AWS::CloudFormation::Stack"),
+		Replacement:       types.ReplacementFalse,
+		Details: []types.ResourceChangeDetail{{Target: &types.ResourceTargetDefinition{
+			Attribute:          types.ResourceAttributeProperties,
+			Name:               aws.String("TemplateURL"),
+			RequiresRecreation: types.RequiresRecreationNever,
+			BeforeValue:        aws.String("https://awsserverlessrepo-changesets-abc123.s3.us-east-1.amazonaws.com/123456789012/app-versions-1.0.0/a.yaml?X-Amz-Signature=a"),
+			AfterValue:         aws.String("https://awsserverlessrepo-changesets-abc123.s3.us-east-1.amazonaws.com/123456789012/app-versions-1.0.0/b.yaml?X-Amz-Signature=b"),
+		}}},
+	})))
+	checkCount(t, "differenceCount", d.DifferenceCount(), 0)
+}
+
+// template-and-changeset-diff-merger.test.ts: "changeset-only resource changes (issue #641)", "reports deploy-time changes on an AWS::Serverless::Application other than its TemplateURL".
+func TestReportsDeployTimeChangesOnAnAWSServerlessApplicationOtherThanItsTemplateURL(t *testing.T) {
+	tmpl := `{"Parameters": {"Endpoint": {"Type": "AWS::SSM::Parameter::Value<String>", "Default": "/my/endpoint"}}, "Resources": {"App": {"Type": "AWS::Serverless::Application", "Properties": {"Location": {"ApplicationId": "arn:aws:serverlessrepo:us-east-1:123456789012:applications/App", "SemanticVersion": "1.0.0"}, "Parameters": {"endpoint": {"Ref": "Endpoint"}}}}}}`
+	d := diffWithChangeSet(t, tmpl, tmpl, changeSetOf(stackChange("App",
+		`{"Properties":{"TemplateURL":"https://awsserverlessrepo-changesets-abc123.s3.us-east-1.amazonaws.com/app-versions-1.0.0/a.yaml?X-Amz-Signature=a","Parameters":{"endpoint":"old"}}}`,
+		`{"Properties":{"TemplateURL":"https://awsserverlessrepo-changesets-abc123.s3.us-east-1.amazonaws.com/app-versions-1.0.0/b.yaml?X-Amz-Signature=b","Parameters":{"endpoint":"new"}}}`,
+	)))
+	checkCount(t, "resources.differenceCount", d.Resources.DifferenceCount(), 1)
+	r := getResource(t, d, "App")
+	propertyUpdate(t, r, "Parameters")
+	checkNoPropertyUpdate(t, r, "TemplateURL")
+}
+
+// template-and-changeset-diff-merger.test.ts: "changeset-only resource changes (issue #641)", "reports a nested stack TemplateURL change from the change set when %s", a test.each.
+func TestReportsANestedStackTemplateURLChangeFromTheChangeSet(t *testing.T) {
+	tmpl := `{"Resources": {"Nested": {"Type": "AWS::CloudFormation::Stack", "Properties": {"TemplateURL": {"Ref": "NestedTemplateUrl"}}}}}`
+	for _, tt := range []struct{ name, before, after string }{
+		{"the URLs have no query string", "https://bucket.s3.amazonaws.com/assets/a.json", "https://bucket.s3.amazonaws.com/assets/b.json"},
+		{"the URLs are pre-signed but not from SAR", "https://bucket.s3.amazonaws.com/templates/a.yaml?X-Amz-Signature=a", "https://bucket.s3.amazonaws.com/templates/b.yaml?X-Amz-Signature=b"},
+		{"the SAR folder differs", "https://awsserverlessrepo-changesets-abc123.s3.us-east-1.amazonaws.com/app-versions-1.0.0/a.yaml?X-Amz-Signature=a", "https://awsserverlessrepo-changesets-abc123.s3.us-east-1.amazonaws.com/app-versions-1.0.1/b.yaml?X-Amz-Signature=b"},
+		{"the host differs", "https://bucket-a.s3.amazonaws.com/app/a.yaml?X-Amz-Signature=a", "https://bucket-b.s3.amazonaws.com/app/a.yaml?X-Amz-Signature=b"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			d := diffWithChangeSet(t, tmpl, tmpl, changeSetOf(stackChange("Nested", templateURLContext(tt.before), templateURLContext(tt.after))))
+			checkCount(t, "resources.differenceCount", d.Resources.DifferenceCount(), 1)
+			propertyUpdate(t, getResource(t, d, "Nested"), "TemplateURL")
+		})
+	}
+}
+
+// template-and-changeset-diff-merger.test.ts: "changeset-only resource changes (issue #641)", "shows only the location of SAR TemplateURLs that point into different folders".
+func TestShowsOnlyTheLocationOfSARTemplateURLsThatPointIntoDifferentFolders(t *testing.T) {
+	tmpl := `{"Resources": {"App": {"Type": "AWS::Serverless::Application", "Properties": {"Location": {"ApplicationId": "app", "SemanticVersion": "1.0.0"}}}}}`
+	d := diffWithChangeSet(t, tmpl, tmpl, changeSetOf(stackChange("App",
+		templateURLContext("https://awsserverlessrepo-changesets-abc123.s3.us-east-1.amazonaws.com/app-versions-1.0.0/a.yaml?X-Amz-Signature=a"),
+		templateURLContext("https://awsserverlessrepo-changesets-abc123.s3.us-east-1.amazonaws.com/app-versions-1.0.1/b.yaml?X-Amz-Signature=b"),
+	)))
+	p := propertyUpdate(t, getResource(t, d, "App"), "TemplateURL")
+	checkValue(t, "TemplateURL.oldValue", p.Old, `"https://awsserverlessrepo-changesets-abc123.s3.us-east-1.amazonaws.com/app-versions-1.0.0/"`)
+	checkValue(t, "TemplateURL.newValue", p.New, `"https://awsserverlessrepo-changesets-abc123.s3.us-east-1.amazonaws.com/app-versions-1.0.1/"`)
+}
+
+// template-and-changeset-diff-merger.test.ts: "changeset-only resource changes (issue #641)", "still reports template changes to SAM resources".
+func TestStillReportsTemplateChangesToSAMResources(t *testing.T) {
+	tmpl := func(location string) string {
+		return `{"Resources": {"ServerlessApp": {"Type": "AWS::Serverless::Application", "Properties": {"Location": "` + location + `"}}}}`
+	}
+	d := diffWithChangeSet(t, tmpl("https://bucket.s3.amazonaws.com/old.yaml"), tmpl("https://bucket.s3.amazonaws.com/new.yaml"), changeSetOf(stackChange("ServerlessApp", templateURLContext("https://example.com/a.yaml"), templateURLContext("https://example.com/b.yaml"))))
+	checkCount(t, "resources.differenceCount", d.Resources.DifferenceCount(), 1)
+	r := getResource(t, d, "ServerlessApp")
+	propertyUpdate(t, r, "Location")
+	checkNoPropertyUpdate(t, r, "TemplateURL")
 }
 
 // template-and-changeset-diff-merger.test.ts: "changeset-only resource changes (issue #641)", "does not add a change set resource when there is no before/after data to diff".

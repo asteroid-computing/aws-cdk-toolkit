@@ -7,6 +7,7 @@ package cfndiff
 
 import (
 	"cmp"
+	"net/url"
 	"slices"
 	"strings"
 
@@ -339,6 +340,7 @@ func (o *overlay) addResources(c *Collection[*ResourceDifference], changed map[s
 
 // resourceFromChange builds a resource's difference from its change alone, and refines it, or returns nil when the change has nothing to compare: upstream's resourceDifferenceFromChangeSetResource.
 // The two sides are the before and after contexts with the change's type spliced in, or, without both, the details' values.
+// For an AWS::CloudFormation::Stack, each side's TemplateURL into the Serverless Application Repository is cut to its location first (see withSARTemplateURLLocation).
 func (o *overlay) resourceFromChange(rc *types.ResourceChange) *ResourceDifference {
 	id := *rc.LogicalResourceId
 	old, new := resourceFromContext(rc.BeforeContext, rc), resourceFromContext(rc.AfterContext, rc)
@@ -349,9 +351,39 @@ func (o *overlay) resourceFromChange(rc *types.ResourceChange) *ResourceDifferen
 			return nil
 		}
 	}
+	if aws.ToString(rc.ResourceType) == "AWS::CloudFormation::Stack" {
+		old, new = withSARTemplateURLLocation(old), withSARTemplateURLLocation(new)
+	}
 	r := diffResource(id, old, true, new, true)
 	forceDifferent(r, forced)
 	o.refineImpacts(id, r)
+	return r
+}
+
+// withSARTemplateURLLocation returns a resource whose TemplateURL points into a Serverless Application Repository change-set bucket with that URL replaced by the location it points into, and the resource as it is otherwise: upstream's withSarTemplateUrlLocation.
+// The resource is copied, not changed.
+//
+// The SAM transform resolves an AWS::Serverless::Application into an AWS::CloudFormation::Stack whose template it asks the repository for, which returns a pre-signed TemplateURL with a new file name and signature on every change set, even when nothing has changed.
+// Such a URL looks like https://awsserverlessrepo-changesets-<id>.s3.<region>.<suffix>/<account>/<application>-versions-<version>/<uuid>.yaml?<signature>, so its location, the scheme, host and path up to and including the path's last "/", still holds the application and version.
+// The path keeps its percent-encoding, as JavaScript's URL.pathname does, since the repository's paths hold an encoded ARN.
+// Go's url.Parse is laxer than JavaScript's URL: it doesn't lower-case the host or drop a default port, and gives a non-HTTP scheme an origin; none of these arise from a URL the repository sends.
+func withSARTemplateURLLocation(resource *Object) *Object {
+	props, ok := member(resource, "Properties").(*Object)
+	if !ok {
+		return resource
+	}
+	s, ok := member(props, "TemplateURL").(string)
+	if !ok {
+		return resource
+	}
+	u, err := url.Parse(s)
+	if err != nil || !strings.HasPrefix(u.Hostname(), "awsserverlessrepo-changesets") {
+		return resource
+	}
+	p := u.EscapedPath()
+	location := u.Scheme + "://" + u.Host + p[:strings.LastIndex(p, "/")+1]
+	r := cfntemplate.Clone(resource).(*Object)
+	member(r, "Properties").(*Object).Set("TemplateURL", location)
 	return r
 }
 

@@ -276,6 +276,32 @@ func TestSAMResourceChangedOnlyInChangeSet(t *testing.T) {
 	checkCount(t, "resources.differenceCount, a type containing AWS::Serverless", diffWithChangeSet(t, tmpl, tmpl, change("Custom::AWS::Serverless")).Resources.DifferenceCount(), 0)
 }
 
+// withSARTemplateURLLocation cuts a TemplateURL into a SAR change-set bucket to its location, keeping the path's percent-encoding, and leaves any other resource as it is, without changing the resource it is given.
+// Unlike the rest of this file, these rows weren't run through upstream's code: their wants are what JavaScript's URL gives by its specification, the origin and the pathname up to its last "/", and upstream's tests never assert an encoded path.
+func TestWithSARTemplateURLLocation(t *testing.T) {
+	for _, tt := range []struct {
+		name, properties, want string
+	}{
+		{"an encoded ARN in the path", `{"TemplateURL": "https://awsserverlessrepo-changesets-abc.s3.us-east-1.amazonaws.com/1234/arn%3Aaws%3Aserverlessrepo-versions-1.0.0/a.yaml?X-Amz-Date=1"}`, `{"TemplateURL":"https://awsserverlessrepo-changesets-abc.s3.us-east-1.amazonaws.com/1234/arn%3Aaws%3Aserverlessrepo-versions-1.0.0/","Tags":[]}`},
+		{"another host", `{"TemplateURL": "https://bucket.s3.amazonaws.com/app/a.yaml?X-Amz-Signature=a"}`, `{"TemplateURL":"https://bucket.s3.amazonaws.com/app/a.yaml?X-Amz-Signature=a","Tags":[]}`},
+		{"a relative URL", `{"TemplateURL": "awsserverlessrepo-changesets-abc/app/a.yaml"}`, `{"TemplateURL":"awsserverlessrepo-changesets-abc/app/a.yaml","Tags":[]}`},
+		{"a TemplateURL that isn't a string", `{"TemplateURL": {"Ref": "Url"}}`, `{"TemplateURL":{"Ref":"Url"},"Tags":[]}`},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			resource := template(t, `{"Type": "AWS::CloudFormation::Stack", "Properties": `+strings.TrimSuffix(tt.properties, "}")+`, "Tags": []}}`)
+			before := format(t, resource)
+			got := withSARTemplateURLLocation(resource)
+			checkValue(t, "Properties", member(got, "Properties"), tt.want)
+			if after := format(t, resource); after != before {
+				t.Errorf("the resource given became %s", after)
+			}
+		})
+	}
+	if r := template(t, `{"Type": "AWS::CloudFormation::Stack"}`); withSARTemplateURLLocation(r) != r {
+		t.Error("a resource without Properties wasn't returned as it is")
+	}
+}
+
 // The guard on the template's type matches AWS::Serverless anywhere in it, and skips a resource whose type changed.
 func TestSkipsSAM(t *testing.T) {
 	tests := []struct {
