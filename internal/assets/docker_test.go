@@ -168,7 +168,7 @@ func TestRegistryHost(t *testing.T) {
 
 // From upstream's 'ignore' output destination in shell.ts: an ignored command sends its command line, but none of its output, on either stream.
 func TestDockerIgnore(t *testing.T) {
-	newFakeDocker(t, "docker", `login*) echo 'WARNING! Your password will be stored unencrypted' >&2; echo 'Login Succeeded';;`)
+	fake := newFakeDocker(t, "docker", `login*) echo 'WARNING! Your password will be stored unencrypted' >&2; echo 'Login Succeeded';;`)
 	var msgs []sent
 	out, err := testDocker("docker", &msgs).execute(t.Context(), []string{"login", "--password-stdin", "host"}, execOptions{runOptions: runOptions{stdin: "secret"}, ignore: true})
 	if err != nil || out != "Login Succeeded\n" {
@@ -177,12 +177,14 @@ func TestDockerIgnore(t *testing.T) {
 	if want := []sent{{iohost.AssetEventShellOpen, "docker login --password-stdin host"}}; !slices.Equal(msgs, want) {
 		t.Errorf("messages = %v, want %v", msgs, want)
 	}
+	if calls := fake.calls(t); len(calls) != 1 || calls[0].stdin != "secret" {
+		t.Errorf("calls = %+v, want one with the password on standard input", calls)
+	}
 }
 
 // docker push and tag send their command lines and output.
-func TestDockerTagPushLogin(t *testing.T) {
-	fake := newFakeDocker(t, "docker", `push*) echo layer; echo done;;
-login*) echo 'WARNING! Your password will be stored unencrypted';;`)
+func TestDockerTagPush(t *testing.T) {
+	fake := newFakeDocker(t, "docker", `push*) echo layer; echo done;;`)
 	var msgs []sent
 	d := testDocker("docker", &msgs)
 	if err := d.tag(t.Context(), "a", "b"); err != nil {
