@@ -394,11 +394,10 @@ const forcedNoChanges = "You used the --force flag, but CloudFormation reported 
 //
 // It doesn't wait for the change set: one still being created, or that failed, or that can't otherwise be executed, fails with its diagnosis' error, because blocking on someone else's change set would be worse than saying it isn't ready.
 // [ChangeSet.Cleanup] leaves the change set alone, since this deployment didn't create it.
-func DescribeExisting(ctx context.Context, t Target, nameOrARN string) (*ChangeSet, error) {
-	templates, err := t.changeSetTemplates(ctx)
-	if err != nil {
-		return nil, err
-	}
+//
+// The templates are the ones the change set's description is checked against: the deployed template, as [DeployedTemplate] reads it, and the stack's, upstream's changeSetTemplates.
+// The caller passes them so that a deployed template it already read, as for the approval of the change set, isn't read again.
+func DescribeExisting(ctx context.Context, t Target, nameOrARN string, templates diagnose.Templates) (*ChangeSet, error) {
 	report, err := diagnose.NewDescriber(t.CFN, t.IO, t.Deployed.Name(), nameOrARN, templates).DescribeForExecution(ctx, t.Diagnoser)
 	if err != nil {
 		return nil, err

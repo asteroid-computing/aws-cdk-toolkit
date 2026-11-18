@@ -188,6 +188,36 @@ func TestDeployChangeSetTemplatesUpstream(t *testing.T) {
 	})
 }
 
+// An existing change set on a paused stack is executed after the stack is rolled back, by a pass that looks the stack up again and reads its deployed template again, since the rollback changed both.
+func TestDeployExecuteChangeSetAfterRollback(t *testing.T) {
+	e := newDeployEnv(t)
+	e.paused("Stack1", "UPDATE_FAILED")
+	e.m.CreateChangeSetSync(awsfake.ChangeSetSetup{StackName: "Stack1", Name: "my-change-set", TemplateBody: `{"Resources": {"New": {"Type": "Test::Resource::Type"}}}`, Changes: []types.Change{{Type: types.ChangeTypeResource, ResourceChange: &types.ResourceChange{Action: types.ChangeActionAdd, LogicalResourceId: aws.String("New"), ResourceType: aws.String("Test::Resource::Type")}}}})
+	if _, err := e.deploy(t, stripped("stack-with-role"), DeployOptions{Method: &ExecuteChangeSetDeployment{Name: "my-change-set"}}); err != nil {
+		t.Fatal(err)
+	}
+	rollback, execute := e.opIndex("RollbackStack", anyCall), e.opIndex("ExecuteChangeSet", anyCall)
+	if rollback < 0 || execute < rollback {
+		t.Fatalf("RollbackStack at call %d, ExecuteChangeSet at %d; want a rollback, then the execution", rollback, execute)
+	}
+	var lookups, reads int
+	for _, c := range e.f.Calls()[rollback:execute] {
+		switch {
+		case c.Op == "DescribeStacks" && c.Params.Get("StackName") == "Stack1":
+			lookups++
+		case c.Op == "GetTemplate":
+			reads++
+		}
+	}
+	// The rollback's own wait reads the stack too, so lookups alone don't show the pass's; but a pass acting on the stack as it was before the rollback would find it still paused, and fail the loop, so the deployment's success does.
+	if lookups == 0 || reads != 1 {
+		t.Errorf("%d lookups of Stack1 and %d reads of its template between the rollback and the execution, want some and 1", lookups, reads)
+	}
+	if n := len(e.f.CallsTo("ExecuteChangeSet")); n != 1 {
+		t.Errorf("%d ExecuteChangeSet calls, want 1", n)
+	}
+}
+
 // J.7-D6: the change set prepared for a new stack, on its REVIEW_IN_PROGRESS shell, is checked, for the approval and the execution, against an empty deployed template, without GetTemplate.
 func TestDeployExecuteChangeSetOnShell(t *testing.T) {
 	e := newDeployEnv(t)

@@ -211,7 +211,15 @@ func run(ctx context.Context, args []string, profile, region string, noRollback,
 	case "prepare":
 		return prepare(ctx, io, target, stack, env, args[3])
 	case "execute":
-		cs, err := deploy.DescribeExisting(ctx, target, args[3])
+		deployedTemplate, err := deploy.DeployedTemplate(ctx, deployed)
+		if err != nil {
+			return err
+		}
+		template, err := cfntemplate.ReadTemplateFile(stack.TemplatePath())
+		if err != nil {
+			return err
+		}
+		cs, err := deploy.DescribeExisting(ctx, target, args[3], diagnose.Templates{Deployed: deployedTemplate, Generated: template})
 		if err != nil {
 			return err
 		}
