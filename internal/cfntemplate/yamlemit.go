@@ -1,7 +1,8 @@
 // Copyright 2026 Asteroid Computing
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: Apache-2.0 AND ISC
 //
 // Portions derived from the AWS CDK (github.com/aws/aws-cdk-cli), Copyright Amazon.com, Inc. or its affiliates, licensed under the Apache License 2.0, and modified; see NOTICE.
+// Portions derived from yaml (github.com/eemeli/yaml), Copyright Eemeli Aro <eemeli@gmail.com>, licensed under the ISC License, and modified; see the LICENSE-yaml file beside this one.
 
 package cfntemplate
 
