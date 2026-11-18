@@ -19,6 +19,7 @@
 //   - safeRe also bounds a run of digits to 256 and of identifier characters to 250, which these regular expressions don't.
 //     No version within node-semver's 256-character limit reaches either bound, but a range can: "~*." followed by a number of more than 257 digits is any version here and invalid in node-semver.
 //   - node-semver's Range also drops repeated comparators, null-set alternatives among others, and "any version" among other comparators, which this package keeps, since none of them changes what matches.
+//   - Time: the white space after operators is removed with the regular expression node-semver 7.8.6 replaced with a linear scan, its internal/trim-comparator-whitespace.js, and that takes superlinear time on a range with a long run of digits, seconds for ten thousand, which this package accepts because the notices feed it matches is trusted.
 //
 // node-semver is copyright Isaac Z. Schlueter and Contributors, under the ISC licence, which is in the LICENSE file beside this one.
 package semver
