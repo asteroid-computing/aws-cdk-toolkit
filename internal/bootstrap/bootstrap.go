@@ -20,9 +20,9 @@
 // The template is upstream's, copied at the pinned commit by `./walle upstream bootstrap` and embedded (E.2-D1).
 // The parameters are merged with the deployed stack's, validated and refused as upstream does, with its messages, so that a stack bootstrapped by either the toolkit or the CDK CLI bootstraps again with the other without losing trust, policies, the KMS key or the boundary (E.2-D2); a refusal is a warning and a no-op, not an error.
 // The stack is deployed through a change set, from an assembly of the template written to a temporary directory, as upstream's is; an unchanged stack is skipped unless forced, by G.6's check, with no change set.
-// It departs from upstream in five places:
+// The example permissions boundary is created as upstream creates it, denying the creation of roles and users without it, as the bootstrap template's copy does; upstream's policy denied nothing until aws-cdk-cli#2126 (E.2-D3).
+// It departs from upstream in four places:
 //
-//   - the example permissions boundary is created as the bootstrap template defines it, denying the creation of roles and users without it, where upstream's code creates a policy that denies nothing (E.2-D3);
 //   - when no boundary is given, a deployed boundary is warned of as removed only when it is, with the other parameters taking the template's defaults; upstream warns of it whenever no boundary is given, though the parameter otherwise keeps its previous value (E.2-D2, as amended);
 //   - in the same way, ApplyPermissionsBoundaryToAllRoles turned on is warned of as having no effect only when no boundary is in effect, neither given nor deployed; upstream warns whenever no boundary is given (#39);
 //   - a template that doesn't declare ApplyPermissionsBoundaryToAllRoles, when the option is set, is refused before any IAM call; upstream's creates the example boundary first (#39);

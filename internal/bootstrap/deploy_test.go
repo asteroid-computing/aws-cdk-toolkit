@@ -364,9 +364,9 @@ func TestDeployPermissionsBoundary(t *testing.T) {
 		_, err := e.deploy(t, withParameters(Parameters{CustomPermissionsBoundary: "not valid!"}))
 		wantCode(t, err, "InvalidPermissionBoundaryName", "The permissions boundary name not valid! does not match the IAM conventions.")
 	})
-	runDeploy(t, "the example boundary is created as the template defines it", func(t *testing.T, e *deployEnv) {
-		// Upstream's code creates it with Allow and StringEquals, which denies nothing (E.2-D3).
-		// The statements are those of the template's CdkBoostrapPermissionsBoundaryPolicy resource, whose policy is named with the account and region as well; the name here is upstream's code's, which the CDK CLI reuses.
+	runDeploy(t, "example permissions boundary denies creating principals without the boundary", func(t *testing.T, e *deployEnv) {
+		// Upstream's test checks the deny statement; this one checks the whole document, which is upstream's byte for byte (E.2-D3).
+		// The statements are also those of the template's CdkBoostrapPermissionsBoundaryPolicy resource, whose policy is named with the account and region as well; the name here is upstream's code's, which the CDK CLI reuses.
 		e.f.OnError("GetPolicy", http.StatusNotFound, `<ErrorResponse><Error><Type>Sender</Type><Code>NoSuchEntity</Code><Message>no such policy</Message></Error><RequestId>1</RequestId></ErrorResponse>`)
 		e.mustDeploy(t, withParameters(Parameters{ExamplePermissionsBoundary: true, Qualifier: "q"}))
 		calls := e.f.CallsTo("CreatePolicy")

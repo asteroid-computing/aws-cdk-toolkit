@@ -121,7 +121,6 @@
 // [Toolkit.Bootstrap] deploys the bootstrap stack the CDK CLI at the pinned commit deploys, or a template of one's own, to each environment, as cdk bootstrap does, so that either tool can bootstrap again what the other bootstrapped.
 // It departs from upstream where upstream is wrong or where Go idiom differs:
 //
-//   - the example permissions boundary denies creating roles and users without it, as the bootstrap template's copy of it does, where upstream's code creates one that denies nothing;
 //   - ApplyPermissionsBoundaryToAllRoles turned on is warned of as having no effect only when no boundary is in effect, neither given nor deployed, where upstream warns whenever none is given, though a deployed one is kept;
 //   - a template that doesn't declare ApplyPermissionsBoundaryToAllRoles, when the option is set, is refused before any IAM call, where upstream's creates the example boundary first;
 //   - [BootstrapEnvironmentsFromSource] bootstraps an environment that several stacks share once, where upstream bootstraps it once for each, concurrently;

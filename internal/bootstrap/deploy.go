@@ -134,7 +134,7 @@ const (
 // The validation fails with a [cdkerr.KindToolkit] error whose Code is upstream's: "ConflictingKmsKeyOptions", "AccountBothTrustedAndUntrusted", "MissingExecutionPoliciesForTrust", "PermissionsBoundaryAllRolesNotSupported", "InvalidPermissionBoundaryName", "PermissionBoundaryRetrievalFailed" or "PermissionBoundaryCreateFailed".
 // Unless forced, a deployed stack of another variant, or of a higher version, is left alone with a warning, and the result is a no-op, as upstream's is.
 //
-// The example permissions boundary, cdk-<qualifier>-permissions-boundary, is created when missing as the bootstrap template defines it: its DenyAccessIfRequiredPermBoundaryIsNotBeingApplied statement denies creating roles and users without the boundary, where upstream's code creates one that allows it, and so denies nothing (E.2-D3).
+// The example permissions boundary, cdk-<qualifier>-permissions-boundary, is created when missing, with upstream's policy: its DenyAccessIfRequiredPermBoundaryIsNotBeingApplied statement denies creating roles and users without the boundary, as the bootstrap template's copy of it does (E.2-D3).
 // A boundary that exists is used as it is.
 //
 // [Parameters.ApplyPermissionsBoundaryToAllRoles], when set, needs a template that declares the parameter; one that doesn't is refused before any IAM call, where upstream refuses it after creating the example boundary (#39).
@@ -462,7 +462,7 @@ type boundaryStatement struct {
 	Sid       string
 }
 
-// exampleBoundary returns the ARN of the example permissions boundary for qualifier, creating it when it doesn't exist: upstream's getExamplePermissionsBoundary, with the template's deny (E.2-D3).
+// exampleBoundary returns the ARN of the example permissions boundary for qualifier, creating it when it doesn't exist: upstream's getExamplePermissionsBoundary (E.2-D3).
 func exampleBoundary(ctx context.Context, o DeployOptions, qualifier string) (string, error) {
 	name := "cdk-" + qualifier + "-permissions-boundary"
 	arn := "arn:" + o.Partition + ":iam::" + o.Environment.Account + ":policy/" + name
@@ -482,7 +482,6 @@ func exampleBoundary(ctx context.Context, o DeployOptions, qualifier string) (st
 		Statement: []boundaryStatement{
 			{Action: []string{"*"}, Resource: "*", Effect: "Allow", Sid: "ExplicitAllowAll"},
 			{
-				// Upstream's code has Allow and StringEquals here, which denies nothing; the template's own copy of the policy has these (E.2-D3).
 				Condition: map[string]map[string]string{"StringNotEquals": {"iam:PermissionsBoundary": arn}},
 				Action:    []string{"iam:CreateUser", "iam:CreateRole", "iam:PutRolePermissionsBoundary", "iam:PutUserPermissionsBoundary"},
 				Resource:  "*",

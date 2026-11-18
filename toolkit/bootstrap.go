@@ -143,7 +143,7 @@ type BootstrapParameters struct {
 	NoPublicAccessBlockConfiguration bool
 
 	// ExamplePermissionsBoundary applies the example permissions boundary, cdk-<qualifier>-permissions-boundary, to the bootstrap roles, creating it if it doesn't exist.
-	// The toolkit creates it as the bootstrap template defines it, which, unlike the boundary upstream's code creates, denies creating roles and users without the boundary (E.2-D3).
+	// The boundary created is upstream's, which denies creating roles and users without the boundary, as the bootstrap template's copy of it does (E.2-D3).
 	ExamplePermissionsBoundary bool
 
 	// CustomPermissionsBoundary is the name of a permissions boundary of one's own to apply to the bootstrap roles.
