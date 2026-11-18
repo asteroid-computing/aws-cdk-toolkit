@@ -451,6 +451,17 @@ func TestEvaluateRules(t *testing.T) {
 		wantValue(t, ev, `{"Ref": "Empty"}`, `""`)
 		wantEvaluationError(t, ev, `{"Ref": "None"}`, "Parameter or resource 'None' could not be found for evaluation")
 	})
+	runEval(t, "an attribute built from a physical ID fails where upstream's is undefined, and an empty one is a value", func(t *testing.T, e *evalEnv) {
+		e.resources(
+			summary("Api", "AWS::AppSync::GraphQLApi", "no-slashes"),
+			summary("EmptyApi", "AWS::AppSync::GraphQLApi", "apis/"),
+			types.StackResourceSummary{LogicalResourceId: aws.String("Bus"), ResourceType: aws.String("AWS::Events::EventBus"), ResourceStatus: types.ResourceStatusCreateInProgress},
+		)
+		ev := e.evaluatorOf(t, `{}`, nil)
+		wantEvaluationError(t, ev, `{"Fn::GetAtt": ["Api", "ApiId"]}`, "Attribute 'ApiId' of resource 'Api' could not be found for evaluation")
+		wantValue(t, ev, `{"Fn::GetAtt": ["EmptyApi", "ApiId"]}`, `""`)
+		wantEvaluationError(t, ev, `{"Fn::GetAtt": ["Bus", "Name"]}`, "Attribute 'Name' of resource 'Bus' could not be found for evaluation")
+	})
 	runEval(t, "a nested stack's parameter that evaluates to null hides neither a pseudo parameter nor a default", func(t *testing.T, e *evalEnv) {
 		ev := e.evaluatorOf(t, `{}`, nil)
 		nested, err := ev.nestedEvaluator(t.Context(), "nested", tplOf(t, `{"Parameters": {"P": {"Default": "d"}}}`), expr(t, `{"P": null, "AWS::Region": null}`))

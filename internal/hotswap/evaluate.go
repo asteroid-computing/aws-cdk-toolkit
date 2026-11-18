@@ -510,7 +510,7 @@ func (e *evaluator) formatResourceAttribute(ctx context.Context, r types.StackRe
 		if special, ok := specialTypeNames[resourceType]; ok {
 			typePart = special
 		}
-		return format(arnParts{partition: e.partition, service: service, region: e.region, account: e.account, resourceType: typePart, resourceName: physicalID}), nil
+		return format(arnParts{partition: e.partition, service: service, region: e.region, account: e.account, resourceType: typePart, resourceName: physicalID, hasResourceName: r.PhysicalResourceId != nil}), nil
 	}
 
 	identifier, err := e.cloudControlIdentifier(ctx, aws.ToString(r.LogicalResourceId), resourceType, physicalID)
@@ -803,6 +803,7 @@ func jsonOf(v any) string {
 // arnParts are what an ARN is built from.
 type arnParts struct {
 	partition, service, region, account, resourceType, resourceName string
+	hasResourceName                                                 bool // whether the resource has a physical ID, which resourceName is
 }
 
 // specialTypeNames are the ARN resource types of the CloudFormation types whose ARN's resource type isn't the lower-cased last part of their name: upstream's RESOURCE_TYPE_SPECIAL_NAMES.
@@ -811,44 +812,53 @@ var specialTypeNames = map[string]string{
 }
 
 // attributeFormats build the attributes of deployed resources from their physical IDs: upstream's RESOURCE_TYPE_ATTRIBUTES_FORMATS.
-var attributeFormats = map[string]map[string]func(arnParts) string{
+// A format returns nil where upstream's returns undefined, so that Fn::GetAtt fails there, while an empty string is a value.
+var attributeFormats = map[string]map[string]func(arnParts) any{
 	"AWS::IAM::Role":                      {"Arn": iamARN},
 	"AWS::IAM::User":                      {"Arn": iamARN},
 	"AWS::IAM::Group":                     {"Arn": iamARN},
 	"AWS::S3::Bucket":                     {"Arn": s3ARN},
 	"AWS::Lambda::Function":               {"Arn": colonARN},
-	"AWS::Events::EventBus":               {"Arn": slashARN, "Name": func(p arnParts) string { return p.resourceName }},
+	"AWS::Events::EventBus":               {"Arn": slashARN, "Name": eventBusName},
 	"AWS::DynamoDB::Table":                {"Arn": slashARN},
-	"AWS::AppSync::GraphQLApi":            {"ApiId": func(p arnParts) string { return slashPart(p.resourceName, 1) }},
-	"AWS::AppSync::FunctionConfiguration": {"FunctionId": func(p arnParts) string { return slashPart(p.resourceName, 3) }},
-	"AWS::AppSync::DataSource":            {"Name": func(p arnParts) string { return slashPart(p.resourceName, 3) }},
+	"AWS::AppSync::GraphQLApi":            {"ApiId": func(p arnParts) any { return slashPart(p.resourceName, 1) }},
+	"AWS::AppSync::FunctionConfiguration": {"FunctionId": func(p arnParts) any { return slashPart(p.resourceName, 3) }},
+	"AWS::AppSync::DataSource":            {"Name": func(p arnParts) any { return slashPart(p.resourceName, 3) }},
 	"AWS::KMS::Key":                       {"Arn": slashARN},
 }
 
 // iamARN skips the region, as IAM's ARNs do.
-func iamARN(p arnParts) string {
+func iamARN(p arnParts) any {
 	return fmt.Sprintf("arn:%s:%s::%s:%s/%s", p.partition, p.service, p.account, p.resourceType, p.resourceName)
 }
 
 // s3ARN skips the account, region and resource type, as S3's ARNs do.
-func s3ARN(p arnParts) string {
+func s3ARN(p arnParts) any {
 	return fmt.Sprintf("arn:%s:%s:::%s", p.partition, p.service, p.resourceName)
 }
 
-func colonARN(p arnParts) string {
+func colonARN(p arnParts) any {
 	return fmt.Sprintf("arn:%s:%s:%s:%s:%s:%s", p.partition, p.service, p.region, p.account, p.resourceType, p.resourceName)
 }
 
-func slashARN(p arnParts) string {
+func slashARN(p arnParts) any {
 	return fmt.Sprintf("arn:%s:%s:%s:%s:%s/%s", p.partition, p.service, p.region, p.account, p.resourceType, p.resourceName)
 }
 
-// slashPart returns the i'th part of s split at "/", or "" when there is none, as JavaScript's split(...)[i] gives undefined.
-func slashPart(s string, i int) string {
+// eventBusName is an event bus's Name, which is its physical ID, or nil when it has none.
+func eventBusName(p arnParts) any {
+	if !p.hasResourceName {
+		return nil
+	}
+	return p.resourceName
+}
+
+// slashPart returns the i'th part of s split at "/", or nil when there is none, as JavaScript's split(...)[i] gives undefined.
+func slashPart(s string, i int) any {
 	if parts := strings.Split(s, "/"); i < len(parts) {
 		return parts[i]
 	}
-	return ""
+	return nil
 }
 
 // primaryIdentifiers are the properties of the Cloud Control primary identifiers of the types whose identifier isn't their physical ID: upstream's RESOURCE_TYPE_PRIMARY_IDENTIFIERS.
