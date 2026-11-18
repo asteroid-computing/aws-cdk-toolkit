@@ -149,21 +149,19 @@ func changedNames(c *Collection[*Difference]) []string {
 
 // refineImpacts replaces the impacts the template diff gave a resource's changed properties with those the change set gives, and hides its Metadata change, if it has one, by clearing its Different: upstream's overrideDiffResourceChangeImpactWithChangeSetChangeImpact.
 //
-// A property the change set names takes its mode's impact, or keeps the template's for a mode other than the three.
-// A property it doesn't name, or of a resource it doesn't have, is hidden when either value is resolved at deploy time, because CloudFormation knows how those resolve, and kept otherwise, because a static difference is a real change that a change set can fail to report.
-// Upstream tells those two cases apart and treats them alike; here a resource the change set doesn't have names no property.
+// A property the change set hides (see hides) has no impact and isn't different.
+// Any other property the change set names takes its mode's impact, or keeps the template's for a mode other than the three, and one it doesn't name is kept, because a static difference is a real change that a change set can fail to report.
 func (o *overlay) refineImpacts(id string, r *ResourceDifference) {
 	if skipsSAM(r) {
 		return
 	}
-	res := o.resources[id]
 	for _, name := range changedNames(r.Properties) {
 		p, _ := r.Properties.Get(name)
-		mode := res.mode(name)
-		if impact, ok := modeImpact(mode); ok {
+		if o.hides(id, name, p) {
+			p.Impact = NoChange
+			p.Different = false
+		} else if impact, ok := modeImpact(o.resources[id].mode(name)); ok {
 			p.Impact = impact
-		} else if mode == "" {
-			hideIfResolvedAtDeployTime(p)
 		}
 	}
 	// A Metadata change is hidden, keeping its old and new values, whether Metadata was added, changed or removed (J.3-D3).
@@ -172,12 +170,26 @@ func (o *overlay) refineImpacts(id string, r *ResourceDifference) {
 	}
 }
 
-// hideIfResolvedAtDeployTime gives a property's difference no impact, and makes it not different, when either of its values is resolved at deploy time.
-func hideIfResolvedAtDeployTime(p *Difference) {
-	if containsDeployTimeValue(p.Old) || containsDeployTimeValue(p.New) {
-		p.Impact = NoChange
-		p.Different = false
+// hides reports whether the change set hides a resource's changed property: when it doesn't name the property, because it doesn't have the resource or lists it without the property, and either value is resolved at deploy time, since such a textual difference may resolve to what is already deployed: upstream's hidesPropertyDifference.
+// Upstream tells a resource the change set doesn't have from one it lists without the property, and treats them alike; here a resource the change set doesn't have names no property.
+//
+// This relies on the change set listing every change, which a description with property values doesn't always do (see [PropertiesHiddenByChangeSet]).
+func (o *overlay) hides(id, name string, p *Difference) bool {
+	return o.resources[id].mode(name) == "" && (containsDeployTimeValue(p.Old) || containsDeployTimeValue(p.New))
+}
+
+// hiddenPropertyNames returns the names of a resource's changed properties that refineImpacts would hide, in JavaScript's key order, and none for a resource it leaves as the template diff found it: upstream's hiddenPropertyNames.
+func (o *overlay) hiddenPropertyNames(id string, r *ResourceDifference) []string {
+	if skipsSAM(r) {
+		return nil
 	}
+	var names []string
+	for name, p := range r.Properties.Changes() {
+		if o.hides(id, name, p) {
+			names = append(names, name)
+		}
+	}
+	return names
 }
 
 // containsDeployTimeValue reports whether v holds a value CloudFormation resolves at deploy time, at any depth: a string containing a dynamic reference, "{{resolve:", or an object with a member named Ref or starting with "Fn::".

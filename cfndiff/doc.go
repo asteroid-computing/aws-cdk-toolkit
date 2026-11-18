@@ -6,7 +6,7 @@
 // Package cfndiff computes and renders the difference between two CloudFormation templates, as `cdk diff` does.
 //
 // It holds what upstream's @aws-cdk/cloudformation-diff holds (EJ-1): the model, the diff, and, as their items are built, the change-set overlay (J.3), IAM and security-group changes (J.4), the renderer (J.5) and the table of moved resources (J.8).
-// So far it has the model, [FullDiff], [DiffTemplate] and [Equal] (J.2), the change-set overlay (J.3), the IAM and security-group changes (J.4), and the renderer, [Format] and [FormatSecurity] (J.5).
+// So far it has the model, [FullDiff], [DiffTemplate] and [Equal] (J.2), the change-set overlay and [PropertiesHiddenByChangeSet] (J.3), the IAM and security-group changes (J.4), and the renderer, [Format] and [FormatSecurity] (J.5).
 // It imports only internal/spec, for the resource facts, internal/cfntemplate, for template values, and the AWS SDK's CloudFormation types, for the change set, and never iohost, cloudassembly or toolkit, which import it.
 // It never calls AWS: creating and describing the change set is the caller's, with internal/diagnose's Describer (EJ-5).
 //
@@ -46,6 +46,7 @@
 // With [Options.ChangeSet], [FullDiff] overlays the stack's change set, as CloudFormation describes it, on the template diff, as upstream's TemplateAndChangeSetDiffMerger does; [DiffTemplate] never does.
 // Any non-nil change set is overlaid, even one with no changes, which is what CloudFormation describes when it finds none, so that differences that resolve to the same value at deploy time are hidden; [Options.Import] is then ignored (J.3-D1).
 // The overlay is unexported, as upstream's merger isn't exported, and its steps are tested in the package (J.3-D2).
+// What it exports is [PropertiesHiddenByChangeSet], as upstream exports propertiesHiddenByChangeSet: the property differences it would hide because the change set doesn't name them, which a caller checks before [FullDiff] to find a change set described with property values that left a change out.
 // It mirrors upstream's at the pinned commit:
 //
 //   - It reads each change's resource type, UNKNOWN_RESOURCE_TYPE when the change doesn't say, and a replacement mode for each property a detail names: Conditionally without RequiresRecreation; for Always, Always with a Static evaluation, Conditionally with a Dynamic one, and Always without one; any other value as it is.

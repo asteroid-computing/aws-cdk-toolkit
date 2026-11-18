@@ -10,6 +10,10 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/aws/aws-sdk-go-v2/aws"
+	"github.com/aws/aws-sdk-go-v2/service/cloudformation"
+	"github.com/aws/aws-sdk-go-v2/service/cloudformation/types"
+
 	"github.com/asteroid-computing/aws-cdk-toolkit/internal/spec"
 )
 
@@ -588,4 +592,64 @@ func TestTypes(t *testing.T) {
 		t.Errorf("other = %v", got)
 	}
 	checkImpact(t, "Condition changed", r.ChangeImpact(), WillUpdate)
+}
+
+// PropertiesHiddenByChangeSet returns exactly the changed properties FullDiff with the change set hides, in the changed resources' order, then their properties', and changes neither template.
+// An added resource, a SAM resource and one whose type changed have none, since the overlay doesn't read their properties; a nil change set is one with no changes.
+func TestPropertiesHiddenByChangeSet(t *testing.T) {
+	tmpl := func(value, swapType string) *Object {
+		return template(t, `{"Resources": {`+
+			`"B": {"Type": "AWS::SSM::Parameter", "Properties": {"Value": `+value+`, "Name": `+value+`, "Type": "String"}}, `+
+			`"A": {"Type": "AWS::SSM::Parameter", "Properties": {"Value": `+value+`}}, `+
+			`"Fn": {"Type": "AWS::Serverless::Function", "Properties": {"CodeUri": `+value+`}}, `+
+			`"Swap": {"Type": "`+swapType+`", "Properties": {"Value": `+value+`}}`+
+			`}}`)
+	}
+	current, newTmpl := tmpl(`{"Fn::Sub": "${AWS::StackName}-1"}`, "AWS::SSM::Parameter"), tmpl(`{"Fn::Sub": "${AWS::StackName}-2"}`, "AWS::SNS::Topic")
+	added := template(t, `{"Resources": {"New": {"Type": "AWS::SSM::Parameter", "Properties": {"Value": {"Ref": "P"}}}}}`)
+	if got := PropertiesHiddenByChangeSet(&Object{}, added, nil); got != nil {
+		t.Errorf("an added resource = %v, want none", got)
+	}
+	before, after := format(t, current), format(t, newTmpl)
+	nameChange := changeSetOf(resourceChange(types.ResourceChange{
+		Action:            types.ChangeActionModify,
+		LogicalResourceId: aws.String("B"),
+		ResourceType:      aws.String("AWS::SSM::Parameter"),
+		Details:           []types.ResourceChangeDetail{propertyDetail("Name", types.RequiresRecreationAlways, types.EvaluationTypeStatic, nil)},
+	}))
+	for _, tt := range []struct {
+		name string
+		cs   *cloudformation.DescribeChangeSetOutput
+		want []HiddenProperty
+	}{
+		{"a nil change set", nil, []HiddenProperty{{"B", "Value"}, {"B", "Name"}, {"A", "Value"}}},
+		{"a change set naming one", nameChange, []HiddenProperty{{"B", "Value"}, {"A", "Value"}}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			got := PropertiesHiddenByChangeSet(current, newTmpl, tt.cs)
+			if !slices.Equal(got, tt.want) {
+				t.Errorf("PropertiesHiddenByChangeSet = %v, want %v", got, tt.want)
+			}
+			cs := tt.cs
+			if cs == nil {
+				cs = changeSetOf()
+			}
+			// What FullDiff hides is what differs without the change set and doesn't with it.
+			overlaid := FullDiff(current, newTmpl, Options{ChangeSet: cs})
+			var hidden []HiddenProperty
+			for id, r := range FullDiff(current, newTmpl, Options{}).Resources.Changes() {
+				for name := range r.Properties.Changes() {
+					if p, _ := resource(t, overlaid, id).Properties.Get(name); !p.Different {
+						hidden = append(hidden, HiddenProperty{id, name})
+					}
+				}
+			}
+			if !slices.Equal(hidden, tt.want) {
+				t.Errorf("FullDiff hides %v, want %v", hidden, tt.want)
+			}
+		})
+	}
+	if format(t, current) != before || format(t, newTmpl) != after {
+		t.Error("PropertiesHiddenByChangeSet changed a template")
+	}
 }

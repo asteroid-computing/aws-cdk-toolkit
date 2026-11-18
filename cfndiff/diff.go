@@ -36,10 +36,7 @@ type Options struct {
 //
 // It never fails, where upstream's throws wherever its diffTemplate does, which [DiffTemplate] fixes.
 func FullDiff(current, new *Object, opts Options) *TemplateDiff {
-	current, new = cloneTemplate(current), cloneTemplate(new)
-	normalize(current)
-	normalize(new)
-	d := DiffTemplate(current, new)
+	d := diffNormalized(current, new)
 	switch {
 	case opts.ChangeSet != nil:
 		newOverlay(opts.ChangeSet).apply(d)
@@ -49,6 +46,47 @@ func FullDiff(current, new *Object, opts Options) *TemplateDiff {
 		}
 	}
 	return d
+}
+
+// HiddenProperty names a changed property of a resource: one of [PropertiesHiddenByChangeSet]'s results, upstream's { resourceLogicalId, propertyName }.
+type HiddenProperty struct {
+	// LogicalID is the resource's logical ID.
+	LogicalID string
+
+	// Property is the property's name.
+	Property string
+}
+
+// PropertiesHiddenByChangeSet returns the property differences between the deployed template, current, and the new one that [FullDiff] with changeSet would hide: upstream's propertiesHiddenByChangeSet.
+// They are in the order of the changed resources, then of each one's changed properties, both JavaScript's key order; it returns nil when there are none.
+// A nil template is an empty one, and a nil change set one with no changes.
+//
+// The overlay hides a property difference when the change set doesn't name the property and either value holds something resolved at deploy time (a Ref, an Fn:: function or a "{{resolve:" dynamic reference), since such a textual difference may resolve to what is already deployed.
+// That relies on the change set listing every change, and a change set described with IncludePropertyValues doesn't always: CloudFormation can leave out, without a warning, a change to a string holding JSON that only gains a key, reorders its keys or changes its white space (aws-cdk-cli#2036).
+// So call this with the description with property values, while the change set still exists, before [FullDiff]; if it returns any, describe the change set again without IncludePropertyValues and merge in the changes the first description left out, then pass the merged description to [FullDiff].
+//
+// It diffs the templates as [FullDiff] does, and reads the change set as its overlay does, but changes nothing.
+// A resource the change set leaves as the template diff found it, because its type changed or is a SAM type, has no hidden properties, and nor does an added or removed resource, whose properties the diff doesn't compare.
+func PropertiesHiddenByChangeSet(current, new *Object, changeSet *cloudformation.DescribeChangeSetOutput) []HiddenProperty {
+	if changeSet == nil {
+		changeSet = &cloudformation.DescribeChangeSetOutput{}
+	}
+	o := newOverlay(changeSet)
+	var hidden []HiddenProperty
+	for id, r := range diffNormalized(current, new).Resources.Changes() {
+		for _, name := range o.hiddenPropertyNames(id, r) {
+			hidden = append(hidden, HiddenProperty{LogicalID: id, Property: name})
+		}
+	}
+	return hidden
+}
+
+// diffNormalized diffs normalized copies of two templates, as [DiffTemplate] does, leaving its arguments as they were: upstream's diffNormalizedTemplates.
+func diffNormalized(current, new *Object) *TemplateDiff {
+	current, new = cloneTemplate(current), cloneTemplate(new)
+	normalize(current)
+	normalize(new)
+	return DiffTemplate(current, new)
 }
 
 // DiffTemplate returns the differences between two templates, without normalizing them: upstream's diffTemplate.
