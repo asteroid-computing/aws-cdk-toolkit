@@ -324,6 +324,11 @@ func Prepare(ctx context.Context, opts PrepareOptions) (*ChangeSet, error) {
 	if opts.Template.URL != "" {
 		in.TemplateURL = aws.String(opts.Template.URL)
 	}
+	// The templates are read before the change set is created, so that a failure to read them leaves nothing to clean up.
+	templates, err := t.changeSetTemplates(ctx)
+	if err != nil {
+		return nil, err
+	}
 	startCtx, err := startContext(ctx)
 	if err != nil {
 		return nil, err
@@ -344,11 +349,6 @@ func Prepare(ctx context.Context, opts PrepareOptions) (*ChangeSet, error) {
 		return fail(err)
 	}
 
-	templates, err := t.changeSetTemplates(ctx)
-	if err != nil {
-		c.cleanupAfterFailure(ctx)
-		return nil, err
-	}
 	report, err := diagnose.NewDescriber(t.CFN, t.IO, aws.ToString(out.StackId), aws.ToString(out.Id), templates).WaitAndCheck(ctx, t.Diagnoser)
 	if err != nil {
 		c.cleanupAfterFailure(ctx)
@@ -409,6 +409,7 @@ func DescribeExisting(ctx context.Context, t Target, nameOrARN string) (*ChangeS
 
 // DeployedTemplate returns the deployed template a change set on stack goes from, which the change set's description is checked against (aws-cdk-cli#2045): the stack's template, or an empty one, without GetTemplate, when the stack doesn't exist, exists only as a REVIEW_IN_PROGRESS shell, or is being deleted.
 // Upstream's deployment reads a REVIEW_IN_PROGRESS shell's with GetTemplate, where the shell has never been deployed, so its deployed template is nothing, as J.7-D6 settles; its validation counts the shell, and a stack being deleted, as none, as this does.
+// The case of a stack being deleted follows upstream's validation (cfn-api.ts's prepareChangeSetEnv and createValidationChangeSet), not its deployment, which reads such a stack's template.
 func DeployedTemplate(ctx context.Context, stack *cfnstack.Stack) (*cfntemplate.Object, error) {
 	if !newChangeSetEnv(stack).exists {
 		return &cfntemplate.Object{}, nil

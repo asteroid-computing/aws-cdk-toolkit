@@ -317,6 +317,7 @@ func (c *changeSetPrep) validateStack(ctx context.Context, s *cloudassembly.Stac
 	r, err := deploy.ValidationChangeSet(ctx, deploy.ValidationChangeSetOptions{
 		Target:      env.target,
 		StackInputs: deploy.StackInputs{Template: env.template, Parameters: params, Tags: deploy.StackTags(nil, s.Tags), RoleARN: env.role},
+		Generated:   template,
 	})
 	if err != nil {
 		return diagnose.Diagnosis{}, err

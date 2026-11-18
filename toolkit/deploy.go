@@ -523,6 +523,8 @@ type stackDeployment struct {
 
 	cs   *deploy.ChangeSet // the change set prepared or found last, which Cleanup removes unless kept
 	keep bool              // the change set is the deployment's result, as with NoExecute
+
+	existing *cfnstack.Stack // the stack an existing change set's approval looked up, which the first pass reuses
 }
 
 // pass is what one pass of the deploy loop deploys: a result already final, such as a skip's or a hotswap's; a change set to execute; or a direct deployment.
@@ -554,11 +556,13 @@ func (st *stackDeployment) run(ctx context.Context, resources int) (_ *DeployedS
 	var cs *cloudformation.DescribeChangeSetOutput
 	switch m := d.method.(type) {
 	case *ExecuteChangeSetDeployment:
-		// The change set is checked against the deployed template and the stack's, as upstream's is since aws-cdk-cli#2045, and the deployed template is read through the deploy role, as J.7-D7 reads the approval's, where upstream reads it through the lookup role.
+		// The change set is checked against the deployed template and the stack's, as upstream's is since aws-cdk-cli#2045.
+		// The deployed template is read through the deploy role, from the stack the first pass then executes the change set on, which keeps it, so that the path costs one DescribeStacks and one GetTemplate; upstream reads it for the approval through the lookup role, and again for the execution.
 		existing, err := cfnstack.Lookup(ctx, st.target.cfn, s.StackName, false)
 		if err != nil {
 			return nil, err
 		}
+		st.existing = existing
 		deployed, err := deploy.DeployedTemplate(ctx, existing)
 		if err != nil {
 			return nil, err
@@ -723,9 +727,14 @@ func (st *stackDeployment) prepare(ctx context.Context, rollback deploy.Rollback
 		}
 	}
 	if m, ok := d.method.(*ExecuteChangeSetDeployment); ok {
-		deployed, err := cfnstack.Lookup(ctx, st.target.cfn, s.StackName, false)
-		if err != nil {
-			return pass{}, err
+		// The first pass acts on the stack the approval looked up, whose deployed template it read; a pass after a rollback looks the stack up again.
+		deployed := st.existing
+		st.existing = nil
+		if deployed == nil {
+			var err error
+			if deployed, err = cfnstack.Lookup(ctx, st.target.cfn, s.StackName, false); err != nil {
+				return pass{}, err
+			}
 		}
 		cs, err := deploy.DescribeExisting(ctx, target(deployed), cmp.Or(m.Name, deploy.DefaultChangeSetName))
 		if err != nil {

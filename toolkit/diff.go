@@ -347,7 +347,7 @@ func createDiffChangeSet(ctx context.Context, prep *changeSetPrep, s *cloudassem
 		StackInputs:             deploy.StackInputs{Template: env.template, Parameters: params.API, Tags: deploy.StackTags(nil, s.Tags), RoleARN: env.role},
 		Name:                    m.ChangeSetName,
 		ImportExistingResources: m.ImportExistingResources,
-		DeployedTemplate:        deployed,
+		Templates:               diagnose.Templates{Deployed: deployed, Generated: template},
 	})
 }
 
