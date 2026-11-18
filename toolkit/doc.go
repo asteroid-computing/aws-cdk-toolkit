@@ -122,6 +122,8 @@
 // It departs from upstream where upstream is wrong or where Go idiom differs:
 //
 //   - the example permissions boundary denies creating roles and users without it, as the bootstrap template's copy of it does, where upstream's code creates one that denies nothing;
+//   - ApplyPermissionsBoundaryToAllRoles turned on is warned of as having no effect only when no boundary is in effect, neither given nor deployed, where upstream warns whenever none is given, though a deployed one is kept;
+//   - a template that doesn't declare ApplyPermissionsBoundaryToAllRoles, when the option is set, is refused before any IAM call, where upstream's creates the example boundary first;
 //   - [BootstrapEnvironmentsFromSource] bootstraps an environment that several stacks share once, where upstream bootstraps it once for each, concurrently;
 //   - the results are in the order the environments were given, where upstream's are in the order they finished;
 //   - a failure doesn't leave the other environments running unwatched: the action waits for every environment it started, and starts none still queued once its context is done, where upstream's returns at the first failure while the others carry on (G.10-D3);

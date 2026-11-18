@@ -148,6 +148,11 @@ type BootstrapParameters struct {
 
 	// CustomPermissionsBoundary is the name of a permissions boundary of one's own to apply to the bootstrap roles.
 	CustomPermissionsBoundary string
+
+	// ApplyPermissionsBoundaryToAllRoles, when set, applies the permissions boundary to every bootstrap role, not only the CloudFormation execution role, or to that one alone; nil keeps the deployed stack's choice, or the template's default, off.
+	// Setting it, either way, needs a template that declares the ApplyPermissionsBoundaryToAllRoles parameter, as bootstrap templates from version 33 do; with one that doesn't, bootstrapping fails with a [cdkerr.KindToolkit] error with Code "PermissionsBoundaryAllRolesNotSupported", before any boundary is created.
+	// Turned on with no boundary given, and none deployed or the deployed one dropped by [ExactParameters], it has no effect, and bootstrapping warns so.
+	ApplyPermissionsBoundaryToAllRoles *bool
 }
 
 // BootstrapStackParameters say which parameters bootstrapping sets, and what happens to the others: upstream's BootstrapStackParameters.
@@ -327,17 +332,18 @@ func (t *Toolkit) deployBootstrap(ctx context.Context, io *iohelper.Helper, p *a
 		ToolkitStackName: t.toolkitStackName,
 		Template:         template,
 		Parameters: bootstrap.Parameters{
-			BucketName:                       bp.BucketName,
-			KMSKeyID:                         bp.KMSKeyID,
-			CreateCustomerMasterKey:          bp.CreateCustomerMasterKey,
-			TrustedAccounts:                  bp.TrustedAccounts,
-			TrustedAccountsForLookup:         bp.TrustedAccountsForLookup,
-			UntrustedAccounts:                bp.UntrustedAccounts,
-			CloudFormationExecutionPolicies:  bp.CloudFormationExecutionPolicies,
-			Qualifier:                        bp.Qualifier,
-			NoPublicAccessBlockConfiguration: bp.NoPublicAccessBlockConfiguration,
-			ExamplePermissionsBoundary:       bp.ExamplePermissionsBoundary,
-			CustomPermissionsBoundary:        bp.CustomPermissionsBoundary,
+			BucketName:                         bp.BucketName,
+			KMSKeyID:                           bp.KMSKeyID,
+			CreateCustomerMasterKey:            bp.CreateCustomerMasterKey,
+			TrustedAccounts:                    bp.TrustedAccounts,
+			TrustedAccountsForLookup:           bp.TrustedAccountsForLookup,
+			UntrustedAccounts:                  bp.UntrustedAccounts,
+			CloudFormationExecutionPolicies:    bp.CloudFormationExecutionPolicies,
+			Qualifier:                          bp.Qualifier,
+			NoPublicAccessBlockConfiguration:   bp.NoPublicAccessBlockConfiguration,
+			ExamplePermissionsBoundary:         bp.ExamplePermissionsBoundary,
+			CustomPermissionsBoundary:          bp.CustomPermissionsBoundary,
+			ApplyPermissionsBoundaryToAllRoles: bp.ApplyPermissionsBoundaryToAllRoles,
 		},
 		ReplaceExisting:       opts.Parameters.replaceExisting,
 		NoExecute:             opts.NoExecute,

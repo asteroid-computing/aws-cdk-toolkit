@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"uuid"
 
@@ -58,7 +59,14 @@ type Parameters struct {
 
 	ExamplePermissionsBoundary bool
 	CustomPermissionsBoundary  string
+
+	// ApplyPermissionsBoundaryToAllRoles, when set, applies the permissions boundary to every bootstrap role, not only the CloudFormation execution role, or to that one alone; nil means the deployed stack's choice, or the template's default, off.
+	// Setting it, either way, needs a template that declares the parameter.
+	ApplyPermissionsBoundaryToAllRoles *bool
 }
+
+// parameterAllRoles is the bootstrap template's parameter for [Parameters.ApplyPermissionsBoundaryToAllRoles], which templates before version 33 don't declare.
+const parameterAllRoles = "ApplyPermissionsBoundaryToAllRoles"
 
 // DeployOptions are the options for [Deploy].
 type DeployOptions struct {
@@ -123,11 +131,14 @@ const (
 
 // Deploy bootstraps an environment: it merges the parameters with the deployed bootstrap stack's, validates them, and deploys the template through a change set, as upstream's modernBootstrap and BootstrapStack.update do (E.2-D2).
 //
-// The validation fails with a [cdkerr.KindToolkit] error whose Code is upstream's: "ConflictingKmsKeyOptions", "AccountBothTrustedAndUntrusted", "MissingExecutionPoliciesForTrust", "InvalidPermissionBoundaryName", "PermissionBoundaryRetrievalFailed" or "PermissionBoundaryCreateFailed".
+// The validation fails with a [cdkerr.KindToolkit] error whose Code is upstream's: "ConflictingKmsKeyOptions", "AccountBothTrustedAndUntrusted", "MissingExecutionPoliciesForTrust", "PermissionsBoundaryAllRolesNotSupported", "InvalidPermissionBoundaryName", "PermissionBoundaryRetrievalFailed" or "PermissionBoundaryCreateFailed".
 // Unless forced, a deployed stack of another variant, or of a higher version, is left alone with a warning, and the result is a no-op, as upstream's is.
 //
 // The example permissions boundary, cdk-<qualifier>-permissions-boundary, is created when missing as the bootstrap template defines it: its DenyAccessIfRequiredPermBoundaryIsNotBeingApplied statement denies creating roles and users without the boundary, where upstream's code creates one that allows it, and so denies nothing (E.2-D3).
 // A boundary that exists is used as it is.
+//
+// [Parameters.ApplyPermissionsBoundaryToAllRoles], when set, needs a template that declares the parameter; one that doesn't is refused before any IAM call, where upstream refuses it after creating the example boundary (#39).
+// Turned on with no boundary in effect, neither given nor deployed, it is warned of as having no effect; upstream warns whenever no boundary is given, though a deployed one is kept unless the parameters are replaced (#39, as E.2-D2 is amended).
 func Deploy(ctx context.Context, o DeployOptions) (Result, error) {
 	name := o.ToolkitStackName
 	if name == "" {
@@ -217,6 +228,14 @@ func Deploy(ctx context.Context, o DeployOptions) (Result, error) {
 		params["FileAssetsBucketKmsKeyId"] = useAWSManagedKey
 	}
 
+	// A template that can't take the parameter is refused before the example boundary is created, so that nothing changes; upstream creates the boundary first.
+	if p.ApplyPermissionsBoundaryToAllRoles != nil {
+		if !deploy.NewTemplateParameters(o.Template).Declares(parameterAllRoles) {
+			return Result{}, toolkitError("PermissionsBoundaryAllRolesNotSupported", "The selected bootstrap template does not accept the ApplyPermissionsBoundaryToAllRoles parameter")
+		}
+		params[parameterAllRoles] = strconv.FormatBool(*p.ApplyPermissionsBoundaryToAllRoles)
+	}
+
 	currentBoundary := current["InputPermissionsBoundary"]
 	input := p.CustomPermissionsBoundary
 	if p.ExamplePermissionsBoundary {
@@ -241,6 +260,12 @@ func Deploy(ctx context.Context, o DeployOptions) (Result, error) {
 			err = io.Warnf(ctx, "Changing permissions boundary from %s to %s", currentBoundary, boundary)
 		}
 		if err != nil {
+			return Result{}, err
+		}
+	}
+	// The option has no effect only when no boundary is in effect: none given, and none deployed, or the deployed one dropped with the other parameters; upstream warns whenever none is given.
+	if all := p.ApplyPermissionsBoundaryToAllRoles; all != nil && *all && boundary == "" && (currentBoundary == "" || o.ReplaceExisting) {
+		if err := io.Warnf(ctx, "--apply-permissions-boundary-to-all-roles has no effect without --custom-permissions-boundary or --example-permissions-boundary"); err != nil {
 			return Result{}, err
 		}
 	}

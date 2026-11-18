@@ -396,6 +396,175 @@ func TestDeployPermissionsBoundary(t *testing.T) {
 	})
 }
 
+// evaluateCondition evaluates the condition intrinsics the bootstrap template uses, as CloudFormation would for params, falling back to the parameters' defaults: upstream's test helper of that name.
+func evaluateCondition(t *testing.T, expr any, template *cfntemplate.Object, params map[string]string) any {
+	t.Helper()
+	o, ok := expr.(*cfntemplate.Object)
+	if !ok {
+		return expr
+	}
+	evaluate := func(inner any) any { return evaluateCondition(t, inner, template, params) }
+	intrinsic := o.Keys()[0]
+	args, _ := o.Get(intrinsic)
+	list, _ := args.([]any)
+	switch intrinsic {
+	case "Ref":
+		if v, ok := params[args.(string)]; ok {
+			return v
+		}
+		return path(template, "Parameters", args.(string), "Default")
+	case "Condition":
+		return evaluate(path(template, "Conditions", args.(string)))
+	case "Fn::Equals":
+		return evaluate(list[0]) == evaluate(list[1])
+	case "Fn::Not":
+		return !evaluate(list[0]).(bool)
+	case "Fn::And":
+		for _, x := range list {
+			if !evaluate(x).(bool) {
+				return false
+			}
+		}
+		return true
+	case "Fn::Or":
+		for _, x := range list {
+			if evaluate(x).(bool) {
+				return true
+			}
+		}
+		return false
+	}
+	t.Fatalf("unsupported intrinsic in condition: %s", intrinsic)
+	return nil
+}
+
+// withoutAllRolesParameter is the default template without the ApplyPermissionsBoundaryToAllRoles parameter, as a custom template made before version 33 has it.
+func withoutAllRolesParameter(t *testing.T) *cfntemplate.Object {
+	t.Helper()
+	template, err := DefaultTemplate()
+	if err != nil {
+		t.Fatal(err)
+	}
+	template = cfntemplate.Clone(template).(*cfntemplate.Object)
+	path(template, "Parameters").(*cfntemplate.Object).Delete("ApplyPermissionsBoundaryToAllRoles")
+	return template
+}
+
+func TestDeployApplyPermissionsBoundaryToAllRoles(t *testing.T) {
+	runDeploy(t, "passes ApplyPermissionsBoundaryToAllRoles parameter as true when flag is set", func(t *testing.T, e *deployEnv) {
+		e.mustDeploy(t, withParameters(Parameters{CustomPermissionsBoundary: "my-boundary", ApplyPermissionsBoundaryToAllRoles: aws.Bool(true)}))
+		e.wantSent(t, map[string]string{"ApplyPermissionsBoundaryToAllRoles": "true"})
+	})
+	runDeploy(t, "passes ApplyPermissionsBoundaryToAllRoles parameter as false when flag is explicitly false", func(t *testing.T, e *deployEnv) {
+		e.mustDeploy(t, withParameters(Parameters{CustomPermissionsBoundary: "my-boundary", ApplyPermissionsBoundaryToAllRoles: aws.Bool(false)}))
+		e.wantSent(t, map[string]string{"ApplyPermissionsBoundaryToAllRoles": "false"})
+	})
+	runDeploy(t, "ApplyPermissionsBoundaryToAllRoles parameter is not present by default", func(t *testing.T, e *deployEnv) {
+		e.mustDeploy(t, nil)
+		if got, ok := e.sent(t)["ApplyPermissionsBoundaryToAllRoles"]; ok {
+			t.Errorf("ApplyPermissionsBoundaryToAllRoles sent as %q, want it not sent", got)
+		}
+	})
+	runDeploy(t, "a deployed ApplyPermissionsBoundaryToAllRoles is kept when the flag is not set", func(t *testing.T, e *deployEnv) {
+		e.givenToolkitStack(func(s *awsfake.StackSetup) {
+			s.Parameters = []types.Parameter{cfnParam("ApplyPermissionsBoundaryToAllRoles", "true"), cfnParam("InputPermissionsBoundary", "my-boundary")}
+		})
+		e.mustDeploy(t, nil)
+		e.wantSent(t, map[string]string{"ApplyPermissionsBoundaryToAllRoles": "<previous>"})
+	})
+
+	// With a custom template that does not declare ApplyPermissionsBoundaryToAllRoles.
+	runDeploy(t, "fails when applyPermissionsBoundaryToAllRoles is requested", func(t *testing.T, e *deployEnv) {
+		e.o.Template = withoutAllRolesParameter(t)
+		_, err := e.deploy(t, withParameters(Parameters{ApplyPermissionsBoundaryToAllRoles: aws.Bool(true)}))
+		wantCode(t, err, "PermissionsBoundaryAllRolesNotSupported", "The selected bootstrap template does not accept the ApplyPermissionsBoundaryToAllRoles parameter")
+		if n := len(e.f.CallsTo("CreateChangeSet")); n != 0 {
+			t.Errorf("%d change sets created, want none", n)
+		}
+	})
+	runDeploy(t, "fails when applyPermissionsBoundaryToAllRoles is false", func(t *testing.T, e *deployEnv) {
+		e.o.Template = withoutAllRolesParameter(t)
+		_, err := e.deploy(t, withParameters(Parameters{ApplyPermissionsBoundaryToAllRoles: aws.Bool(false)}))
+		wantCode(t, err, "PermissionsBoundaryAllRolesNotSupported", "does not accept the ApplyPermissionsBoundaryToAllRoles parameter")
+	})
+	runDeploy(t, "does not pass the parameter when the flag is not set", func(t *testing.T, e *deployEnv) {
+		e.o.Template = withoutAllRolesParameter(t)
+		e.mustDeploy(t, nil)
+		if got, ok := e.sent(t)["ApplyPermissionsBoundaryToAllRoles"]; ok {
+			t.Errorf("ApplyPermissionsBoundaryToAllRoles sent as %q, want it not sent", got)
+		}
+	})
+	runDeploy(t, "an unsupported template is refused before the example boundary is created", func(t *testing.T, e *deployEnv) {
+		// Upstream creates the example boundary, then refuses the template (#39).
+		e.f.OnError("GetPolicy", http.StatusNotFound, `<ErrorResponse><Error><Type>Sender</Type><Code>NoSuchEntity</Code><Message>no such policy</Message></Error><RequestId>1</RequestId></ErrorResponse>`)
+		e.o.Template = withoutAllRolesParameter(t)
+		_, err := e.deploy(t, withParameters(Parameters{ExamplePermissionsBoundary: true, ApplyPermissionsBoundaryToAllRoles: aws.Bool(true)}))
+		wantCode(t, err, "PermissionsBoundaryAllRolesNotSupported", "")
+		if n := len(e.f.CallsTo("GetPolicy")) + len(e.f.CallsTo("CreatePolicy")); n != 0 {
+			t.Errorf("%d IAM calls, want none", n)
+		}
+	})
+
+	for _, tc := range []struct {
+		name string
+		p    Parameters
+		want bool
+	}{
+		{"boundary and flag on", Parameters{CustomPermissionsBoundary: "my-boundary", ApplyPermissionsBoundaryToAllRoles: aws.Bool(true)}, true},
+		{"boundary and flag off", Parameters{CustomPermissionsBoundary: "my-boundary", ApplyPermissionsBoundaryToAllRoles: aws.Bool(false)}, false},
+		{"boundary without flag", Parameters{CustomPermissionsBoundary: "my-boundary"}, false},
+		{"flag without boundary", Parameters{ApplyPermissionsBoundaryToAllRoles: aws.Bool(true)}, false},
+	} {
+		runDeploy(t, tc.name+" resolves the boundary on additional roles: "+strconv.FormatBool(tc.want), func(t *testing.T, e *deployEnv) {
+			e.mustDeploy(t, withParameters(tc.p))
+			sent := e.sent(t)
+			want := `{"Ref":"AWS::NoValue"}`
+			if tc.want {
+				want = `{"Fn::Sub":"arn:${AWS::Partition}:iam::${AWS::AccountId}:policy/${InputPermissionsBoundary}"}`
+			}
+			for _, role := range []string{"FilePublishingRole", "ImagePublishingRole", "LookupRole", "DeploymentActionRole"} {
+				branches := path(e.o.Template, "Resources", role, "Properties", "PermissionsBoundary", "Fn::If").([]any)
+				resolved := branches[2]
+				if evaluateCondition(t, path(e.o.Template, "Conditions", branches[0].(string)), e.o.Template, sent).(bool) {
+					resolved = branches[1]
+				}
+				if got, _ := cfntemplate.FormatJSON(resolved, ""); string(got) != want {
+					t.Errorf("%s's PermissionsBoundary = %s, want %s", role, got, want)
+				}
+			}
+		})
+	}
+
+	const noEffect = "--apply-permissions-boundary-to-all-roles has no effect without --custom-permissions-boundary or --example-permissions-boundary"
+	for _, tc := range []struct {
+		name     string
+		deployed string // the deployed boundary, or "" for none
+		replace  bool
+		p        Parameters
+		want     bool
+	}{
+		{"shows warning when applyPermissionsBoundaryToAllRoles is used without permissions boundary", "", false, Parameters{ApplyPermissionsBoundaryToAllRoles: aws.Bool(true)}, true},
+		{"no warning when applyPermissionsBoundaryToAllRoles is used with customPermissionsBoundary", "", false, Parameters{CustomPermissionsBoundary: "my-boundary", ApplyPermissionsBoundaryToAllRoles: aws.Bool(true)}, false},
+		{"no warning when applyPermissionsBoundaryToAllRoles is used with examplePermissionsBoundary", "", false, Parameters{ExamplePermissionsBoundary: true, ApplyPermissionsBoundaryToAllRoles: aws.Bool(true)}, false},
+		{"no warning when applyPermissionsBoundaryToAllRoles is false without permissions boundary", "", false, Parameters{ApplyPermissionsBoundaryToAllRoles: aws.Bool(false)}, false},
+		// Upstream warns in the next case too, though the deployed boundary is kept and the option takes effect (#39).
+		{"no warning when a deployed boundary is kept", "my-boundary", false, Parameters{ApplyPermissionsBoundaryToAllRoles: aws.Bool(true)}, false},
+		{"shows warning when the deployed boundary is dropped with the other parameters", "my-boundary", true, Parameters{ApplyPermissionsBoundaryToAllRoles: aws.Bool(true)}, true},
+	} {
+		runDeploy(t, tc.name, func(t *testing.T, e *deployEnv) {
+			if tc.deployed != "" {
+				e.givenToolkitStack(func(s *awsfake.StackSetup) {
+					s.Parameters = []types.Parameter{cfnParam("InputPermissionsBoundary", tc.deployed)}
+				})
+			}
+			e.mustDeploy(t, func(o *DeployOptions) { o.Parameters = tc.p; o.ReplaceExisting = tc.replace })
+			if got := e.hasMessage(iohost.LevelWarn, noEffect); got != tc.want {
+				t.Errorf("warned of no effect = %t, want %t (messages %+v)", got, tc.want, e.rec.Messages())
+			}
+		})
+	}
+}
+
 func TestDeployRefusals(t *testing.T) {
 	runDeploy(t, "Do not allow downgrading bootstrap stack version", func(t *testing.T, e *deployEnv) {
 		e.givenToolkitStack(func(s *awsfake.StackSetup) {
