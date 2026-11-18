@@ -748,7 +748,7 @@ func TestDefaultTemplate(t *testing.T) {
 	})
 	t.Run("has the same values for BootstrapVersion Parameter and Output", func(t *testing.T) {
 		if got := path(template, "Resources", resourceVersion, "Properties", "Value"); got != "33" {
-			t.Errorf("CdkBootstrapVersion value = %v, want \"32\"", got)
+			t.Errorf("CdkBootstrapVersion value = %v, want \"33\"", got)
 		}
 	})
 }
