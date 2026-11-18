@@ -250,6 +250,13 @@ func (e *evaluator) intrinsic(ctx context.Context, name string, args any) (any, 
 		}
 		return nil
 	}
+	// shown is argument i, evaluated to v, as upstream's error messages show it: as JSON.stringify writes it, which is undefined for a missing argument.
+	shown := func(i int, v any) string {
+		if i >= len(list) {
+			return "undefined"
+		}
+		return jsonOf(v)
+	}
 	switch name {
 	case "Fn::Join":
 		evaluated, err := e.evaluate(ctx, arg(1))
@@ -258,7 +265,7 @@ func (e *evaluator) intrinsic(ctx context.Context, name string, args any) (any, 
 		}
 		items, ok := evaluated.([]any)
 		if !ok {
-			return nil, evaluationError("Fn::Join: expected an array, got %s", jsonOf(evaluated))
+			return nil, evaluationError("Fn::Join: expected an array, got %s", shown(1, evaluated))
 		}
 		return jsJoin(items, separator(arg(0), len(list) > 0)), nil
 	case "Fn::Split":
@@ -268,7 +275,7 @@ func (e *evaluator) intrinsic(ctx context.Context, name string, args any) (any, 
 		}
 		s, ok := evaluated.(string)
 		if !ok {
-			return nil, evaluationError("Fn::Split: expected a string, got %s", jsonOf(evaluated))
+			return nil, evaluationError("Fn::Split: expected a string, got %s", shown(1, evaluated))
 		}
 		var out []any
 		for _, part := range strings.Split(s, separator(arg(0), len(list) > 0)) {
@@ -283,11 +290,7 @@ func (e *evaluator) intrinsic(ctx context.Context, name string, args any) (any, 
 		}
 		i, ok := integerOf(index)
 		if !ok {
-			got := jsonOf(index)
-			if len(list) == 0 {
-				got = "undefined"
-			}
-			return nil, evaluationError("Fn::Select: expected an integer index, got %s", got)
+			return nil, evaluationError("Fn::Select: expected an integer index, got %s", shown(0, index))
 		}
 		evaluated, err := e.evaluate(ctx, arg(1))
 		if err != nil {
@@ -295,7 +298,7 @@ func (e *evaluator) intrinsic(ctx context.Context, name string, args any) (any, 
 		}
 		items, ok := evaluated.([]any)
 		if !ok {
-			return nil, evaluationError("Fn::Select: expected an array, got %s", jsonOf(evaluated))
+			return nil, evaluationError("Fn::Select: expected an array, got %s", shown(1, evaluated))
 		}
 		if i < 0 || i >= float64(len(items)) {
 			return nil, evaluationError("Fn::Select: index %s is out of range for a list of %d", cfntemplate.ToString(i), len(items))
@@ -854,6 +857,7 @@ func eventBusName(p arnParts) any {
 }
 
 // slashPart returns the i'th part of s split at "/", or nil when there is none, as JavaScript's split(...)[i] gives undefined.
+// For a resource without a physical ID, s is "", so the part is nil and the attribute can't be found, where upstream's undefined.split throws a TypeError that fails the hotswap: a departure pending the owner's decision (#216).
 func slashPart(s string, i int) any {
 	if parts := strings.Split(s, "/"); i < len(parts) {
 		return parts[i]

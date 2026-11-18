@@ -478,7 +478,7 @@ func TestEvaluateRules(t *testing.T) {
 		e.f.On("ListExports", awsfake.QueryResponse("ListExports", &cloudformation.ListExportsOutput{Exports: []types.Export{{Name: aws.String("empty")}}}))
 		wantEvaluationError(t, ev, `{"Fn::ImportValue": "empty"}`, "Export 'empty' exists without a value")
 	})
-	runEval(t, "Fn::Select evaluates its index first, which must be an integer in range", func(t *testing.T, e *evalEnv) {
+	runEval(t, "Fn::Select evaluates its index first, which must be an integer in range, and a missing argument shows as undefined", func(t *testing.T, e *evalEnv) {
 		ev := e.evaluatorOf(t, `{}`, nil)
 		e.resources()
 		wantValue(t, ev, `{"Fn::Select": [1, ["a", "b"]]}`, `"b"`)
@@ -487,11 +487,18 @@ func TestEvaluateRules(t *testing.T) {
 		wantEvaluationError(t, ev, `{"Fn::Select": [-1, ["a", "b"]]}`, "Fn::Select: index -1 is out of range for a list of 2")
 		wantEvaluationError(t, ev, `{"Fn::Select": ["99999999999999999999", ["a", "b"]]}`, "Fn::Select: index 100000000000000000000 is out of range for a list of 2")
 		wantEvaluationError(t, ev, `{"Fn::Select": [1e300, ["a", "b"]]}`, "Fn::Select: index 1e+300 is out of range for a list of 2")
-		wantEvaluationError(t, ev, `{"Fn::Select": ["1`+strings.Repeat("0", 400)+`", ["a", "b"]]}`, "Fn::Select: expected an integer index")
+		huge := "1" + strings.Repeat("0", 400)
+		wantEvaluationError(t, ev, `{"Fn::Select": [`+jsonString(huge)+`, ["a", "b"]]}`, "Fn::Select: expected an integer index, got "+jsonString(huge))
 		wantEvaluationError(t, ev, `{"Fn::Select": [{"Ref": "One"}, ["a", "b"]]}`, "Parameter or resource 'One' could not be found for evaluation")
 		wantEvaluationError(t, ev, `{"Fn::Select": [true, ["a", "b"]]}`, "Fn::Select: expected an integer index, got true")
 		wantEvaluationError(t, ev, `{"Fn::Select": [null, ["a", "b"]]}`, "Fn::Select: expected an integer index, got null")
 		wantEvaluationError(t, ev, `{"Fn::Select": []}`, "Fn::Select: expected an integer index, got undefined")
+		wantEvaluationError(t, ev, `{"Fn::Select": [0]}`, "Fn::Select: expected an array, got undefined")
+		wantEvaluationError(t, ev, `{"Fn::Select": [0, null]}`, "Fn::Select: expected an array, got null")
+		wantEvaluationError(t, ev, `{"Fn::Join": [","]}`, "Fn::Join: expected an array, got undefined")
+		wantEvaluationError(t, ev, `{"Fn::Join": ","}`, "Fn::Join: expected an array, got undefined")
+		wantEvaluationError(t, ev, `{"Fn::Split": ["|"]}`, "Fn::Split: expected a string, got undefined")
+		wantEvaluationError(t, ev, `{"Fn::Split": ["|", null]}`, "Fn::Split: expected a string, got null")
 		wantEvaluationError(t, ev, `{"Fn::Select": ["x", "not-an-array"]}`, `Fn::Select: expected an integer index, got "x"`)
 	})
 	runEval(t, "Fn::Sub's ${!Literal} comes before an explicit placeholder of the same name", func(t *testing.T, e *evalEnv) {
@@ -519,12 +526,23 @@ func TestEvaluateRules(t *testing.T) {
 	runEval(t, "concurrent references to a nested stack's outputs share one listing of each stack", func(t *testing.T, e *evalEnv) {
 		ev := e.nestedBucketEvaluator(t)
 		var wg sync.WaitGroup
-		for range 5 {
+		got := make([]string, 5)
+		errs := make([]error, 5)
+		// Each goroutine records its result for the test to check after Wait, since only the test's goroutine may stop it.
+		getAtt := expr(t, `{"Fn::GetAtt": ["NestedStack", "Outputs.BucketName"]}`)
+		for i := range 5 {
 			wg.Go(func() {
-				wantValue(t, ev, `{"Fn::GetAtt": ["NestedStack", "Outputs.BucketName"]}`, `"my-bucket"`)
+				var v any
+				v, errs[i] = ev.evaluate(t.Context(), getAtt)
+				got[i] = jsonOf(v)
 			})
 		}
 		wg.Wait()
+		for i := range 5 {
+			if errs[i] != nil || got[i] != `"my-bucket"` {
+				t.Errorf("evaluate() #%d = %s, %v; want \"my-bucket\"", i, got[i], errs[i])
+			}
+		}
 		e.wantListings(t, map[string]int{"parent-stack": 1, "parent-stack-NestedStack-123": 1})
 	})
 	runEval(t, "create-only properties come from the type's schema once, and none when it can't be read", func(t *testing.T, e *evalEnv) {
