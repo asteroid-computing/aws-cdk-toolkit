@@ -41,9 +41,6 @@ import (
 // The yaml package reads U+0085, U+2028 and U+2029 as ordinary characters, as YAML 1.2 does, but the parser reads them as line breaks, as YAML 1.1 does: in a plain scalar it fails, and in a double-quoted one, which is how upstream writes U+0085, it silently reads a space.
 // So before parsing, ParseYAML replaces each of them with a Private Use character that b doesn't hold, which both YAML 1.2 and the parser read as an ordinary character, and puts the original back in every string afterwards.
 // The escapes \N, \L and \P still give the characters themselves.
-//
-// Unlike the yaml package, the parser rejects the escape \/, which upstream's writer never writes.
-// It also rejects a block literal without an indentation indicator whose first line with content starts with a tab after its indentation, which is valid YAML, and which upstream's writer, and [FormatYAML], write for a string such as "\t\n" or "\tx\ny".
 func ParseYAML(b []byte) (any, error) {
 	b, restore := substituteYAML11Breaks(b)
 	l, err := yaml.NewLoader(bytes.NewReader(b))

@@ -115,6 +115,9 @@ func TestParseYAML(t *testing.T) {
 		{"a: !Ref 123\nb: !GetAZs\nc: !Ref\nd: !GetAZs \"\"\ne: !Ref true\nf: !Ref null\ng: !Ref ~\nh: !Ref 0x10\ni: !Ref \"12\"\nj: !Ref |\n  x\nk: !Ref 1.5\nl: !Ref 'y'\nm: !Ref >\n  f\n  g\n", `{"a":{"Ref":"123"},"b":{"Fn::GetAZs":""},"c":{"Ref":""},"d":{"Fn::GetAZs":""},"e":{"Ref":"true"},"f":{"Ref":"null"},"g":{"Ref":"~"},"h":{"Ref":"0x10"},"i":{"Ref":"12"},"j":{"Ref":"x\n"},"k":{"Ref":"1.5"},"l":{"Ref":"y"},"m":{"Ref":"f g\n"}}`},
 		{"a: !Ref\n  - 1\nb: !Ref [1, !Ref 2]\nc: !GetAtt {}\nd: !Ref []\n", `{"a":{"Ref":[1]},"b":{"Ref":[1,{"Ref":"2"}]},"c":{"Fn::GetAtt":{}},"d":{"Ref":[]}}`},
 		{"- !Ref\n- x\n", `[{"Ref":""},"x"]`},
+		{"{a: !Ref , b: !Sub}\n", `{"a":{"Ref":""},"b":{"Fn::Sub":""}}`},
+		// the escape \/, which go.yaml.in/yaml/v4 rejected before v4.0.0 (F.2-D6)
+		{`a: "\/"`, `{"a":"/"}`},
 		{"!Ref\n", `{"Ref":""}`},
 		{"a: !Ref &q Z\nb: *q\nc: &r !Ref W\nd: *r\n", `{"a":{"Ref":"Z"},"b":{"Ref":"Z"},"c":{"Ref":"W"},"d":{"Ref":"W"}}`},
 		// duplicate keys: the first position and the last value
@@ -161,7 +164,6 @@ func TestParseYAMLErrors(t *testing.T) {
 		{"a: 1\n---\nb: 2\n", "multiple documents"},
 		{"[a]: 1\n", "a collection can't be a key"}, // upstream reads it as "[ a ]"
 		{"a: [\n", ""},
-		{`a: "\/"`, ""}, // upstream reads it as "/"
 	}
 	for _, tt := range tests {
 		v, err := ParseYAML([]byte(tt.in))
@@ -233,7 +235,6 @@ func TestYAMLRoundTrip(t *testing.T) {
 		for _, k := range []string{"sp_nl", "nl_sp_nl"} {
 			multi.(*Object).Delete(k) // see TestYAMLBlankLines
 		}
-		multi.(*Object).Delete("tab_nl") // see TestParseYAMLTabIndentation
 		assertRoundTrip(t, corpus)
 	})
 }
@@ -276,12 +277,21 @@ func TestYAMLBlankLines(t *testing.T) {
 	}
 }
 
-// A block literal without an indentation indicator whose first line that isn't empty starts with a tab, after its indentation, is valid YAML, which the yaml package reads and writes, as for "\t\n" or "\tx\ny".
-// go.yaml.in/yaml/v4 rejects it; this test fails when that changes.
+// A block literal without an indentation indicator whose first line with content starts with a tab after its indentation, which upstream's writer, and FormatYAML, write for a string such as "\t\n" or "\tx\ny", reads as upstream reads it (F.2-D7); go.yaml.in/yaml/v4 rejected it before v4.0.0.
 func TestParseYAMLTabIndentation(t *testing.T) {
-	for _, in := range []string{"a: |+\n  \t\n", "a: |-\n  \tx\n  y\n"} {
-		if v, err := ParseYAML([]byte(in)); err == nil {
-			t.Errorf("ParseYAML(%q) = %v; go.yaml.in/yaml/v4 now reads it, so check the value against upstream's and remove this test", in, v)
+	tests := []struct{ in, want string }{
+		{"a: |+\n  \t\n", "\t\n"},
+		{"a: |-\n  \tx\n  y\n", "\tx\ny"},
+		{"a: |-\n  \n  \ta\n", "\n\ta"},
+	}
+	for _, tt := range tests {
+		v, err := ParseYAML([]byte(tt.in))
+		if err != nil {
+			t.Errorf("ParseYAML(%q): %v", tt.in, err)
+			continue
+		}
+		if got, _ := v.(*Object).Get("a"); got != tt.want {
+			t.Errorf("ParseYAML(%q) read a as %q; want %q", tt.in, got, tt.want)
 		}
 	}
 }
