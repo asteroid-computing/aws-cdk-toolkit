@@ -162,16 +162,22 @@ func (d *Describer) DescribeCurrentState(ctx context.Context) (*cloudformation.D
 	return mergeDescriptions(detailed, plain), nil
 }
 
-// describe describes the change set, with every page of its changes, so that no caller takes a resource missing from a truncated list as unchanged.
+// describe describes the change set once, with every page of its changes.
 func (d *Describer) describe(ctx context.Context, includePropertyValues bool) (*cloudformation.DescribeChangeSetOutput, error) {
-	out, err := d.cfn.DescribeChangeSet(ctx, &cloudformation.DescribeChangeSetInput{StackName: aws.String(d.stack), ChangeSetName: aws.String(d.changeSet), IncludePropertyValues: aws.Bool(includePropertyValues)})
+	return describeAllPages(ctx, d.cfn, d.stack, d.changeSet, includePropertyValues)
+}
+
+// describeAllPages describes the change set changeSet of stack once, with every page of its changes, so that no caller takes a resource missing from a truncated list as unchanged: upstream's describeAllChangeSetPages.
+// A change set to show is described by a [Describer], since a description with property values can leave changes out, and only the describer puts them back; described without property values, a change set lists every change, which is enough for a caller that only needs which resources change.
+func describeAllPages(ctx context.Context, cfn cloudformation.DescribeChangeSetAPIClient, stack, changeSet string, includePropertyValues bool) (*cloudformation.DescribeChangeSetOutput, error) {
+	out, err := cfn.DescribeChangeSet(ctx, &cloudformation.DescribeChangeSetInput{StackName: aws.String(stack), ChangeSetName: aws.String(changeSet), IncludePropertyValues: aws.Bool(includePropertyValues)})
 	if err != nil {
 		return nil, err
 	}
 	for token := out.NextToken; token != nil; {
-		page, err := d.cfn.DescribeChangeSet(ctx, &cloudformation.DescribeChangeSetInput{
-			StackName:             aws.String(cmp.Or(aws.ToString(out.StackId), d.stack)),
-			ChangeSetName:         aws.String(cmp.Or(aws.ToString(out.ChangeSetId), d.changeSet)),
+		page, err := cfn.DescribeChangeSet(ctx, &cloudformation.DescribeChangeSetInput{
+			StackName:             aws.String(cmp.Or(aws.ToString(out.StackId), stack)),
+			ChangeSetName:         aws.String(cmp.Or(aws.ToString(out.ChangeSetId), changeSet)),
 			NextToken:             token,
 			IncludePropertyValues: aws.Bool(includePropertyValues),
 		})

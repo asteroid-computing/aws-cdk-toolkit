@@ -411,8 +411,9 @@ func (d *Diagnoser) nonSpecific(ctx context.Context, cs ChangeSet, source cdkerr
 
 // nestedChangeSet diagnoses the nested change set whose failure failed cs.
 // The reason names only the nested change set's ID, so the nested stack is found among cs's changes.
+// Both change sets are described without property values, as upstream's are since aws-cdk-cli#2045: diagnosing needs only the status and which resources change, and such a description lists every change, so it needs no templates and no second description.
 func (d *Diagnoser) nestedChangeSet(ctx context.Context, cs ChangeSet) (Diagnosis, error) {
-	root, err := NewDescriber(d.opts.CFN, d.opts.IO, cs.StackID, cs.ID).DescribeCurrentState(ctx)
+	root, err := describeAllPages(ctx, d.opts.CFN, cs.StackID, cs.ID, false)
 	if err != nil {
 		return Diagnosis{}, err
 	}
@@ -421,7 +422,7 @@ func (d *Diagnoser) nestedChangeSet(ctx context.Context, cs ChangeSet) (Diagnosi
 		if c.Type != types.ChangeTypeResource || rc == nil || aws.ToString(rc.ResourceType) != stackType || aws.ToString(rc.ChangeSetId) == "" || !strings.Contains(cs.StatusReason, aws.ToString(rc.ChangeSetId)) {
 			continue
 		}
-		nested, err := NewDescriber(d.opts.CFN, d.opts.IO, aws.ToString(rc.PhysicalResourceId), aws.ToString(rc.ChangeSetId)).DescribeCurrentState(ctx)
+		nested, err := describeAllPages(ctx, d.opts.CFN, aws.ToString(rc.PhysicalResourceId), aws.ToString(rc.ChangeSetId), false)
 		if err != nil {
 			return Diagnosis{}, err
 		}
