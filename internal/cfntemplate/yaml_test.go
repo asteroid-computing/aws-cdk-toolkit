@@ -197,11 +197,11 @@ func TestParseYAMLUpstream(t *testing.T) {
 	}
 }
 
-// The yaml package resolves some yaml-1.1 tags under the core schema too, to values that are not template values: !!binary to a Buffer, !!timestamp to a Date, !!set to a Set, !!omap to a Map, and !!merge to a merge key; !!pairs gives what JSON.stringify writes as the sequence itself.
-// ParseYAML treats them as it does any tag it doesn't know.
+// The yaml package at 2.9.1 resolves some yaml-1.1 tags under the core schema too, to values that are not template values.
+// Upstream reads this as {"a":{"type":"Buffer","data":[104,105]},"b":"2024-01-01T00:00:00.000Z","c":{},"d":{},"e":[{"1":null},{"2":null}]} to JSON.stringify, with no member f, which !!merge drops; ParseYAML treats the tags as it does any tag it doesn't know.
 func TestParseYAMLYAML11Tags(t *testing.T) {
-	in := "a: !!binary aGk=\nb: !!timestamp 2024-01-01\nc: !!set {x: null}\nd: !!omap [{x: 1}]\ne: !!pairs [{x: 1}]\nf: !!merge <<\n"
-	want := `{"a":"aGk=","b":"2024-01-01","c":{"x":null},"d":[{"x":1}],"e":[{"x":1}],"f":"<<"}`
+	in := "a: !!binary aGk=\nb: !!timestamp 2024-01-01\nc: !!set {x: null}\nd: !!omap [{x: 1}]\ne: !!pairs [1, 2]\nf: !!merge <<\n"
+	want := `{"a":"aGk=","b":"2024-01-01","c":{"x":null},"d":[{"x":1}],"e":[1,2],"f":"<<"}`
 	v, err := ParseYAML([]byte(in))
 	if err != nil {
 		t.Fatal(err)
