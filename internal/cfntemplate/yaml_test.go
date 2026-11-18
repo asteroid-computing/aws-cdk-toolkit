@@ -70,18 +70,33 @@ func TestFormatYAMLRejectsOtherValues(t *testing.T) {
 	}
 }
 
-// The expected values are what upstream's deserializeStructure returns, from yaml-cfn.ts run with the yaml package at 1.10.3, as JSON.stringify writes them.
+// The expected values are what upstream's deserializeStructure returns, from yaml-cfn.ts run with the yaml package at 2.9.1, as JSON.stringify writes them.
 func TestParseYAML(t *testing.T) {
 	tests := []struct{ in, want string }{
 		// short forms
 		{"a: !Ref X\nb: !GetAtt A.B\nc: !GetAtt [A, B]\nd: !Sub \"x-${AWS::Region}\"\ne: !Join [\",\", [a, !Ref B]]\n", `{"a":{"Ref":"X"},"b":{"Fn::GetAtt":"A.B"},"c":{"Fn::GetAtt":["A","B"]},"d":{"Fn::Sub":"x-${AWS::Region}"},"e":{"Fn::Join":[",",["a",{"Ref":"B"}]]}}`},
 		{"a: !Sub\n  - '${A}-${B}'\n  - A: !Ref X\n    B: y\n", `{"a":{"Fn::Sub":["${A}-${B}",{"A":{"Ref":"X"},"B":"y"}]}}`},
-		{"a: !If [Cond, !Ref A, !Ref \"AWS::NoValue\"]\nb: !Condition C\nc: !GetAZs ''\nd: !GetAZs\ne: !Base64 |\n  #!/bin/bash\n  echo hi\n", `{"a":{"Fn::If":["Cond",{"Ref":"A"},{"Ref":"AWS::NoValue"}]},"b":{"Condition":"C"},"c":{"Fn::GetAZs":""},"d":{"Fn::GetAZs":null},"e":{"Fn::Base64":"#!/bin/bash\necho hi\n"}}`},
+		{"a: !If [Cond, !Ref A, !Ref \"AWS::NoValue\"]\nb: !Condition C\nc: !GetAZs ''\nd: !GetAZs\ne: !Base64 |\n  #!/bin/bash\n  echo hi\n", `{"a":{"Fn::If":["Cond",{"Ref":"A"},{"Ref":"AWS::NoValue"}]},"b":{"Condition":"C"},"c":{"Fn::GetAZs":""},"d":{"Fn::GetAZs":""},"e":{"Fn::Base64":"#!/bin/bash\necho hi\n"}}`},
 		{"a: !Equals [!Ref X, 'y']\nb: !Not [!Equals [1, 2]]\nc: !Select [0, !GetAZs '']\nd: !Split [',', 'a,b']\ne: !FindInMap [M, K, V]\nf: !ImportValue Exp\ng: !Cidr [10.0.0.0/16, 6, 5]\nh: !And [!Condition A, !Condition B]\ni: !Or [!Condition A, !Condition B]\nj: !Transform {Name: X}\n", `{"a":{"Fn::Equals":[{"Ref":"X"},"y"]},"b":{"Fn::Not":[{"Fn::Equals":[1,2]}]},"c":{"Fn::Select":[0,{"Fn::GetAZs":""}]},"d":{"Fn::Split":[",","a,b"]},"e":{"Fn::FindInMap":["M","K","V"]},"f":{"Fn::ImportValue":"Exp"},"g":{"Fn::Cidr":["10.0.0.0/16",6,5]},"h":{"Fn::And":[{"Condition":"A"},{"Condition":"B"}]},"i":{"Fn::Or":[{"Condition":"A"},{"Condition":"B"}]},"j":{"Fn::Transform":{"Name":"X"}}}`},
 		// the core schema
 		{"a: yes\nb: on\nc: 0777\nd: 0o17\ne: 0x1F\nf: 1e3\ng: .5\nh: 1.\ni: -0\nj: +12\nk: ~\nl: Null\nm: TRUE\nn: .inf\no: -.Inf\np: .NaN\nq: 12345678901234567890\nr: 60:30\ns: 2024-01-01\nt: 1_000\nu: 007\nv: 0b101\nw: '12'\nx: \"true\"\ny: \nz: null\n", `{"a":"yes","b":"on","c":777,"d":15,"e":31,"f":1000,"g":0.5,"h":1,"i":0,"j":12,"k":null,"l":null,"m":true,"n":null,"o":null,"p":null,"q":12345678901234567000,"r":"60:30","s":"2024-01-01","t":"1_000","u":7,"v":"0b101","w":"12","x":"true","y":null,"z":null}`},
+		{"a: .iNf\nb: .nAn\nc: -.INF\nd: +.inf\ne: .NAN\nf: .Nan\n", `{"a":".iNf","b":".nAn","c":null,"d":null,"e":null,"f":".Nan"}`},
 		// explicit tags, and the fallback for others
-		{"a: !!str 12\nb: !!int '12'\nc: !!int x\nd: !!float 1\ne: !!float 1.5\nf: !!null ''\ng: !!bool true\nh: !Foo 12\ni: !Foo null\nj: !Foo [1]\nk: !Foo {a: 1}\nl: ! 12\nm: !!binary aGk=\n", `{"a":"12","b":12,"c":"x","d":"1","e":1.5,"f":null,"g":true,"h":"12","i":"null","j":[1],"k":{"a":1},"l":"12","m":"aGk="}`},
+		{"a: !!str 12\nb: !!int '12'\nc: !!int x\nd: !!float 1\ne: !!float 1.5\nf: !!null ''\ng: !!bool true\nh: !Foo 12\ni: !Foo null\nj: !Foo [1]\nk: !Foo {a: 1}\nl: ! 12\n", `{"a":"12","b":12,"c":"x","d":"1","e":1.5,"f":null,"g":true,"h":"12","i":"null","j":[1],"k":{"a":1},"l":"12"}`},
+		{"a: !!int [1]\nb: !!map x\nc: !!null {a: 1}\nd: !!bool yes\ne: !!float .iNf\nf: !!int 0x1F\ng: !!int 0o17\nh: !!null x\ni: !!str\nj: !!int\nk: !!float 1e3\nl: !!bool\nm: !!null\nn: !!seq {a: 1}\no: !!map [1]\np: !!float .Inf\nr: !!float 7\ns: !!int 1.5\nt: !!str [1]\nu: !!seq x\n", `{"a":[1],"b":"x","c":{"a":1},"d":"yes","e":".iNf","f":31,"g":15,"h":"x","i":"","j":"","k":1000,"l":"","m":null,"n":{"a":1},"o":[1],"p":null,"r":"7","s":"1.5","t":[1],"u":"x"}`},
+		{"a: !<tag:yaml.org,2002:str> 12\nb: !<!Ref> x\nc: !!Ref x\nd: !<tag:yaml.org,2002:int> '7'\n", `{"a":"12","b":{"Ref":"x"},"c":"x","d":7}`},
+		// a short form on a scalar is the scalar's string, whatever the scalar would be without the tag
+		{"a: !Ref 123\nb: !GetAZs\nc: !Ref\nd: !GetAZs \"\"\ne: !Ref true\nf: !Ref null\ng: !Ref ~\nh: !Ref 0x10\ni: !Ref \"12\"\nj: !Ref |\n  x\nk: !Ref 1.5\nl: !Ref 'y'\nm: !Ref >\n  f\n  g\n", `{"a":{"Ref":"123"},"b":{"Fn::GetAZs":""},"c":{"Ref":""},"d":{"Fn::GetAZs":""},"e":{"Ref":"true"},"f":{"Ref":"null"},"g":{"Ref":"~"},"h":{"Ref":"0x10"},"i":{"Ref":"12"},"j":{"Ref":"x\n"},"k":{"Ref":"1.5"},"l":{"Ref":"y"},"m":{"Ref":"f g\n"}}`},
+		{"a: !Ref\n  - 1\nb: !Ref [1, !Ref 2]\nc: !GetAtt {}\nd: !Ref []\n", `{"a":{"Ref":[1]},"b":{"Ref":[1,{"Ref":"2"}]},"c":{"Fn::GetAtt":{}},"d":{"Ref":[]}}`},
+		{"- !Ref\n- x\n", `[{"Ref":""},"x"]`},
+		{"!Ref\n", `{"Ref":""}`},
+		{"a: !Ref &q Z\nb: *q\nc: &r !Ref W\nd: *r\n", `{"a":{"Ref":"Z"},"b":{"Ref":"Z"},"c":{"Ref":"W"},"d":{"Ref":"W"}}`},
+		// duplicate keys: the first position and the last value
+		{"a: 1\nb: 2\na: 3\n", `{"a":3,"b":2}`},
+		{"1: a\n'1': b\n1: c\n", `{"1":"c"}`},
+		{"~: 1\nnull: 2\n", `{"":2}`},
+		{"a: {x: 1}\na: [2]\n", `{"a":[2]}`},
+		{"a: &x 1\nb: *x\na: 2\n", `{"a":2,"b":1}`},
 		// anchors and aliases
 		{"a: &x [1, 2]\nb: *x\nc: &y {k: v}\nd: *y\ne: &s str\nf: *s\n", `{"a":[1,2],"b":[1,2],"c":{"k":"v"},"d":{"k":"v"},"e":"str","f":"str"}`},
 		// keys that aren't strings, which differ from the strings they're named by
@@ -117,12 +132,8 @@ func TestParseYAML(t *testing.T) {
 
 func TestParseYAMLErrors(t *testing.T) {
 	tests := []struct{ in, want string }{
-		{"a: 1\na: 2\n", `Map keys must be unique; "a" is repeated`},
-		{"~: 1\nnull: 2\n", `Map keys must be unique; "null" is repeated`},
 		{"a: 1\n---\nb: 2\n", "multiple documents"},
-		{"[a]: 1\n", "a collection can't be a key"},
-		{"a: !!str [1]\n", "can't have the tag !!str"},
-		{"a: !!seq x\n", "can't have the tag !!seq"},
+		{"[a]: 1\n", "a collection can't be a key"}, // upstream reads it as "[ a ]"
 		{"a: [\n", ""},
 		{`a: "\/"`, ""}, // upstream reads it as "/"
 	}
@@ -131,6 +142,46 @@ func TestParseYAMLErrors(t *testing.T) {
 		if err == nil || !strings.Contains(err.Error(), tt.want) {
 			t.Errorf("ParseYAML(%q) = %v, %v; want an error containing %q", tt.in, v, err, tt.want)
 		}
+	}
+}
+
+// The tests of upstream's yaml.test.ts for reading, which CloudFormation's own reading of duplicate keys motivates: it takes the last value, in JSON and in YAML.
+func TestParseYAMLUpstream(t *testing.T) {
+	tests := []struct{ name, in, want string }{
+		{"JSON: duplicate keys: the last value is accepted", `{"A":{"P":"Delete","P":"Retain"}}`, `{"A":{"P":"Retain"}}`},
+		{"JSON: duplicate keys in a multi-line template with a UTF-8 BOM and leading whitespace", "\uFEFF  \n{\n  \"Resources\": {\n    \"Queue\": {\n      \"Type\": \"AWS::SQS::Queue\",\n      \"UpdateReplacePolicy\": \"Delete\",\n      \"UpdateReplacePolicy\": \"Retain\"\n    }\n  }\n}\n", `{"Resources":{"Queue":{"Type":"AWS::SQS::Queue","UpdateReplacePolicy":"Retain"}}}`},
+		{"JSON: regular JSON is unchanged", "{\n  \"Resources\": {\n    \"Bucket\": {\n      \"Type\": \"AWS::S3::Bucket\",\n      \"Properties\": {\n        \"Size\": 12,\n        \"On\": true,\n        \"Nothing\": null\n      }\n    }\n  }\n}", `{"Resources":{"Bucket":{"Type":"AWS::S3::Bucket","Properties":{"Size":12,"On":true,"Nothing":null}}}}`},
+		{"YAML: block YAML is unchanged", "Resources:\n  Bucket:\n    Type: AWS::S3::Bucket\n", `{"Resources":{"Bucket":{"Type":"AWS::S3::Bucket"}}}`},
+		{"YAML: short-form intrinsics are unchanged", "Resources:\n  Bucket:\n    Type: AWS::S3::Bucket\n    Properties:\n      BucketName: !Sub \"${AWS::StackName}-bucket\"\n      Tags:\n        - Key: ref\n          Value: !Ref Other\n        - Key: att\n          Value: !GetAtt Other.Arn", `{"Resources":{"Bucket":{"Type":"AWS::S3::Bucket","Properties":{"BucketName":{"Fn::Sub":"${AWS::StackName}-bucket"},"Tags":[{"Key":"ref","Value":{"Ref":"Other"}},{"Key":"att","Value":{"Fn::GetAtt":"Other.Arn"}}]}}}}`},
+		{"YAML: short-form intrinsics on sequences and maps, including nesting", "A: !Join [\"\", [!Ref X, \"-\", !GetAtt Y.Arn]]\nB: !If\n  - Cond\n  - !Sub \"${Z}\"\n  - !Ref AWS::NoValue\nC: !Transform { Name: Foo, Parameters: { P: !Ref Q } }\nD: !Ref \"123\"", `{"A":{"Fn::Join":["",[{"Ref":"X"},"-",{"Fn::GetAtt":"Y.Arn"}]]},"B":{"Fn::If":["Cond",{"Fn::Sub":"${Z}"},{"Ref":"AWS::NoValue"}]},"C":{"Fn::Transform":{"Name":"Foo","Parameters":{"P":{"Ref":"Q"}}}},"D":{"Ref":"123"}}`},
+		{"YAML: collection-form intrinsics directly wrapping other short-form tags", "A: !Select [0, !GetAZs \"\"]\nB: !Not [!Equals [!Ref Env, prod]]\nC: !Or [!Condition IsProd, !And [!Condition IsUs, !Not [!Condition IsTest]]]\nD: !Transform { Name: Foo, Parameters: { L: !Split [\",\", !ImportValue Bar] } }", `{"A":{"Fn::Select":[0,{"Fn::GetAZs":""}]},"B":{"Fn::Not":[{"Fn::Equals":[{"Ref":"Env"},"prod"]}]},"C":{"Fn::Or":[{"Condition":"IsProd"},{"Fn::And":[{"Condition":"IsUs"},{"Fn::Not":[{"Condition":"IsTest"}]}]}]},"D":{"Fn::Transform":{"Name":"Foo","Parameters":{"L":{"Fn::Split":[",",{"Fn::ImportValue":"Bar"}]}}}}}`},
+		{"YAML: duplicate keys: the last value is accepted", "A:\n  P: Delete\n  P: Retain\n", `{"A":{"P":"Retain"}}`},
+		// and a BOM before YAML
+		{"YAML: a UTF-8 BOM", "\uFEFFa: 1\n", `{"a":1}`},
+	}
+	for _, tt := range tests {
+		v, err := ParseYAML([]byte(tt.in))
+		if err != nil {
+			t.Errorf("%s: %v", tt.name, err)
+			continue
+		}
+		if got, err := FormatJSON(v, ""); err != nil || string(got) != tt.want {
+			t.Errorf("%s: ParseYAML = %s, %v; want\n%s", tt.name, got, err, tt.want)
+		}
+	}
+}
+
+// The yaml package resolves some yaml-1.1 tags under the core schema too, to values that are not template values: !!binary to a Buffer, !!timestamp to a Date, !!set to a Set, !!omap to a Map, !!pairs to an array of pairs, and !!merge to a merge key.
+// ParseYAML treats them as it does any tag it doesn't know.
+func TestParseYAMLYAML11Tags(t *testing.T) {
+	in := "a: !!binary aGk=\nb: !!timestamp 2024-01-01\nc: !!set {x: null}\nd: !!omap [{x: 1}]\ne: !!pairs [{x: 1}]\nf: !!merge <<\n"
+	want := `{"a":"aGk=","b":"2024-01-01","c":{"x":null},"d":[{"x":1}],"e":[{"x":1}],"f":"<<"}`
+	v, err := ParseYAML([]byte(in))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := FormatJSON(v, ""); err != nil || string(got) != want {
+		t.Errorf("ParseYAML = %s, %v; want\n%s", got, err, want)
 	}
 }
 
