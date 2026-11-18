@@ -197,7 +197,7 @@ func TestParseYAMLUpstream(t *testing.T) {
 	}
 }
 
-// The yaml package resolves some yaml-1.1 tags under the core schema too, to values that are not template values: !!binary to a Buffer, !!timestamp to a Date, !!set to a Set, !!omap to a Map, !!pairs to an array of pairs, and !!merge to a merge key.
+// The yaml package resolves some yaml-1.1 tags under the core schema too, to values that are not template values: !!binary to a Buffer, !!timestamp to a Date, !!set to a Set, !!omap to a Map, and !!merge to a merge key; !!pairs gives what JSON.stringify writes as the sequence itself.
 // ParseYAML treats them as it does any tag it doesn't know.
 func TestParseYAMLYAML11Tags(t *testing.T) {
 	in := "a: !!binary aGk=\nb: !!timestamp 2024-01-01\nc: !!set {x: null}\nd: !!omap [{x: 1}]\ne: !!pairs [{x: 1}]\nf: !!merge <<\n"
@@ -277,7 +277,7 @@ func TestYAMLBlankLines(t *testing.T) {
 }
 
 // A block literal without an indentation indicator whose first line that isn't empty starts with a tab, after its indentation, is valid YAML, which the yaml package reads and writes, as for "\t\n" or "\tx\ny".
-// go.yaml.in/yaml/v4 rejects it, as libyaml does; this test fails when that changes.
+// go.yaml.in/yaml/v4 rejects it; this test fails when that changes.
 func TestParseYAMLTabIndentation(t *testing.T) {
 	for _, in := range []string{"a: |+\n  \t\n", "a: |-\n  \tx\n  y\n"} {
 		if v, err := ParseYAML([]byte(in)); err == nil {

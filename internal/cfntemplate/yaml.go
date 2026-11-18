@@ -28,9 +28,10 @@ import (
 // On a collection, the value is the collection; on a scalar, it is the scalar's string, as the yaml package hands it to the tag, so !Ref 123 is {"Ref": "123"}, a bare !GetAZs is {"Fn::GetAZs": ""}, and !GetAtt A.B is {"Fn::GetAtt": "A.B"}, not CloudFormation's ["A", "B"].
 // The standard tags !!str, !!null, !!bool, !!int and !!float resolve a scalar as the core schema defines them, and a scalar they don't match is a string.
 // Any other tag is ignored on a collection, and makes a scalar a string, as the yaml package's fallback does.
-// That includes the yaml-1.1 tags the package still resolves under the core schema, !!binary, !!timestamp, !!set, !!omap, !!pairs and !!merge, whose values, such as a Buffer or a Date, are not template values.
+// That includes the yaml-1.1 tags the package still resolves under the core schema, !!binary, !!timestamp, !!set, !!omap and !!merge, whose values, such as a Buffer or a Date, are not template values.
 //
 // Because upstream writes YAML with the yaml-1.1 schema but reads it with the core schema, a string such as "0o17" is written plain and read back as a number, here as upstream (ADR 0001 lists it among the upstream defects mirrored).
+// Upstream also writes a string of only spaces and newlines, such as " \n", as a block literal whose lines of only spaces read back as empty lines, so the spaces are lost, here as upstream.
 //
 // A duplicate key takes its first position and its last value, as it does upstream, which reads templates as CloudFormation does; an empty document is nil.
 // An alias is the value of its anchor, the same *Object or slice where the anchor is a collection.
@@ -41,6 +42,7 @@ import (
 // The escapes \N, \L and \P still give the characters themselves.
 //
 // Unlike the yaml package, the parser rejects the escape \/, which upstream's writer never writes.
+// It also rejects a block literal without an indentation indicator whose first line with content starts with a tab after its indentation, which is valid YAML, and which upstream's writer, and [FormatYAML], write for a string such as "\t\n" or "\tx\ny".
 func ParseYAML(b []byte) (any, error) {
 	b, restore := substituteYAML11Breaks(b)
 	l, err := yaml.NewLoader(bytes.NewReader(b))
