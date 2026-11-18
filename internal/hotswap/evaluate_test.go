@@ -19,6 +19,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/cloudcontrol"
 	"github.com/aws/aws-sdk-go-v2/service/cloudformation"
 	"github.com/aws/aws-sdk-go-v2/service/cloudformation/types"
+	"github.com/aws/smithy-go"
 
 	"github.com/asteroid-computing/aws-cdk-toolkit/internal/awsfake"
 	"github.com/asteroid-computing/aws-cdk-toolkit/internal/cfnstack"
@@ -148,7 +149,7 @@ func TestEvaluateUpstream(t *testing.T) {
 		ev := e.evaluatorOf(t, `{"Resources": {"MyCustom": {"Type": "AWS::Custom::Thing", "Properties": {}}}}`, nil)
 		e.resources(summary("MyCustom", "AWS::Custom::Thing", "phys-id"))
 		e.f.OnError("GetResource", 400, `{"__type": "ResourceNotFoundException", "Message": "Resource not found"}`)
-		wantEvaluationError(t, ev, `{"Fn::GetAtt": ["MyCustom", "Bar"]}`, "Could not find 'Bar' attribute of the 'AWS::Custom::Thing' resource becausean error occured while attempting to retrieve the information: 'ResourceNotFoundException:Resource not found'")
+		wantEvaluationError(t, ev, `{"Fn::GetAtt": ["MyCustom", "Bar"]}`, "Could not find 'Bar' attribute of the 'AWS::Custom::Thing' resource because an error occurred while attempting to retrieve the information: 'ResourceNotFoundException:Resource not found'")
 	})
 	runEval(t, "resolves Fn::GetAtt via CCAPI for attribute on unsupported resource", func(t *testing.T, e *evalEnv) {
 		ev := e.evaluatorOf(t, `{"Resources": {"MyCustom": {"Type": "AWS::Custom::Thing", "Properties": {"Output": {"Fn::GetAtt": ["MyCustom", "Output"]}}}}}`, nil)
@@ -207,6 +208,111 @@ func TestEvaluateUpstream(t *testing.T) {
 		importValue(e)
 		wantEvaluationError(t, e.evaluatorOf(t, `{}`, nil), `{"Fn::ImportValue": "blah"}`, "Export 'blah' could not be found for evaluation")
 	})
+
+	// Parameter values.
+	parameterValues := func(e *evalEnv, parameters map[string]any) *evaluator {
+		return newEvaluator(evaluatorOptions{stackName: "test-stack", template: tplOf(t, `{"Parameters": {"Suffix": {"Type": "String", "Default": "default-suffix"}, "Blank": {"Type": "String", "Default": ""}}}`), parameters: parameters, account: "0123456789", region: "ap-south-east-2", partition: "aws", cfn: e.cfn, cc: e.cc})
+	}
+	runEval(t, "an empty string deployed value is used, not the default", func(t *testing.T, e *evalEnv) {
+		wantValue(t, parameterValues(e, map[string]any{"Suffix": ""}), `{"Ref": "Suffix"}`, `""`)
+	})
+	runEval(t, "an empty string default is used", func(t *testing.T, e *evalEnv) {
+		wantValue(t, parameterValues(e, nil), `{"Ref": "Blank"}`, `""`)
+	})
+
+	// Intrinsic functions.
+	runEval(t, "Fn::Select out of range is an evaluation failure", func(t *testing.T, e *evalEnv) {
+		wantEvaluationError(t, e.evaluatorOf(t, `{}`, nil), `{"Fn::Select": [2, ["a", "b"]]}`, "Fn::Select: index 2 is out of range for a list of 2")
+	})
+	runEval(t, "Fn::Select evaluates its index, which can come from a parameter", func(t *testing.T, e *evalEnv) {
+		ev := newEvaluator(evaluatorOptions{stackName: "test-stack", template: tplOf(t, `{"Parameters": {"Idx": {"Type": "Number"}}}`), parameters: map[string]any{"Idx": "1"}, account: "0123456789", region: "ap-south-east-2", partition: "aws", cfn: e.cfn, cc: e.cc})
+		wantValue(t, ev, `{"Fn::Select": [{"Ref": "Idx"}, ["a", "b", "c"]]}`, `"b"`)
+	})
+	runEval(t, "Fn::Select with an index that is not an integer is an evaluation failure", func(t *testing.T, e *evalEnv) {
+		wantEvaluationError(t, e.evaluatorOf(t, `{}`, nil), `{"Fn::Select": [0.5, ["a", "b"]]}`, "Fn::Select: expected an integer index, got 0.5")
+	})
+	for _, index := range []string{"0x1", "1e0", " 1 ", "+1", "1.0"} {
+		runEval(t, fmt.Sprintf("Fn::Select with the index %q is an evaluation failure", index), func(t *testing.T, e *evalEnv) {
+			wantEvaluationError(t, e.evaluatorOf(t, `{}`, nil), `{"Fn::Select": [`+jsonString(index)+`, ["a", "b"]]}`, "Fn::Select: expected an integer index, got "+jsonString(index))
+		})
+	}
+	runEval(t, "Fn::Sub ${!Literal} is the literal text ${Literal}", func(t *testing.T, e *evalEnv) {
+		wantValue(t, e.evaluatorOf(t, `{}`, nil), `{"Fn::Sub": "a-${!Literal}-b"}`, `"a-${Literal}-b"`)
+	})
+
+	// Nested stack outputs.
+	runEval(t, "a nested template without Outputs is an evaluation failure, not a crash", func(t *testing.T, e *evalEnv) {
+		e.resources(summary("Nested", "AWS::CloudFormation::Stack", "arn:aws:cloudformation:us-east-1:0123456789:stack/test-stack-Nested-ABC/1234"))
+		ev := e.evaluatorOf(t, `{"Resources": {"Nested": {"Type": "AWS::CloudFormation::Stack", "Properties": {}}}}`, map[string]cfnstack.NestedStack{
+			"Nested": {PhysicalName: "test-stack-Nested-ABC", Generated: tplOf(t, `{"Resources": {}}`), Deployed: tplOf(t, `{}`)},
+		})
+		wantEvaluationError(t, ev, `{"Fn::GetAtt": ["Nested", "Outputs.Missing"]}`)
+	})
+
+	// Attribute values.
+	runEval(t, "a null attribute is not a value", func(t *testing.T, e *evalEnv) {
+		e.resources(summary("Topic", "AWS::SNS::Topic", "arn:aws:sns:us-east-1:0123456789:topic"))
+		e.getResource(`{"TopicName": null}`)
+		wantEvaluationError(t, e.evaluatorOf(t, `{"Resources": {"Topic": {"Type": "AWS::SNS::Topic"}}}`, nil), `{"Fn::GetAtt": ["Topic", "TopicName"]}`, "Attribute 'TopicName' of resource 'Topic' could not be found for evaluation")
+	})
+	runEval(t, "an empty string in the template is part of the Cloud Control identifier, not replaced by the physical id", func(t *testing.T, e *evalEnv) {
+		e.resources(summary("Model", "AWS::ApiGateway::Model", "physical-id"))
+		e.getResource(`{"Schema": "schema"}`)
+		ev := e.evaluatorOf(t, `{"Resources": {"Model": {"Type": "AWS::ApiGateway::Model", "Properties": {"RestApiId": "api", "Name": ""}}}}`, nil)
+		wantValue(t, ev, `{"Fn::GetAtt": ["Model", "Schema"]}`, `"schema"`)
+		calls := e.f.CallsTo("GetResource")
+		if len(calls) != 1 {
+			t.Fatalf("GetResource called %d times, want 1", len(calls))
+		}
+		if got := jsonOf(member(expr(t, calls[0].Body), "Identifier")); got != `"api|"` {
+			t.Errorf("GetResource Identifier = %s, want \"api|\"", got)
+		}
+	})
+
+	// Failed Cloud Control lookups.
+	runEval(t, "keep the original error as the cause", func(t *testing.T, e *evalEnv) {
+		e.resources(summary("Topic", "AWS::SNS::Topic", "arn:aws:sns:us-east-1:0123456789:topic"))
+		e.f.OnError("GetResource", 400, `{"__type": "ThrottlingException", "Message": "Rate exceeded"}`)
+		ev := e.evaluatorOf(t, `{"Resources": {"Topic": {"Type": "AWS::SNS::Topic"}}}`, nil)
+		wantEvaluationError(t, ev, `{"Fn::GetAtt": ["Topic", "TopicName"]}`, "resource because an error occurred while attempting to retrieve the information: 'ThrottlingException:Rate exceeded'")
+		wantCause(t, ev, `{"Fn::GetAtt": ["Topic", "TopicName"]}`, "ThrottlingException")
+	})
+	runEval(t, "turn any other error while building the Cloud Control identifier into an evaluation failure", func(t *testing.T, e *evalEnv) {
+		e.resources(summary("User", "AWS::Cognito::UserPoolUser", "some-user"))
+		e.f.OnError("ListExports", 400, `<ErrorResponse><Error><Code>ThrottlingException</Code><Message>Rate exceeded</Message></Error></ErrorResponse>`)
+		ev := e.evaluatorOf(t, `{"Resources": {"User": {"Type": "AWS::Cognito::UserPoolUser", "Properties": {"UserPoolId": {"Fn::ImportValue": "PoolExport"}}}}}`, nil)
+		wantCause(t, ev, `{"Fn::GetAtt": ["User", "Username"]}`, "ThrottlingException")
+	})
+	// Upstream's third test makes the identifier fail with a parameter whose deployed value is unavailable, which waits for the evaluate action (#2066); a Ref to a parameter that doesn't exist fails the identifier the same way.
+	runEval(t, "report a Cloud Control identifier that cannot be evaluated as it is, not as a failed lookup", func(t *testing.T, e *evalEnv) {
+		e.resources(summary("User", "AWS::Cognito::UserPoolUser", "some-user"))
+		ev := e.evaluatorOf(t, `{"Resources": {"User": {"Type": "AWS::Cognito::UserPoolUser", "Properties": {"UserPoolId": {"Ref": "Pool"}}}}}`, nil)
+		_, err := ev.evaluate(t.Context(), expr(t, `{"Fn::GetAtt": ["User", "Username"]}`))
+		got, ok := errors.AsType[*EvaluationError](err)
+		if !ok || got.Msg != "Parameter or resource 'Pool' could not be found for evaluation" || got.Err != nil {
+			t.Errorf("evaluate() error = %#v, want the identifier's evaluation error, without a cause", err)
+		}
+		if n := len(e.f.CallsTo("GetResource")); n != 0 {
+			t.Errorf("GetResource called %d times, want none", n)
+		}
+	})
+}
+
+// wantCause checks that evaluating the expression fails with an [*EvaluationError] whose Err, the failure behind it, is the AWS error with the code.
+func wantCause(t *testing.T, ev *evaluator, expression, code string) {
+	t.Helper()
+	_, err := ev.evaluate(t.Context(), expr(t, expression))
+	e, ok := errors.AsType[*EvaluationError](err)
+	if !ok {
+		t.Fatalf("evaluate(%s) error = %v, want an evaluation error", expression, err)
+	}
+	if api, ok := errors.AsType[smithy.APIError](e.Err); !ok || api.ErrorCode() != code {
+		t.Errorf("evaluate(%s) error's Err = %v, want the %s error", expression, e.Err, code)
+	}
+	// Unwrap reaches the failure through the evaluation error itself.
+	if api, ok := errors.AsType[smithy.APIError](err); !ok || api.ErrorCode() != code {
+		t.Errorf("errors.AsType[smithy.APIError](%v) = %v, %t, want the %s error", err, api, ok, code)
+	}
 }
 
 // nestedBucketEvaluator returns the evaluator of upstream's test "lists the resources of a nested stack once across several references to it": a parent-stack whose nested stack outputs the physical name of its bucket.
@@ -330,12 +436,22 @@ func TestEvaluateRules(t *testing.T) {
 		ev.urlSuffix = ""
 		wantValue(t, ev, `{"Ref": "AWS::URLSuffix"}`, `"amazonaws.com.cn"`)
 	})
-	runEval(t, "pseudo parameters and parameters, whose empty values read as missing", func(t *testing.T, e *evalEnv) {
-		ev := newEvaluator(evaluatorOptions{stackName: "s", template: tplOf(t, `{"Parameters": {"Defaulted": {"Default": "d"}, "EmptyDefault": {"Default": ""}}}`), parameters: map[string]any{"Given": "g", "Empty": ""}, account: "1", region: "r", partition: "p", cfn: e.cfn, cc: e.cc})
+	runEval(t, "pseudo parameters and parameters, whose empty values are values", func(t *testing.T, e *evalEnv) {
+		ev := newEvaluator(evaluatorOptions{stackName: "s", template: tplOf(t, `{"Parameters": {"Defaulted": {"Default": "d"}, "EmptyDefault": {"Default": ""}, "ZeroDefault": {"Default": 0}}}`), parameters: map[string]any{"Given": "g", "Empty": ""}, account: "1", region: "r", partition: "p", cfn: e.cfn, cc: e.cc})
 		e.resources()
 		wantValue(t, ev, `{"Fn::Join": ["/", [{"Ref": "AWS::AccountId"}, {"Ref": "AWS::Region"}, {"Ref": "AWS::Partition"}, {"Ref": "Given"}, {"Ref": "Defaulted"}]]}`, `"1/r/p/g/d"`)
-		wantEvaluationError(t, ev, `{"Ref": "Empty"}`, "Parameter or resource 'Empty' could not be found for evaluation")
-		wantEvaluationError(t, ev, `{"Ref": "EmptyDefault"}`, "Parameter or resource 'EmptyDefault' could not be found for evaluation")
+		wantValue(t, ev, `{"Ref": "Empty"}`, `""`)
+		wantValue(t, ev, `{"Ref": "EmptyDefault"}`, `""`)
+		wantValue(t, ev, `{"Ref": "ZeroDefault"}`, `0`)
+		wantEvaluationError(t, ev, `{"Ref": "Missing"}`, "Parameter or resource 'Missing' could not be found for evaluation")
+	})
+	runEval(t, "a nested stack's parameter that evaluates to null hides neither a pseudo parameter nor a default", func(t *testing.T, e *evalEnv) {
+		ev := e.evaluatorOf(t, `{}`, nil)
+		nested, err := ev.nestedEvaluator(t.Context(), "nested", tplOf(t, `{"Parameters": {"P": {"Default": "d"}}}`), expr(t, `{"P": null, "AWS::Region": null}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		wantValue(t, nested, `{"Fn::Join": ["/", [{"Ref": "P"}, {"Ref": "AWS::Region"}]]}`, `"d/ap-south-east-2"`)
 	})
 	runEval(t, "an unknown function, Fn::GetAtt's string form and an export without a value fail", func(t *testing.T, e *evalEnv) {
 		ev := e.evaluatorOf(t, `{}`, nil)
@@ -345,11 +461,24 @@ func TestEvaluateRules(t *testing.T) {
 		e.f.On("ListExports", awsfake.QueryResponse("ListExports", &cloudformation.ListExportsOutput{Exports: []types.Export{{Name: aws.String("empty")}}}))
 		wantEvaluationError(t, ev, `{"Fn::ImportValue": "empty"}`, "Export 'empty' exists without a value")
 	})
-	runEval(t, "Fn::Select's index isn't evaluated, and one out of range is nothing", func(t *testing.T, e *evalEnv) {
+	runEval(t, "Fn::Select evaluates its index first, which must be an integer in range", func(t *testing.T, e *evalEnv) {
 		ev := e.evaluatorOf(t, `{}`, nil)
+		e.resources()
 		wantValue(t, ev, `{"Fn::Select": [1, ["a", "b"]]}`, `"b"`)
-		wantValue(t, ev, `{"Fn::Select": [5, ["a", "b"]]}`, `null`)
-		wantValue(t, ev, `{"Fn::Select": [{"Ref": "One"}, ["a", "b"]]}`, `null`)
+		wantValue(t, ev, `{"Fn::Select": ["01", ["a", "b"]]}`, `"b"`)
+		wantEvaluationError(t, ev, `{"Fn::Select": [5, ["a", "b"]]}`, "Fn::Select: index 5 is out of range for a list of 2")
+		wantEvaluationError(t, ev, `{"Fn::Select": [-1, ["a", "b"]]}`, "Fn::Select: index -1 is out of range for a list of 2")
+		wantEvaluationError(t, ev, `{"Fn::Select": ["99999999999999999999", ["a", "b"]]}`, "Fn::Select: index 100000000000000000000 is out of range for a list of 2")
+		wantEvaluationError(t, ev, `{"Fn::Select": [1e300, ["a", "b"]]}`, "Fn::Select: index 1e+300 is out of range for a list of 2")
+		wantEvaluationError(t, ev, `{"Fn::Select": ["1`+strings.Repeat("0", 400)+`", ["a", "b"]]}`, "Fn::Select: expected an integer index")
+		wantEvaluationError(t, ev, `{"Fn::Select": [{"Ref": "One"}, ["a", "b"]]}`, "Parameter or resource 'One' could not be found for evaluation")
+		wantEvaluationError(t, ev, `{"Fn::Select": [true, ["a", "b"]]}`, "Fn::Select: expected an integer index, got true")
+		wantEvaluationError(t, ev, `{"Fn::Select": [null, ["a", "b"]]}`, "Fn::Select: expected an integer index, got null")
+		wantEvaluationError(t, ev, `{"Fn::Select": []}`, "Fn::Select: expected an integer index, got undefined")
+		wantEvaluationError(t, ev, `{"Fn::Select": ["x", "not-an-array"]}`, `Fn::Select: expected an integer index, got "x"`)
+	})
+	runEval(t, "Fn::Sub's ${!Literal} comes before an explicit placeholder of the same name", func(t *testing.T, e *evalEnv) {
+		wantValue(t, e.evaluatorOf(t, `{}`, nil), `{"Fn::Sub": ["${!A}-${A}", {"!A": "no", "A": "a"}]}`, `"${A}-a"`)
 	})
 	runEval(t, "Fn::Sub reads a resource's attribute, and Fn::Join writes null as nothing", func(t *testing.T, e *evalEnv) {
 		ev := e.evaluatorOf(t, `{}`, nil)
@@ -405,11 +534,6 @@ func TestEvaluateRules(t *testing.T) {
 		if _, ok := ev.createOnly["AWS::Other::Type"]; ok {
 			t.Error("a cancelled read was remembered")
 		}
-	})
-	runEval(t, "an evaluation error behind an attribute is named Error, as upstream's CfnEvaluationException is", func(t *testing.T, e *evalEnv) {
-		ev := e.evaluatorOf(t, `{"Resources": {"Auth": {"Type": "AWS::ApiGateway::Authorizer", "Properties": {"RestApiId": {"Ref": "Missing"}}}}}`, nil)
-		e.resources(summary("Auth", "AWS::ApiGateway::Authorizer", "auth-id"))
-		wantEvaluationError(t, ev, `{"Fn::GetAtt": ["Auth", "Foo"]}`, "Could not find 'Foo' attribute of the 'AWS::ApiGateway::Authorizer' resource becausean error occured while attempting to retrieve the information: 'Error:Parameter or resource 'Missing' could not be found for evaluation'")
 	})
 	runEval(t, "a cancellation while reading an attribute escapes as the cancellation", func(t *testing.T, e *evalEnv) {
 		ev := e.evaluatorOf(t, `{"Resources": {"MyCustom": {"Type": "AWS::Custom::Thing", "Properties": {}}}}`, nil)

@@ -38,7 +38,9 @@
 //
 // # The evaluator
 //
-// Template expressions are evaluated as upstream's EvaluateCloudFormationTemplate evaluates them, its limits included: Fn::Select's index isn't evaluated, an empty parameter value or default reads as missing, and neither the ${!Literal} escape of Fn::Sub nor the string form of Fn::GetAtt is known, each an [*EvaluationError].
+// Template expressions are evaluated as upstream's EvaluateCloudFormationTemplate evaluates them, its limit included: the string form of Fn::GetAtt isn't known, an [*EvaluationError].
+// Any value but null is a value, so an empty parameter value or default, 0 and false are taken as they are.
+// A failed Cloud Control lookup is an [*EvaluationError] that wraps the failure, as upstream's keeps it as the cause.
 // A stack's resources are listed once, every page, however many of the evaluators of the root stack and its nested stacks read them, and the region's exports read a page at a time, remembered.
 // AWS::URLSuffix is the domain of the CloudFormation endpoint the SDK resolves for the region.
 // Attributes are built from physical IDs for the eleven types upstream knows the ARN formats of, and otherwise read with Cloud Control's GetResource.
