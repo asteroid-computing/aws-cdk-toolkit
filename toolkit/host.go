@@ -40,11 +40,37 @@ func (h textHost) rewrite(s string) string {
 		s = ansiEscape.ReplaceAllString(s, "")
 	}
 	// Removing emojis and colour can leave whitespace at either end, and upstream's messages carry newlines at the ends for the CLI's layout.
-	return strings.TrimFunc(s, isJSSpace)
+	return trimWhitespace(s)
 }
 
 // ansiEscape is upstream's stripColor pattern, which matches ANSI escape sequences.
 var ansiEscape = regexp.MustCompile("[\u001b\u009b][[()#;?]*(?:[0-9]{1,4}(?:;[0-9]{0,4})*)?[0-9A-ORZcf-nqry=><]")
+
+// styleCode is upstream's trimWhitespace pattern, which matches ANSI style codes, such as colour, alone.
+var styleCode = regexp.MustCompile("\u001b\\[[0-9;]*m")
+
+// trimWhitespace trims whitespace at both ends of s, as JavaScript's String.prototype.trim does, also where it sits inside the style codes at either end, which it keeps, as upstream's trimWhitespace does: a coloured message that starts with a newline loses the newline.
+func trimWhitespace(s string) string {
+	// Even indices are text, and odd indices the style codes between them.
+	var parts []string
+	last := 0
+	for _, m := range styleCode.FindAllStringIndex(s, -1) {
+		parts = append(parts, s[last:m[0]], s[m[0]:m[1]])
+		last = m[1]
+	}
+	parts = append(parts, s[last:])
+	for i := 0; i < len(parts); i += 2 {
+		if parts[i] = strings.TrimLeftFunc(parts[i], isJSSpace); parts[i] != "" {
+			break
+		}
+	}
+	for i := len(parts) - 1; i >= 0; i -= 2 {
+		if parts[i] = strings.TrimRightFunc(parts[i], isJSSpace); parts[i] != "" {
+			break
+		}
+	}
+	return strings.Join(parts, "")
+}
 
 // stripEmojis removes the characters upstream's /\p{Emoji_Presentation}/gu matches.
 func stripEmojis(s string) string {
