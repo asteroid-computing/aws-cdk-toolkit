@@ -320,8 +320,8 @@ func (p *Provider) assumeRole(ctx context.Context, source aws.Config, base baseC
 	if err != nil {
 		return aws.Config{}, err
 	}
-	// The JavaScript SDK's default retries, as upstream's credential client gets.
-	client := sts.NewFromConfig(source, func(o *sts.Options) { o.Retryer = retry.NewStandard() })
+	// Upstream's credential client gets the JavaScript SDK's default retries: three attempts and its retry quota, as here, and its own backoff, whose base is 100 ms, or 500 ms after throttling, where the Go SDK's default backoff, kept here, starts at 50 ms, or 1 s.
+	client := sts.NewFromConfig(source, func(o *sts.Options) { o.Retryer = retry.NewStandard(jsQuota) })
 	creds := aws.NewCredentialsCache(assumeRoleProvider{client: client, input: input}, func(o *aws.CredentialsCacheOptions) {
 		o.ExpiryWindow = 5 * time.Second
 	})

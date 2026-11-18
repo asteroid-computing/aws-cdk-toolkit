@@ -106,12 +106,16 @@ const (
 // So is the x-amz-retry-after header, which moves the wait into the window from the backoff's delay to 5 s beyond it.
 // Two differences remain: the JavaScript SDK also reads a Retry-After header, which the Go SDK ignores, and the Go SDK backs a long-polling operation off when the quota is spent, which the JavaScript SDK does only with SMITHY_NEW_RETRIES_2026; no operation the toolkit calls is long-polling.
 func newRetryer(attempts int, backoff retry.BackoffDelayer) aws.Retryer {
-	return retry.NewStandard(func(o *retry.StandardOptions) {
+	return retry.NewStandard(jsQuota, func(o *retry.StandardOptions) {
 		o.MaxAttempts = attempts
 		o.Backoff = backoff
-		o.RetryCost = jsRetryCost
-		o.ThrottlingRetryCost = jsThrottlingRetryCost
 	})
+}
+
+// jsQuota gives a standard retryer the JavaScript SDK's retry quota, as [newRetryer] describes.
+func jsQuota(o *retry.StandardOptions) {
+	o.RetryCost = jsRetryCost
+	o.ThrottlingRetryCost = jsThrottlingRetryCost
 }
 
 // cappedBackoff is upstream's cappedExponentialBackoff.

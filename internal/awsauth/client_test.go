@@ -24,6 +24,7 @@ import (
 	"github.com/aws/smithy-go"
 	"github.com/aws/smithy-go/logging"
 	"github.com/aws/smithy-go/middleware"
+	smithyhttp "github.com/aws/smithy-go/transport/http"
 )
 
 // The backoff tests port upstream's sdk-retry tests.
@@ -65,7 +66,7 @@ func TestRetryQuota(t *testing.T) {
 	}{
 		{"throttling", &smithy.GenericAPIError{Code: "Throttling"}, 100},
 		{"a timeout", &smithy.GenericAPIError{Code: "RequestTimeout"}, 50},
-		{"a 5xx", errors.New("internal error"), 50},
+		{"a 5xx", &smithyhttp.ResponseError{Response: &smithyhttp.Response{Response: &http.Response{StatusCode: http.StatusServiceUnavailable}}, Err: errors.New("service unavailable")}, 50},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			r := newRetryer(7, cappedBackoff{base: time.Second, cap: 15 * time.Second})
