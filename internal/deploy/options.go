@@ -54,9 +54,11 @@ func NotificationARNs(arns []string, manage bool, stackARNs []string) ([]string,
 	return out, nil
 }
 
-var snsTopicARN = regexp.MustCompile(`(?i)^arn:aws[a-z-]*:sns:[a-z0-9-]+:[0-9]+:[a-z0-9_-]+$`)
+// snsTopicARN is upstream's validateSnsTopicArn as one pattern: the partition is aws or aws followed by hyphenated lowercase words, the region lowercase, the account digits, and only the topic's name case-insensitive.
+// The name's letters are spelled out in both cases, because Go's case folding, unlike JavaScript's, would also match the Kelvin sign and the long s.
+var snsTopicARN = regexp.MustCompile(`^arn:aws(-[a-z]+)*:sns:[a-z0-9-]+:[0-9]+:[A-Za-z0-9_-]+$`)
 
-// ValidateSNSTopicARN reports whether arn is an SNS topic's: upstream's validateSnsTopicArn, but in any partition, such as aws-cn or aws-us-gov, where upstream accepts only aws (G.5-D6).
+// ValidateSNSTopicARN reports whether arn is an SNS topic's in any partition, such as aws-cn or aws-us-gov, as upstream's validateSnsTopicArn does since toolkit-lib 1.43.0 (G.5-D6).
 // FIFO topics, whose names end in ".fifo", are rejected, as upstream rejects them.
 func ValidateSNSTopicARN(arn string) bool {
 	return snsTopicARN.MatchString(arn)
