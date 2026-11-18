@@ -336,27 +336,16 @@ func TestRollbackStackFixes(t *testing.T) {
 		}
 	})
 	run(t, "a forced rollback that skipped something is continued while it fails", func(t *testing.T, e *env) {
-		// The first forced pass skips Xyz, and Other fails in its place; the second skips Other.
+		// The first forced pass skips Xyz, whose last rollback failed, and Other, which the model fails only from now on, as a resource rolled back later can fail, fails in its place; the second skips Other and leaves Xyz alone.
 		e.givenBoop("UPDATE_FAILED", rollbackFailsTemplate)
 		if _, err := e.rollback(t, RollbackStackOptions{}); err == nil {
 			t.Fatal("first rollback succeeded, want it to fail")
 		}
-		template := func(body string) {
-			v, err := cfntemplate.ParseJSON([]byte(body))
-			if err != nil {
-				t.Fatal(err)
-			}
-			e.m.EditStack("boop", func(s *awsfake.FakeStack) { s.Template = v.(*cfntemplate.Object) })
+		v, err := cfntemplate.ParseJSON([]byte(`{"Resources": {"Xyz": {"Type": "Test::Resource::Type", "Properties": {"FailRollback": true}}, "Other": {"Type": "Test::Resource::Type", "Properties": {"FailRollback": true}}}}`))
+		if err != nil {
+			t.Fatal(err)
 		}
-		template(`{"Resources": {"Xyz": {"Type": "Test::Resource::Type", "Properties": {"FailRollback": true}}, "Other": {"Type": "Test::Resource::Type", "Properties": {"FailRollback": true}}}}`)
-		passes := 0
-		e.f.Handle("ContinueUpdateRollback", func(c awsfake.Call) awsfake.Response {
-			if passes++; passes == 2 {
-				// The model doesn't remember that Xyz was skipped, so it stops failing.
-				template(`{"Resources": {"Xyz": {"Type": "Test::Resource::Type"}, "Other": {"Type": "Test::Resource::Type", "Properties": {"FailRollback": true}}}}`)
-			}
-			return e.m.Serve(c)
-		})
+		e.m.EditStack("boop", func(s *awsfake.FakeStack) { s.Template = v.(*cfntemplate.Object) })
 		r, err := e.rollback(t, RollbackStackOptions{OrphanFailedResources: true})
 		wantRolledBack(t, r, err)
 		e.wantCalls(t, "ContinueUpdateRollback", 2)

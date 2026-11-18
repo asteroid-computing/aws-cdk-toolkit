@@ -82,6 +82,7 @@ type RolledBack struct {
 //   - success is the stack's final status, where upstream counts a rollback the monitor saw no failure of as a success, whatever status it ends in (G.7-D2);
 //   - the events are read from the local clock before the request, where upstream reads them from after it, losing the first (G.7-D3);
 //   - a forced pass that skipped nothing and still failed isn't followed by another, and the rollback fails with its error, where upstream sends the same request nine more times (G.7-D4, as revised);
+//     what it skipped is read from the events the monitor read, so a pass whose skip events it missed, because a read of them failed (CDK_TOOLKIT_E5500, CDK_TOOLKIT_W5500) or a nested stack's events weren't read yet, counts as one that skipped nothing, and the rollback stops though another pass might have finished it;
 //   - opts.OrphanLogicalIDs given for a stack that must be rolled back first are skipped in a continued rollback if the first ends UPDATE_ROLLBACK_FAILED, where upstream ignores them (G.7-D5);
 //   - a stack that doesn't exist is not rollbackable, where upstream fails (G.7-D6).
 func RollbackStack(ctx context.Context, opts RollbackStackOptions) (*RolledBack, error) {

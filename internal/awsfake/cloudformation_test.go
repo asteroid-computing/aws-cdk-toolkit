@@ -555,9 +555,16 @@ func TestRollbackExtensions(t *testing.T) {
 	})
 	skippedEvents := func(t *testing.T, cfn *cloudformation.Client) []string {
 		var out []string
-		for _, e := range stackEvents(t, cfn, &cloudformation.DescribeStackEventsInput{StackName: aws.String("S")}).StackEvents {
-			if aws.ToString(e.ResourceStatusReason) == "Resource skipped during UpdateRollback" {
-				out = append(out, aws.ToString(e.LogicalResourceId)+" "+string(e.ResourceStatus))
+		p := cloudformation.NewDescribeStackEventsPaginator(cfn, &cloudformation.DescribeStackEventsInput{StackName: aws.String("S")})
+		for p.HasMorePages() {
+			page, err := p.NextPage(t.Context())
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, e := range page.StackEvents {
+				if aws.ToString(e.ResourceStatusReason) == "Resource skipped during UpdateRollback" {
+					out = append(out, aws.ToString(e.LogicalResourceId)+" "+string(e.ResourceStatus))
+				}
 			}
 		}
 		return out
@@ -609,6 +616,29 @@ func TestRollbackExtensions(t *testing.T) {
 			wantStatus(t, cfn, "S", types.StackStatusUpdateRollbackFailed)
 			if got := skippedEvents(t, cfn); len(got) != 0 {
 				t.Errorf("skipped events = %v, want none", got)
+			}
+		})
+	})
+	t.Run("a resource skipped by one pass is left alone by the next", func(t *testing.T) {
+		run(t, func(t *testing.T, m *awsfake.CloudFormation, cfn *cloudformation.Client) {
+			createStack(t, cfn, "S", templateWithResource)
+			failedUpdate(t, cfn, `{"Resources":{"Res":{"Type":"Test::Fake::Resource","Properties":{"FailRollback":true}},"Other":{"Type":"Test::Fake::Resource","Properties":{"FailRollback":true}},"Bad":{"Type":"Test::Fake::Resource","Properties":{"Fail":true}}}}`)
+			if _, err := cfn.RollbackStack(t.Context(), &cloudformation.RollbackStackInput{StackName: aws.String("S")}); err != nil {
+				t.Fatal(err)
+			}
+			flush()
+			if _, err := cfn.ContinueUpdateRollback(t.Context(), &cloudformation.ContinueUpdateRollbackInput{StackName: aws.String("S"), ResourcesToSkip: []string{"Res"}}); err != nil {
+				t.Fatal(err)
+			}
+			flush()
+			wantStatus(t, cfn, "S", types.StackStatusUpdateRollbackFailed)
+			if _, err := cfn.ContinueUpdateRollback(t.Context(), &cloudformation.ContinueUpdateRollbackInput{StackName: aws.String("S"), ForceRollback: aws.Bool(true)}); err != nil {
+				t.Fatal(err)
+			}
+			flush()
+			wantStatus(t, cfn, "S", types.StackStatusUpdateRollbackComplete)
+			if got := skippedEvents(t, cfn); !slices.Equal(got, []string{"Other UPDATE_COMPLETE", "Res UPDATE_COMPLETE"}) {
+				t.Errorf("skipped events = %v, want Res's, then Other's", got)
 			}
 		})
 	})
