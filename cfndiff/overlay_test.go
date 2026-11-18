@@ -286,6 +286,8 @@ func TestWithSARTemplateURLLocation(t *testing.T) {
 		{"an encoded ARN in the path", `{"TemplateURL": "https://awsserverlessrepo-changesets-abc.s3.us-east-1.amazonaws.com/1234/arn%3Aaws%3Aserverlessrepo-versions-1.0.0/a.yaml?X-Amz-Date=1"}`, `{"TemplateURL":"https://awsserverlessrepo-changesets-abc.s3.us-east-1.amazonaws.com/1234/arn%3Aaws%3Aserverlessrepo-versions-1.0.0/","Tags":[]}`},
 		{"another host", `{"TemplateURL": "https://bucket.s3.amazonaws.com/app/a.yaml?X-Amz-Signature=a"}`, `{"TemplateURL":"https://bucket.s3.amazonaws.com/app/a.yaml?X-Amz-Signature=a","Tags":[]}`},
 		{"a relative URL", `{"TemplateURL": "awsserverlessrepo-changesets-abc/app/a.yaml"}`, `{"TemplateURL":"awsserverlessrepo-changesets-abc/app/a.yaml","Tags":[]}`},
+		{"a scheme-relative URL", `{"TemplateURL": "//awsserverlessrepo-changesets-abc/app/a.yaml?s"}`, `{"TemplateURL":"//awsserverlessrepo-changesets-abc/app/a.yaml?s","Tags":[]}`},
+		{"an empty path", `{"TemplateURL": "https://awsserverlessrepo-changesets-abc.s3.amazonaws.com?X-Amz-Signature=a"}`, `{"TemplateURL":"https://awsserverlessrepo-changesets-abc.s3.amazonaws.com/","Tags":[]}`},
 		{"a TemplateURL that isn't a string", `{"TemplateURL": {"Ref": "Url"}}`, `{"TemplateURL":{"Ref":"Url"},"Tags":[]}`},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
