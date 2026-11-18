@@ -86,6 +86,7 @@ func TestRemovedMetadataWithChangeSet(t *testing.T) {
 }
 
 // The overlay hides a Metadata change by clearing Different on the difference the template diff found, keeping its old and new values, as upstream's has since toolkit-lib 1.46.0 (J.3-D3); a null value is a value.
+// Unlike the rest of this file, these rows weren't run through upstream's code: their wants follow its overlay at the pinned commit, which sets isDifferent to false on the existing difference.
 func TestHiddenMetadata(t *testing.T) {
 	for _, tt := range []struct {
 		name, old, new, want string
