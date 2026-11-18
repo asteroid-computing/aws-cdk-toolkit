@@ -6,9 +6,11 @@
 package validation
 
 import (
+	"encoding/json/v2"
 	"errors"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -155,6 +157,70 @@ func TestAnnotationReport(t *testing.T) {
 	if strings.Join(got, "\n") != strings.Join(want, "\n") {
 		t.Errorf("violations =\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
 	}
+}
+
+// The tests below are upstream's cloud-assembly-api loading.test.ts, "stack traces".
+func TestAnnotationReportStackTraces(t *testing.T) {
+	traces := func(a *cloudassembly.Assembly) [][]string {
+		var out [][]string
+		for _, v := range annotationReport(a.Stacks()).Violations {
+			for _, c := range v.ViolatingConstructs {
+				out = append(out, c.StackTraces)
+			}
+		}
+		return out
+	}
+	t.Run("renders the recorded trace as JustMyCode", func(t *testing.T) {
+		// A trace as the constructs library records it: the user's own frame below the library frames that led to it.
+		a := writeAssembly(t, `{"/Stack1/Bucket": [{"type": "aws:cdk:warning", "data": "meh", "trace": [
+			"new Bucket (/home/dev/app/node_modules/aws-cdk-lib/aws-s3/lib/bucket.js:1:2)",
+			"new Bucket2 (/home/dev/app/node_modules/aws-cdk-lib/core/lib/prop-injectable.js:1:726)",
+			"new MyStack (/home/dev/app/lib/my-stack.ts:12:5)"
+		]}]}`, "")
+		want := [][]string{{"    ...new Bucket2 in aws-cdk-lib...\n    at new MyStack (/home/dev/app/lib/my-stack.ts:12:5)"}}
+		if got := traces(a); !reflect.DeepEqual(got, want) {
+			t.Errorf("stack traces = %q, want %q", got, want)
+		}
+	})
+	t.Run("is empty when the annotation carries no trace", func(t *testing.T) {
+		a := writeAssembly(t, `{"/Stack1/Bucket": [{"type": "aws:cdk:warning", "data": "meh"}]}`, "")
+		got := traces(a)
+		if len(got) != 1 || got[0] == nil || len(got[0]) != 0 {
+			t.Errorf("stack traces = %#v, want one empty list", got)
+		}
+		// The payload carries the empty list, as upstream's does.
+		b, err := json.Marshal(annotationReport(a.Stacks()).Violations[0].ViolatingConstructs[0])
+		if err != nil || !strings.Contains(string(b), `"stackTraces":[]`) {
+			t.Errorf("construct = %s, %v, want an empty stackTraces", b, err)
+		}
+	})
+	t.Run("an empty recorded trace is rendered, as upstream's is", func(t *testing.T) {
+		a := writeAssembly(t, `{"/Stack1/Bucket": [{"type": "aws:cdk:warning", "data": "meh", "trace": []}]}`, "")
+		want := [][]string{{"    (no user code in 10 frames, use --stack-trace-limit to capture more)"}}
+		if got := traces(a); !reflect.DeepEqual(got, want) {
+			t.Errorf("stack traces = %q, want %q", got, want)
+		}
+	})
+	t.Run("each grouped construct keeps its own trace", func(t *testing.T) {
+		a := writeAssembly(t, `{
+			"/Stack1/A": [{"type": "aws:cdk:warning", "data": "same message", "trace": ["new MyStack (/home/dev/app/lib/a.ts:1:1)"]}],
+			"/Stack1/B": [{"type": "aws:cdk:warning", "data": "same message", "trace": ["new MyStack (/home/dev/app/lib/b.ts:2:2)"]}]
+		}`, "")
+		want := [][]string{{"    at new MyStack (/home/dev/app/lib/a.ts:1:1)"}, {"    at new MyStack (/home/dev/app/lib/b.ts:2:2)"}}
+		if got := traces(a); !reflect.DeepEqual(got, want) {
+			t.Errorf("stack traces = %q, want %q", got, want)
+		}
+	})
+	t.Run("gives the report its source locations", func(t *testing.T) {
+		a := writeAssembly(t, `{"/Stack1/Bucket": [{"type": "aws:cdk:error", "data": "broken", "trace": [
+			"new Bucket (/home/dev/app/node_modules/aws-cdk-lib/aws-s3/lib/bucket.js:1:2)",
+			"new MyStack (/home/dev/app/lib/my-stack.ts:12:5)"
+		]}]}`, "")
+		want := "/home/dev/app/lib/my-stack.ts:12:5\nERROR broken (Construct Annotations)\n   Stack1/Bucket\n   Rule Annotation::error-annotation"
+		if got := strings.Join(Format([]cloudassembly.PluginReport{annotationReport(a.Stacks())}), "\n\n"); got != want {
+			t.Errorf("text =\n%s\nwant\n%s", got, want)
+		}
+	})
 }
 
 func TestReport(t *testing.T) {
