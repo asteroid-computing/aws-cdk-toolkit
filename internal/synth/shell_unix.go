@@ -26,11 +26,12 @@ func shellCommand(ctx context.Context, commandLine string, _ map[string]string) 
 }
 
 // killGroup kills the process group pgid with SIGKILL, and again until the group is empty (G.10).
-// One kill can miss a process that a member is forking as the signal goes out: the child survives, and holds the app's output open until it exits.
-// The kill repeats until it fails: with ESRCH once Wait, running alongside, has reaped the leader and every other member has been reaped by its parent or init, or with EPERM if a member can't be signalled, which repeating won't change.
+// One kill can miss a process that a member is forking as the signal goes out, as it does on macOS: the child survives, and holds the app's output open until it exits.
+// The kill repeats until it fails: with ESRCH once the group has no processes left, Wait, running alongside, having reaped the leader, or with EPERM if a member can't be signalled, which repeating won't change.
 // Each round kills what the forks in flight during the one before created; a fork takes well under a millisecond, so the rounds start 1ms apart, and the gap doubles to at most 50ms while the group takes longer to drain.
-// After a second the loop gives up: what is left then is not a fork in flight but a process SIGKILL can't end yet, such as one in uninterruptible sleep, which another signal won't help, and the command's WaitDelay bounds the wait for its output.
-// A process group's ID isn't reused while the group has members, zombies included, so every kill before ESRCH reaches this group.
+// After a second the loop gives up: what is left then is not a fork in flight but a process SIGKILL can't end yet, such as one in uninterruptible sleep or a zombie its parent hasn't reaped, which another signal won't help, and the command's WaitDelay bounds the wait for its output.
+// Wait returns only once the cancellation has, so the loop delays it, and the start of WaitDelay, by up to that second.
+// A process group's ID isn't reused while the group exists, so every kill before ESRCH reaches this group.
 // It returns the first kill's error, as a single kill would.
 // It is a copy of internal/assets' killGroup: neither package imports the other, and sharing it would take a package of its own for one function, as the Windows Cancel functions are copies too.
 func killGroup(pgid int) error {
