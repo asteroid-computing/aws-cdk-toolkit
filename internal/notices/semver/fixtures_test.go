@@ -15,6 +15,7 @@ import (
 
 // The tables below are node-semver's range fixtures, ported from its test/fixtures/range-include.js, range-exclude.js and range-parse.js at the tag v7.8.6, in their order and with their section comments.
 // The rows that run in loose mode, which this package doesn't port, are left out, and so is one whose version isn't a string; each is a comment where it was.
+// After them come the range checks of the same tag's test/integration/comparator-normalization.js, long-identifiers.js and whitespace.js, which say what they leave out.
 
 // Number.MAX_SAFE_INTEGER, and one either side of it, as range-parse.js writes them into ranges.
 const (
@@ -827,10 +828,138 @@ func TestRangeParse(t *testing.T) {
 				continue
 			}
 			// The canonical form parses to itself, as node-semver's test also checks.
-			if again, _ := canonicalRange(want, includePrerelease); again != got {
-				t.Errorf("canonicalRange(%q, %v) = %q, want %q", want, includePrerelease, again, got)
+			if again, ok := canonicalRange(want, includePrerelease); !ok || again != got {
+				t.Errorf("canonicalRange(%q, %v) = %q, %v; want %q", want, includePrerelease, again, ok, got)
 			}
 		}
+	}
+}
+
+// The tests below port the satisfies and Range checks of node-semver 7.8.6's test/integration/comparator-normalization.js, long-identifiers.js and whitespace.js, in both of the modes this package has.
+// Left out are their loose rows, U+FEFF, the checks of functions this package doesn't port (valid, minVersion, minSatisfying, maxSatisfying, error messages and a range's raw text), and whitespace.js's inputs of 500,000 characters, which time the regular expressions rather than test what they match.
+
+// checkRange checks rng as node-semver's integration tests do: its canonical form is want, and of versions it allows exactly those in matching.
+func checkRange(t *testing.T, rng string, includePrerelease bool, want string, versions, matching []string) {
+	t.Helper()
+	if got, ok := canonicalRange(rng, includePrerelease); !ok || got != want {
+		t.Errorf("canonicalRange(%q, %v) = %q, %v; want %q", rng, includePrerelease, got, ok, want)
+	}
+	for _, v := range versions {
+		if got, want := Satisfies(v, rng, includePrerelease), slices.Contains(matching, v); got != want {
+			t.Errorf("Satisfies(%q, %q, %v) = %v, want %v", v, rng, includePrerelease, got, want)
+		}
+	}
+}
+
+// checkInvalid checks that rng doesn't parse and that none of versions satisfies it.
+func checkInvalid(t *testing.T, rng string, includePrerelease bool, versions []string) {
+	t.Helper()
+	if got, ok := canonicalRange(rng, includePrerelease); ok {
+		t.Errorf("canonicalRange(%q, %v) = %q, want an invalid range", rng, includePrerelease, got)
+	}
+	for _, v := range versions {
+		if Satisfies(v, rng, includePrerelease) {
+			t.Errorf("Satisfies(%q, %q, %v) = true, want false", v, rng, includePrerelease)
+		}
+	}
+}
+
+// comparator-normalization.js: "equality after releases and prereleases".
+func TestComparatorNormalizationEquality(t *testing.T) {
+	for _, name := range []string{"", "dev", "v", "vv", "1.dev", "dev.1", "beta.1", "preview"} {
+		for _, build := range []string{"", "+build", "+build.1"} {
+			for _, ws := range []string{" ", "  ", "\t", "\n", " "} { // and U+FEFF, which this package doesn't read as white space
+				for _, includePrerelease := range []bool{false, true} {
+					version, other := "1.2.3", "1.2.3-dev"
+					if name != "" {
+						version, other = "1.2.3-"+name, "1.2.3"
+					}
+					rng := version + build + ws + "=" + ws + version
+					checkRange(t, rng, includePrerelease, version, []string{"1.2.2", version, other, "1.2.4"}, []string{version})
+				}
+			}
+		}
+	}
+}
+
+// comparator-normalization.js: "release comparator sets retain bounds and membership", without options.
+func TestComparatorNormalizationReleaseSets(t *testing.T) {
+	versions := []string{"0.0.0", "0.2.3", "0.2.4", "0.3.0", "1.0.0", "1.2.2", "1.2.3-dev", "1.2.3", "1.2.4", "1.3.0", "1.5.0", "2.0.0"}
+	for _, c := range []struct {
+		rng, want string
+		matching  []string
+	}{
+		{">=\t1.2.3 <\n2.0.0", ">=1.2.3 <2.0.0", []string{"1.2.3", "1.2.4", "1.3.0", "1.5.0"}},
+		{">= 1.2 < 2", ">=1.2.0 <2.0.0-0", []string{"1.2.2", "1.2.3", "1.2.4", "1.3.0", "1.5.0"}},
+		{"~ 1.2 >= 1.2.3", ">=1.2.0 <1.3.0-0 >=1.2.3", []string{"1.2.3", "1.2.4"}},
+		{"^ 0.2.3 < 0.3.0", ">=0.2.3 <0.3.0-0 <0.3.0", []string{"0.2.3", "0.2.4"}},
+		{"<= 0.x", "<1.0.0-0", []string{"0.0.0", "0.2.3", "0.2.4", "0.3.0"}},
+		{"> *", "<0.0.0-0", nil},
+		{">= 2 < 1", ">=2.0.0 <1.0.0-0", nil},
+		{">= 1.x <= 2.X", ">=1.0.0 <3.0.0-0", []string{"1.0.0", "1.2.2", "1.2.3", "1.2.4", "1.3.0", "1.5.0", "2.0.0"}},
+		{"1.2.3+build - 2.0.0+build", ">=1.2.3 <=2.0.0", []string{"1.2.3", "1.2.4", "1.3.0", "1.5.0", "2.0.0"}},
+	} {
+		checkRange(t, c.rng, false, c.want, versions, c.matching)
+	}
+}
+
+// comparator-normalization.js: "malformed comparator boundaries stay invalid".
+func TestComparatorNormalizationMalformed(t *testing.T) {
+	versions := []string{"0.0.0", "1.2.3-dev", "1.2.3", "1.5.0", "2.0.0"}
+	for _, rng := range []string{"1.2.3-dev= 1", "1.2.3-v= x", "1.2.3-1.dev= 2.0.0", "1.2.3-dev+build= 1", "1.2.3= 1", "1.2.3-beta.1= 1"} {
+		for _, includePrerelease := range []bool{false, true} {
+			checkInvalid(t, rng, includePrerelease, versions)
+		}
+	}
+}
+
+// long-identifiers.js: "long numeric-prefix prereleases from #580 and #583".
+func TestLongNumericPrefixPrereleases(t *testing.T) {
+	const longID = "928490632884417731e7af463c92b034d6a78268fc993bcb88a57944"
+	versions := []string{"0.0.0-" + longID, "1.1.1-" + longID, maxSafe + "." + maxSafe + "." + maxSafe + "-" + longID}
+	for _, n := range []int{15, 16, 17, 18, 256 - len("1.2.3-a")} { // MAX_SAFE_COMPONENT_LENGTH - 1, it, it + 1, 18 and MAX_LENGTH - "1.2.3-a".length
+		versions = append(versions, "1.2.3-"+strings.Repeat("9", n)+"a")
+	}
+	for _, includePrerelease := range []bool{false, true} {
+		for _, v := range versions {
+			others := []string{"0.0.0-0", v, "1.2.4"}
+			checkRange(t, "= \t "+v, includePrerelease, v, others, []string{v})
+			checkRange(t, ">= \t "+v+" <= \n "+v, includePrerelease, ">="+v+" <="+v, others, []string{v})
+			checkRange(t, v+" - "+v, includePrerelease, ">="+v+" <="+v, others, []string{v})
+		}
+	}
+}
+
+// long-identifiers.js: "build metadata respects version and range length limits"; every identifier there gives a valid range.
+func TestLongBuildMetadata(t *testing.T) {
+	const longID = "928490632884417731e7af463c92b034d6a78268fc993bcb88a57944"
+	for _, id := range []string{longID, strings.Repeat("9", 17), strings.Repeat("9", 250), strings.Repeat("9", 251)} { // MAX_SAFE_COMPONENT_LENGTH + 1, MAX_SAFE_BUILD_LENGTH and it + 1 nines
+		for _, includePrerelease := range []bool{false, true} {
+			v := "1.2.3+" + id
+			others := []string{"0.0.0-0", "1.2.3", "1.2.4"}
+			checkRange(t, "= "+v, includePrerelease, "1.2.3", others, []string{"1.2.3"})
+			checkRange(t, ">= "+v+" <= "+v, includePrerelease, ">=1.2.3 <=1.2.3", others, []string{"1.2.3"})
+		}
+	}
+}
+
+// long-identifiers.js: "invalid version limits remain enforced".
+func TestInvalidVersionLimits(t *testing.T) {
+	for _, v := range []string{"1.2.3-" + strings.Repeat("9", 256-len("1.2.3-")) + "a", maxSafePlus1 + ".1.1", "1." + maxSafePlus1 + ".1", "1.1." + maxSafePlus1} {
+		for _, includePrerelease := range []bool{false, true} {
+			checkInvalid(t, "= "+v, includePrerelease, []string{"1.2.3"})
+		}
+	}
+}
+
+// whitespace.js, without its inputs of 500,000 characters.
+func TestWhitespace(t *testing.T) {
+	// From "range with whitespace".
+	checkInvalid(t, "> invalid", false, []string{"1.2.3"})
+	// From "semver version": 125 spaces either side of a version keep it within the length limit.
+	ws := strings.Repeat(" ", 125)
+	if !Satisfies(ws+"1.2.3"+ws, "1.2.3", false) {
+		t.Errorf("Satisfies(%q, %q, false) = false, want true", ws+"1.2.3"+ws, "1.2.3")
 	}
 }
 
