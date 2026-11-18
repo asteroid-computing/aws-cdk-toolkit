@@ -59,7 +59,8 @@ type HiddenProperty struct {
 
 // PropertiesHiddenByChangeSet returns the property differences between the deployed template, current, and the new one that [FullDiff] with changeSet would hide: upstream's propertiesHiddenByChangeSet.
 // They are in the order of the changed resources, then of each one's changed properties, both JavaScript's key order; it returns nil when there are none.
-// A nil template is an empty one, and a nil change set one with no changes.
+// A nil template is an empty one; a nil change set hides nothing, as [FullDiff] without one overlays nothing, so it returns nil (upstream's change set is required).
+// A change set with no changes is not nil: it hides every difference resolved at deploy time.
 //
 // The overlay hides a property difference when the change set doesn't name the property and either value holds something resolved at deploy time (a Ref, an Fn:: function or a "{{resolve:" dynamic reference), since such a textual difference may resolve to what is already deployed.
 // That relies on the change set listing every change, and a change set described with IncludePropertyValues doesn't always: CloudFormation can leave out, without a warning, a change to a string holding JSON that only gains a key, reorders its keys or changes its white space (aws-cdk-cli#2036).
@@ -69,7 +70,7 @@ type HiddenProperty struct {
 // A resource the change set leaves as the template diff found it, because its type changed or is a SAM type, has no hidden properties, and nor does an added or removed resource, whose properties the diff doesn't compare.
 func PropertiesHiddenByChangeSet(current, new *Object, changeSet *cloudformation.DescribeChangeSetOutput) []HiddenProperty {
 	if changeSet == nil {
-		changeSet = &cloudformation.DescribeChangeSetOutput{}
+		return nil
 	}
 	o := newOverlay(changeSet)
 	var hidden []HiddenProperty

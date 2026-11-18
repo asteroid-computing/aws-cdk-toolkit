@@ -595,7 +595,7 @@ func TestTypes(t *testing.T) {
 }
 
 // PropertiesHiddenByChangeSet returns exactly the changed properties FullDiff with the change set hides, in the changed resources' order, then their properties', and changes neither template.
-// An added resource, a SAM resource and one whose type changed have none, since the overlay doesn't read their properties; a nil change set is one with no changes.
+// An added resource, a removed one, a SAM resource and one whose type changed have none, since the overlay doesn't read their properties; a nil change set hides nothing, as FullDiff without one overlays nothing, where an empty one hides every difference resolved at deploy time.
 func TestPropertiesHiddenByChangeSet(t *testing.T) {
 	tmpl := func(value, swapType string) *Object {
 		return template(t, `{"Resources": {`+
@@ -606,9 +606,12 @@ func TestPropertiesHiddenByChangeSet(t *testing.T) {
 			`}}`)
 	}
 	current, newTmpl := tmpl(`{"Fn::Sub": "${AWS::StackName}-1"}`, "AWS::SSM::Parameter"), tmpl(`{"Fn::Sub": "${AWS::StackName}-2"}`, "AWS::SNS::Topic")
-	added := template(t, `{"Resources": {"New": {"Type": "AWS::SSM::Parameter", "Properties": {"Value": {"Ref": "P"}}}}}`)
-	if got := PropertiesHiddenByChangeSet(&Object{}, added, nil); got != nil {
+	one := template(t, `{"Resources": {"New": {"Type": "AWS::SSM::Parameter", "Properties": {"Value": {"Ref": "P"}}}}}`)
+	if got := PropertiesHiddenByChangeSet(&Object{}, one, changeSetOf()); got != nil {
 		t.Errorf("an added resource = %v, want none", got)
+	}
+	if got := PropertiesHiddenByChangeSet(one, &Object{}, changeSetOf()); got != nil {
+		t.Errorf("a removed resource = %v, want none", got)
 	}
 	before, after := format(t, current), format(t, newTmpl)
 	nameChange := changeSetOf(resourceChange(types.ResourceChange{
@@ -622,7 +625,8 @@ func TestPropertiesHiddenByChangeSet(t *testing.T) {
 		cs   *cloudformation.DescribeChangeSetOutput
 		want []HiddenProperty
 	}{
-		{"a nil change set", nil, []HiddenProperty{{"B", "Value"}, {"B", "Name"}, {"A", "Value"}}},
+		{"a nil change set", nil, nil},
+		{"an empty change set", changeSetOf(), []HiddenProperty{{"B", "Value"}, {"B", "Name"}, {"A", "Value"}}},
 		{"a change set naming one", nameChange, []HiddenProperty{{"B", "Value"}, {"A", "Value"}}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
@@ -630,12 +634,8 @@ func TestPropertiesHiddenByChangeSet(t *testing.T) {
 			if !slices.Equal(got, tt.want) {
 				t.Errorf("PropertiesHiddenByChangeSet = %v, want %v", got, tt.want)
 			}
-			cs := tt.cs
-			if cs == nil {
-				cs = changeSetOf()
-			}
 			// What FullDiff hides is what differs without the change set and doesn't with it.
-			overlaid := FullDiff(current, newTmpl, Options{ChangeSet: cs})
+			overlaid := FullDiff(current, newTmpl, Options{ChangeSet: tt.cs})
 			var hidden []HiddenProperty
 			for id, r := range FullDiff(current, newTmpl, Options{}).Resources.Changes() {
 				for name := range r.Properties.Changes() {
