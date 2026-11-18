@@ -41,7 +41,7 @@
 // They are sent with the host's Notify, whose error fails the action, where upstream doesn't wait for them.
 // An executable's command line and each line of its output are sent too, where upstream discards them, and a failure carries its standard error (Epic H's EH-2); so are the command lines of docker build, tag and push and each line of their output, where upstream writes the output to the process's streams, and a container image's executable's command line and each line of its standard error (H.3-D5), while docker login and docker inspect send nothing, as upstream ignores them.
 //
-// Every S3 and ECR call and command takes ctx; a zip that fails or is cancelled removes its temporary file, a cancelled command's process group is killed, docker build's included, and a failed multipart upload is aborted under context.WithoutCancel, as cleanup (G.10).
+// Every S3 and ECR call and command takes ctx; a zip that fails or is cancelled removes its temporary file, a cancelled command's process group is killed, docker build's included, and killed again until it is empty, so that a process forked as the first kill goes out doesn't escape it, and a failed multipart upload is aborted under context.WithoutCancel, as cleanup (G.10).
 // A cancelled build leaves no local tag, as docker writes it only when the build finishes, and ECR writes a tag only when a push's manifest is put (both inferred, not run against a real daemon or registry).
 // No upload starts anything the next run can't see: an object exists only once a PutObject or CompleteMultipartUpload completes, and the existence check finds one whose outcome cancellation hid.
 //
