@@ -9,8 +9,17 @@
 // This package ports the parts of node-semver those two calls reach, in its strict grammar: the comparators, x-ranges, tilde and caret ranges, hyphen ranges and "||", and the rule that a prerelease version satisfies a range only when one of its comparators names a prerelease of the same version, unless includePrerelease is set.
 // node-semver's loose mode is not ported, because the filter never asks for it.
 //
-// The regular expressions are node-semver's, from its re.js, and the range rewriting follows its classes/range.js step by step, so that each range desugars to the comparators node-semver's does.
-// Two differences remain: Go's \s matches only ASCII white space, where JavaScript's also matches the other Unicode spaces, and lengths are counted in bytes rather than UTF-16 code units; neither matters for the ASCII ranges and versions notices use.
+// The regular expressions are node-semver's, from its re.js, in the safeRe form node-semver matches with, which allows one white-space character where re.js allows any number.
+// The range rewriting follows its classes/range.js step by step, so that each range desugars to the comparators node-semver's does; the tests hold it to node-semver 7.8.6's range fixtures.
+//
+// These differences remain; none matters for the ASCII ranges and versions notices use:
+//   - White space: a range is split into words, and a version trimmed, with strings.Fields and strings.TrimSpace, which follow unicode.IsSpace, so the regular expressions only ever see ASCII spaces.
+//     node-semver uses JavaScript's \s and trim, which agree with unicode.IsSpace except on two characters: U+FEFF, which JavaScript treats as white space and Go doesn't, so that a range such as "<\uFEFF2.0.0" is invalid here, and U+0085, which Go treats as white space and JavaScript doesn't.
+//   - Lengths are counted in bytes rather than UTF-16 code units.
+//   - safeRe also bounds a run of digits to 256 and of identifier characters to 250, which these regular expressions don't.
+//     No version within node-semver's 256-character limit reaches either bound, but a range can: "~*." followed by a number of more than 257 digits is any version here and invalid in node-semver.
+//   - node-semver's Range simplifies the comparators it parses: it drops repeated comparators, null-set alternatives among others, and "any version" among other comparators, and reduces a range with an "any version" alternative among others to that alternative.
+//     Only the last changes what matches, and only without includePrerelease: node-semver's "1.2.3-pre || *" is "*", which allows no prerelease, where here 1.2.3-pre satisfies the first alternative.
 //
 // node-semver is copyright Isaac Z. Schlueter and Contributors, under the ISC licence, which is in the LICENSE file beside this one.
 package semver
@@ -49,19 +58,22 @@ const (
 	loneCaret                 = `(?:\^)`
 )
 
+// The regular expressions node-semver matches with, its safeRe, which bounds white space to one character: \s* becomes \s{0,1}, written \s? here, and \s+ becomes \s{1,1}, written \s.
+// The bound matters once build metadata is stripped, which can leave two spaces where node-semver then removes only one.
 var (
 	reFull           = regexp.MustCompile(`^` + fullPlain + `$`)
-	reComparator     = regexp.MustCompile(`^` + gtlt + `\s*(` + fullPlain + `)$|^$`)
-	reComparatorTrim = regexp.MustCompile(`(\s*)` + gtlt + `\s*(` + loosePlain + `|` + xRangePlain + `)`)
-	reHyphenRange    = regexp.MustCompile(`^\s*(` + xRangePlain + `)\s+-\s+(` + xRangePlain + `)\s*$`)
+	reBuild          = regexp.MustCompile(build) // node-semver's BUILDSTRIPRE, which isn't bounded
+	reComparator     = regexp.MustCompile(`^` + gtlt + `\s?(` + fullPlain + `)$|^$`)
+	reComparatorTrim = regexp.MustCompile(`(\s?)` + gtlt + `\s?(` + loosePlain + `|` + xRangePlain + `)`)
+	reHyphenRange    = regexp.MustCompile(`^\s?(` + xRangePlain + `)\s-\s(` + xRangePlain + `)\s?$`)
 	reTilde          = regexp.MustCompile(`^` + loneTilde + xRangePlain + `$`)
-	reTildeTrim      = regexp.MustCompile(`(\s*)` + loneTilde + `\s+`)
+	reTildeTrim      = regexp.MustCompile(`(\s?)` + loneTilde + `\s`)
 	reCaret          = regexp.MustCompile(`^` + loneCaret + xRangePlain + `$`)
-	reCaretTrim      = regexp.MustCompile(`(\s*)` + loneCaret + `\s+`)
-	reXRange         = regexp.MustCompile(`^` + gtlt + `\s*` + xRangePlain + `$`)
-	reStar           = regexp.MustCompile(`(<|>)?=?\s*\*`)
-	reGTE0           = regexp.MustCompile(`^\s*>=\s*0\.0\.0\s*$`)
-	reGTE0Pre        = regexp.MustCompile(`^\s*>=\s*0\.0\.0-0\s*$`)
+	reCaretTrim      = regexp.MustCompile(`(\s?)` + loneCaret + `\s`)
+	reXRange         = regexp.MustCompile(`^` + gtlt + `\s?` + xRangePlain + `$`)
+	reStar           = regexp.MustCompile(`(<|>)?=?\s?\*`)
+	reGTE0           = regexp.MustCompile(`^\s?>=\s?0\.0\.0\s?$`)
+	reGTE0Pre        = regexp.MustCompile(`^\s?>=\s?0\.0\.0-0\s?$`)
 	reCoerce         = regexp.MustCompile(`(^|[^\d])(\d{1,16})(?:\.(\d{1,16}))?(?:\.(\d{1,16}))?(?:$|[^\d])`)
 	reSpaces         = regexp.MustCompile(`\s+`)
 )
@@ -272,8 +284,10 @@ func parseRange(rng string, includePrerelease bool) ([][]comparator, bool) {
 	return set, true
 }
 
-// parseComparators parses one alternative of a range, as node-semver's Range.parseRange does: it rewrites hyphen ranges, removes the white space after operators, tildes and carets, desugars each part into plain comparators, and parses them.
+// parseComparators parses one alternative of a range, as node-semver's Range.parseRange does: it strips build metadata, rewrites hyphen ranges, removes the white space after operators, tildes and carets, desugars each part into plain comparators, and parses them.
+// node-semver strips build metadata from each part again, which finds none left.
 func parseComparators(r string, includePrerelease bool) ([]comparator, bool) {
+	r = reBuild.ReplaceAllString(r, "")
 	if m := reHyphenRange.FindStringSubmatch(r); m != nil {
 		r = hyphenReplace(m, includePrerelease)
 	}
@@ -283,7 +297,7 @@ func parseComparators(r string, includePrerelease bool) ([]comparator, bool) {
 	var parts []string
 	for _, p := range strings.Split(r, " ") {
 		p = each(p, func(s string) string { return replaceCaret(s, includePrerelease) })
-		p = each(p, replaceTilde)
+		p = each(p, func(s string) string { return replaceTilde(s, includePrerelease) })
 		p = each(p, func(s string) string { return replaceXRange(s, includePrerelease) })
 		parts = append(parts, replaceStars(p))
 	}
@@ -390,29 +404,35 @@ func replaceCaret(s string, includePrerelease bool) string {
 		}
 		return lower + " <" + inc(M) + ".0.0-0"
 	}
+	// A full version is its own lower bound, without "-0", so that "^0.2.3" allows no prerelease of 0.2.3.
 	switch {
 	case M == "0" && mi == "0":
-		return ">=" + M + "." + mi + "." + p + z + " <" + M + "." + mi + "." + inc(p) + "-0"
+		return ">=" + M + "." + mi + "." + p + " <" + M + "." + mi + "." + inc(p) + "-0"
 	case M == "0":
-		return ">=" + M + "." + mi + "." + p + z + " <" + M + "." + inc(mi) + ".0-0"
+		return ">=" + M + "." + mi + "." + p + " <" + M + "." + inc(mi) + ".0-0"
 	}
 	return ">=" + M + "." + mi + "." + p + " <" + inc(M) + ".0.0-0"
 }
 
 // replaceTilde desugars a tilde range, as node-semver's replaceTilde does: "~1.2.3" allows patch-level changes.
-func replaceTilde(s string) string {
+// With includePrerelease, a partial version's lower bound is its "-0" prerelease, so that "~1.2" allows what "1.2.x" does.
+func replaceTilde(s string, includePrerelease bool) string {
 	m := reTilde.FindStringSubmatch(s)
 	if m == nil {
 		return s
 	}
 	M, mi, p, pr := m[1], m[2], m[3], m[4]
+	z := ""
+	if includePrerelease {
+		z = "-0"
+	}
 	switch {
 	case isX(M):
 		return ""
 	case isX(mi):
-		return ">=" + M + ".0.0 <" + inc(M) + ".0.0-0"
+		return ">=" + M + ".0.0" + z + " <" + inc(M) + ".0.0-0"
 	case isX(p):
-		return ">=" + M + "." + mi + ".0 <" + M + "." + inc(mi) + ".0-0"
+		return ">=" + M + "." + mi + ".0" + z + " <" + M + "." + inc(mi) + ".0-0"
 	case pr != "":
 		return ">=" + M + "." + mi + "." + p + "-" + pr + " <" + M + "." + inc(mi) + ".0-0"
 	}
@@ -427,6 +447,10 @@ func replaceXRange(s string, includePrerelease bool) string {
 		return s
 	}
 	op, M, mi, p := m[1], m[2], m[3], m[4]
+	if (isX(M) && !isX(mi)) || (isX(mi) && p != "" && !isX(p)) {
+		// A number after an x, as in "1.x.5" or "x.1", is left as it is, which no comparator accepts.
+		return s
+	}
 	xM := isX(M)
 	xm := xM || isX(mi)
 	xp := xm || isX(p)
