@@ -491,7 +491,8 @@ func findNestedStack(logicalID string, nested map[string]cfnstack.NestedStack, t
 func (e *evaluator) formatResourceAttribute(ctx context.Context, r types.StackResourceSummary, attribute string, hasAttribute bool) (any, error) {
 	physicalID := aws.ToString(r.PhysicalResourceId)
 	if !hasAttribute || attribute == "" {
-		if physicalID == "" {
+		// Only a resource without a physical ID has none: an empty one is a value, as upstream's isDefined has it.
+		if r.PhysicalResourceId == nil {
 			return nil, nil
 		}
 		return physicalID, nil

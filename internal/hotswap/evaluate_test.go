@@ -445,6 +445,12 @@ func TestEvaluateRules(t *testing.T) {
 		wantValue(t, ev, `{"Ref": "ZeroDefault"}`, `0`)
 		wantEvaluationError(t, ev, `{"Ref": "Missing"}`, "Parameter or resource 'Missing' could not be found for evaluation")
 	})
+	runEval(t, "a Ref of a resource with an empty physical ID is that ID, and of one without a physical ID fails", func(t *testing.T, e *evalEnv) {
+		e.resources(summary("Empty", "AWS::SQS::Queue", ""), types.StackResourceSummary{LogicalResourceId: aws.String("None"), ResourceType: aws.String("AWS::SQS::Queue"), ResourceStatus: types.ResourceStatusCreateInProgress})
+		ev := e.evaluatorOf(t, `{}`, nil)
+		wantValue(t, ev, `{"Ref": "Empty"}`, `""`)
+		wantEvaluationError(t, ev, `{"Ref": "None"}`, "Parameter or resource 'None' could not be found for evaluation")
+	})
 	runEval(t, "a nested stack's parameter that evaluates to null hides neither a pseudo parameter nor a default", func(t *testing.T, e *evalEnv) {
 		ev := e.evaluatorOf(t, `{}`, nil)
 		nested, err := ev.nestedEvaluator(t.Context(), "nested", tplOf(t, `{"Parameters": {"P": {"Default": "d"}}}`), expr(t, `{"P": null, "AWS::Region": null}`))
