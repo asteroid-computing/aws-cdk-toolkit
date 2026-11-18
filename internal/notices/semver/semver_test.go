@@ -160,12 +160,14 @@ var includes = []rangeCase{
 	{">1.2.3-alpha.3", "3.4.5-alpha.9", true},
 	{">1.0.0-alpha", "1.0.0-inf", false}, // "inf" is a word, though Go's ParseFloat reads it
 	{"2.X", "2.1.3", false},
-	// Differences from node-semver that the package documentation describes.
-	{"1.2.3-pre || *", "1.2.3-pre", false},             // node-semver reduces the range to "*", which allows no prerelease
+	// A difference from node-semver that the package documentation describes.
 	{"~*." + strings.Repeat("1", 300), "1.2.3", false}, // node-semver's bounded regular expressions make the range invalid
 }
 
 var excludes = []rangeCase{
+	// A range with an alternative that allows any version is "*", which allows no prerelease.
+	{"1.2.3-pre || *", "1.2.3-pre", false},
+	{"1.2.3-pre || * *", "1.2.3-pre", false},
 	{"1.0.0 - 2.0.0", "2.2.3", false},
 	{"1.2.3+asdf - 2.4.3+asdf", "1.2.3-pre.2", false},
 	{"1.2.3+asdf - 2.4.3+asdf", "2.4.3-alpha", false},

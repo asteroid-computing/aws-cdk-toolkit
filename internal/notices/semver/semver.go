@@ -18,14 +18,14 @@
 //   - Lengths are counted in bytes rather than UTF-16 code units.
 //   - safeRe also bounds a run of digits to 256 and of identifier characters to 250, which these regular expressions don't.
 //     No version within node-semver's 256-character limit reaches either bound, but a range can: "~*." followed by a number of more than 257 digits is any version here and invalid in node-semver.
-//   - node-semver's Range simplifies the comparators it parses: it drops repeated comparators, null-set alternatives among others, and "any version" among other comparators, and reduces a range with an "any version" alternative among others to that alternative.
-//     Only the last changes what matches, and only without includePrerelease: node-semver's "1.2.3-pre || *" is "*", which allows no prerelease, where here 1.2.3-pre satisfies the first alternative.
+//   - node-semver's Range also drops repeated comparators, null-set alternatives among others, and "any version" among other comparators, which this package keeps, since none of them changes what matches.
 //
 // node-semver is copyright Isaac Z. Schlueter and Contributors, under the ISC licence, which is in the LICENSE file beside this one.
 package semver
 
 import (
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -272,6 +272,7 @@ func testSet(set []comparator, v version, includePrerelease bool) bool {
 
 // parseRange parses rng into its alternatives, each a set of comparators that must all hold, as node-semver's Range constructor does.
 // It reports false where the constructor throws.
+// Like the constructor, it reduces a range with an alternative that allows any version to that alternative, which matters without includePrerelease: "1.2.3-pre || *" is "*", which allows no prerelease.
 func parseRange(rng string, includePrerelease bool) ([][]comparator, bool) {
 	var set [][]comparator
 	for _, r := range strings.Split(strings.Join(strings.Fields(rng), " "), "||") {
@@ -280,6 +281,13 @@ func parseRange(rng string, includePrerelease bool) ([][]comparator, bool) {
 			return nil, false
 		}
 		set = append(set, comparators)
+	}
+	if len(set) > 1 {
+		for _, comparators := range set {
+			if !slices.ContainsFunc(comparators, func(c comparator) bool { return !c.any }) {
+				return [][]comparator{comparators}, true
+			}
+		}
 	}
 	return set, true
 }

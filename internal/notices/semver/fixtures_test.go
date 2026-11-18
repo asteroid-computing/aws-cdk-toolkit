@@ -13,7 +13,7 @@ import (
 	"testing"
 )
 
-// The tables below are node-semver's range fixtures, ported from its test/fixtures/range-include.js, range-exclude.js and range-parse.js at the tag v7.8.6, in their order and with their comments.
+// The tables below are node-semver's range fixtures, ported from its test/fixtures/range-include.js, range-exclude.js and range-parse.js at the tag v7.8.6, in their order and with their section comments.
 // The rows that run in loose mode, which this package doesn't port, are left out, and so is one whose version isn't a string; each is a comment where it was.
 
 // Number.MAX_SAFE_INTEGER, and one either side of it, as range-parse.js writes them into ranges.
@@ -835,7 +835,7 @@ func TestRangeParse(t *testing.T) {
 }
 
 // canonicalRange returns rng as node-semver's Range formats it, its range property, and reports false where the Range constructor throws.
-// The Range constructor also simplifies what it parses, which parseRange doesn't (see the package documentation), so this simplifies as Range does: an alternative with the null set "<0.0.0-0" is that alone, an alternative's repeated comparators and its "any version" among others are dropped, null-set alternatives are dropped unless every alternative is one, and an "any version" alternative among others is the whole range.
+// The Range constructor also simplifies what it parses in ways that don't change what matches, which parseRange doesn't (see the package documentation), so this does as Range does: an alternative with the null set "<0.0.0-0" is that alone, an alternative's repeated comparators and its "any version" among others are dropped, and null-set alternatives are dropped unless every alternative is one.
 func canonicalRange(rng string, includePrerelease bool) (string, bool) {
 	set, ok := parseRange(rng, includePrerelease)
 	if !ok {
@@ -862,22 +862,9 @@ func canonicalRange(rng string, includePrerelease bool) (string, bool) {
 		alternatives = append(alternatives, values)
 	}
 	if len(alternatives) > 1 {
-		var kept [][]string
-		for _, a := range alternatives {
-			if a[0] != "<0.0.0-0" {
-				kept = append(kept, a)
-			}
-		}
-		switch {
-		case len(kept) == 0:
+		kept := slices.DeleteFunc(slices.Clone(alternatives), func(a []string) bool { return a[0] == "<0.0.0-0" })
+		if len(kept) == 0 {
 			kept = alternatives[:1]
-		case len(kept) > 1:
-			for _, a := range kept {
-				if len(a) == 1 && a[0] == "" {
-					kept = [][]string{a}
-					break
-				}
-			}
 		}
 		alternatives = kept
 	}
