@@ -187,3 +187,24 @@ func TestDeployChangeSetTemplatesUpstream(t *testing.T) {
 		}
 	})
 }
+
+// J.7-D6: the change set prepared for a new stack, on its REVIEW_IN_PROGRESS shell, is checked, for the approval and the execution, against an empty deployed template, without GetTemplate.
+func TestDeployExecuteChangeSetOnShell(t *testing.T) {
+	e := newDeployEnv(t)
+	dir := jsonParameterStack(t, `"a":"1"`)
+	body, err := os.ReadFile(filepath.Join(dir, "Stack1.template.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.m.CreateStackSync(awsfake.StackSetup{Name: "Stack1", Status: "REVIEW_IN_PROGRESS"})
+	e.m.CreateChangeSetSync(awsfake.ChangeSetSetup{StackName: "Stack1", Name: "my-change-set", Type: "CREATE", TemplateBody: string(body), Changes: []types.Change{{Type: types.ChangeTypeResource, ResourceChange: &types.ResourceChange{Action: types.ChangeActionAdd, LogicalResourceId: aws.String("Param"), ResourceType: aws.String("AWS::SSM::Parameter")}}}})
+	if _, err := e.deploy(t, inDir(dir), DeployOptions{Method: &ExecuteChangeSetDeployment{Name: "my-change-set"}}); err != nil {
+		t.Fatal(err)
+	}
+	if n := len(e.f.CallsTo("GetTemplate")); n != 0 {
+		t.Errorf("%d GetTemplate calls, want none", n)
+	}
+	if n := len(e.f.CallsTo("ExecuteChangeSet")); n != 1 {
+		t.Errorf("%d ExecuteChangeSet calls, want 1", n)
+	}
+}
