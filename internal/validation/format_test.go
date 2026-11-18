@@ -146,10 +146,10 @@ func TestFormatSanitizes(t *testing.T) {
 			ConstructPath:          "Stack/\x1b[31mRed",
 			ConstructFqn:           "lib/\x07beep",
 			CloudFormationResource: &cloudassembly.CloudFormationResource{TemplatePath: "Stack.template.json", LogicalID: "\x1b[0mFakeId"},
-			StackTraces:            []string{"at \x1b[2Jmalicious.ts:1:1"},
+			StackTraces:            []string{"at \x1b[2Jmalicious.ts:1:1", "fn (\x1b[2Jmalicious.ts:1:1)"},
 		}},
 	}))
-	if strings.ContainsAny(out, "\x1b\x07\r\u009b") || !strings.Contains(out, "Fake passed message") || !strings.Contains(out, "Evil") {
+	if strings.ContainsAny(out, "\x1b\x07\r\u009b") || !strings.Contains(out, "Fake passed message") || !strings.Contains(out, "Evil") || !strings.HasPrefix(out, "�[2Jmalicious.ts:1:1\n") {
 		t.Errorf("output:\n%q", out)
 	}
 }

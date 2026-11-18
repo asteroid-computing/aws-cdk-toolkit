@@ -27,7 +27,8 @@ var sourceLocationPattern = regexp.MustCompile(`(:[0-9]+){0,2}$`)
 // parseFrame parses one frame of a stack trace, a Node-flavoured line such as "<function> (<file>:<line>:<col>)" without Node's leading "at": upstream's StackFrame.parse.
 //
 // Two of upstream's quirks are kept: a frame that starts with "(" is taken to have no function, and a file without a line has no file name either.
-// A frame without parentheses, such as "<file>:<line>:<col>", is a file-only frame, as upstream's documentation of the function says; upstream's code mangles it into "<file>:<line>: (:)", a defect the port fixes.
+// A frame without parentheses, such as "<file>:<line>:<col>", is a file-only frame, as upstream's documentation of the function says.
+// Upstream's code takes all but its last two characters as the function and leaves the file empty, so that "/p/app.ts:10:5" renders as "at /p/app.ts:10 (:)", a defect the port fixes.
 func parseFrame(frame string) stackFrame {
 	functionName := "<entry>"
 	if paren := strings.Index(frame, "("); paren > 0 {
@@ -97,7 +98,8 @@ const stackTraceLimit = 10
 // renderJustMyCode renders a trace's frames as Node does, with the frames that aren't the user's own collapsed: upstream's StackTrace.renderJustMyCode, indented.
 //
 // Frames in node_modules collapse into the package's name, with the function the user's code called into; Node's internals collapse into "node internals"; aws-cdk-lib's decorator frames are dropped.
-// Upstream also collapses the frames of the jsii runtime that hosts it, which it finds through a jsii global that a Go process never sets.
+// Upstream's function also collapses the frames of a jsii runtime, which it finds through a global that only the jsii kernel's own process sets, never the toolkit's, so the port, like upstream's toolkit, leaves them.
+// A Go app's annotation traces therefore get a location in the jsii kernel's program.js, as they do in upstream's CLI.
 func renderJustMyCode(trace []string) []string {
 	stack := make([]stackFrame, len(trace))
 	for i, f := range trace {

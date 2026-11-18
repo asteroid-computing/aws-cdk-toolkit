@@ -66,7 +66,7 @@ func TestParseFrame(t *testing.T) {
 		// As upstream, a frame without a line has no file name either.
 		{"no source location", "someFunction ()", stackFrame{functionName: "someFunction"}},
 		{"a file without a line", "someFunction (/p/app.ts)", stackFrame{functionName: "someFunction"}},
-		// Upstream mangles this into "/p/app.ts:10:" in "/p/app.ts:10: (:)"; the port takes it as the frame of a file.
+		// Upstream takes "/p/app.ts:10" as the function and leaves the file empty; the port takes it as the frame of a file.
 		{"a frame without parentheses", "/p/app.ts:10:5", stackFrame{fileName: "/p/app.ts", sourceLocation: "10:5", functionName: "<entry>"}},
 	}
 	for _, tt := range tests {
@@ -123,8 +123,8 @@ func TestRenderJustMyCode(t *testing.T) {
 			},
 		},
 		{
-			// Upstream collapses the frames of the jsii runtime it runs in; a Go process has none, so they are user code.
-			"keeps frames upstream would know as the jsii runtime's",
+			// Upstream's function collapses these only in the jsii kernel's process, which sets the global it finds them by; in the toolkit's, as here, they are user code.
+			"keeps the jsii kernel's frames, as upstream's toolkit does",
 			frames(
 				stackFrame{fileName: "/path/to/project/node_modules/aws-cdk-lib/aws-sqs/lib/queue.js", functionName: "new Queue", sourceLocation: "2:512"},
 				stackFrame{fileName: "/path/to/project/myfile.ts", functionName: "myFunction", sourceLocation: "10:5"},
@@ -163,6 +163,9 @@ func TestRenderJustMyCode(t *testing.T) {
 			[]string{"    ...node internals...", "    at main (/p/app.js:1:1)"},
 		},
 		{"an empty trace", []string{}, []string{hint}},
+		// Frames without parentheses are file-only frames, where upstream renders them as "at node:internal/x:1 (:)" and "at /app/x.js:10 (:)".
+		{"a bare frame of node's internals", []string{"node:internal/x:1:2", "main (/p/app.js:1:1)"}, []string{"    ...node internals...", "    at main (/p/app.js:1:1)"}},
+		{"a bare frame of the user's code", []string{"/app/x.js:10:5"}, []string{"    at <entry> (/app/x.js:10:5)"}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
