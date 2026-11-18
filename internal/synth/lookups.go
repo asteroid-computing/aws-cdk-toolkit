@@ -37,9 +37,13 @@ type LookupOptions struct {
 // Upstream compares only with the previous round, so a set that alternates between two values loops forever.
 //
 // With opts.DisableLookups, missing context fails with the [cdkerr.ErrContextLookupsDisabled] error.
+// A context that is done before a round starts returns its error, ctx.Err(), without producing, as upstream checks its abort signal before each round.
 func WithLookups(ctx context.Context, io *iohelper.Helper, produce func(context.Context) (*Assembly, error), opts LookupOptions) (*Assembly, error) {
 	var seen [][]string
 	for {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		a, err := produce(ctx)
 		if err != nil {
 			return nil, err
