@@ -83,24 +83,55 @@ func TestFormatJSIIPlaceholderHasNoLocation(t *testing.T) {
 
 func TestFormatAcknowledgement(t *testing.T) {
 	tests := []struct {
-		name, plugin, rule, severity, want, notWant string
-		annotation                                  bool
+		name, plugin, rule, severity, customSeverity, want, notWant string
+		annotation                                                  bool
 	}{
-		{"none for fatal", "TestPlugin", "rule1", "fatal", "   Rule TestPlugin::rule1", "Acknowledge", false},
-		{"non-fatal", "SecurityPlugin", "no-public-buckets", "error", "Acknowledge with 'SecurityPlugin::no-public-buckets'", "", false},
-		{"custom namespace", "SecurityPlugin", "SillyGoose::no-public-buckets", "error", "Acknowledge with 'SillyGoose::no-public-buckets'", "", false},
-		{"rule of an unacknowledgeable violation", "Security Plugin", "no-public-buckets", "fatal", "Rule Security-Plugin::no-public-buckets", "", false},
-		{"none for an error annotation", "Construct Annotations", "error-annotation", "error", "Rule Annotation::error-annotation", "Acknowledge", true},
+		{"none for fatal", "TestPlugin", "rule1", "fatal", "", "   Rule TestPlugin::rule1", "Acknowledge", false},
+		{"non-fatal", "SecurityPlugin", "no-public-buckets", "error", "", "Acknowledge with 'SecurityPlugin::no-public-buckets'", "", false},
+		{"custom namespace", "SecurityPlugin", "SillyGoose::no-public-buckets", "error", "", "Acknowledge with 'SillyGoose::no-public-buckets'", "", false},
+		{"rule of an unacknowledgeable violation", "Security Plugin", "no-public-buckets", "fatal", "", "Rule Security-Plugin::no-public-buckets", "", false},
+		{"none for an error annotation", "Construct Annotations", "error-annotation", "error", "", "Rule Annotation::error-annotation", "Acknowledge", true},
+		// As upstream, a custom violation is judged by its label.
+		{"none for a custom FATAL", "TestPlugin", "rule1", "custom", "FATAL", "   Rule TestPlugin::rule1", "Acknowledge", false},
+		{"none for an annotation with a custom ERROR", "Construct Annotations", "rule1", "custom", "ERROR", "   Rule Annotation::rule1", "Acknowledge", true},
+		{"a custom BLOCKER", "TestPlugin", "rule1", "custom", "BLOCKER", "Acknowledge with 'TestPlugin::rule1'", "", false},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			v := cloudassembly.PolicyViolation{RuleName: tt.rule, Description: "bad", Severity: tt.severity, ViolatingConstructs: at("Stack/Bucket")}
+			v := cloudassembly.PolicyViolation{RuleName: tt.rule, Description: "bad", Severity: tt.severity, CustomSeverity: tt.customSeverity, ViolatingConstructs: at("Stack/Bucket")}
 			if tt.annotation {
 				v.RuleMetadata = map[string]string{"cdk:annotation": "true"}
 			}
 			out := format(report(tt.plugin, v))
 			if !strings.Contains(out, tt.want) || (tt.notWant != "" && strings.Contains(out, tt.notWant)) {
 				t.Errorf("output:\n%s", out)
+			}
+		})
+	}
+}
+
+// The table is upstream's cloud-assembly-api parsing.test.ts, isSuppressibleViolation.
+func TestSuppressible(t *testing.T) {
+	annotation := map[string]string{"cdk:annotation": "true"}
+	tests := []struct {
+		name      string
+		violation cloudassembly.PolicyViolation
+		want      bool
+	}{
+		{"a plain error", cloudassembly.PolicyViolation{Severity: "error"}, true},
+		{"a warning", cloudassembly.PolicyViolation{Severity: "warning"}, true},
+		{"no severity at all", cloudassembly.PolicyViolation{}, true},
+		{"a warning annotation", cloudassembly.PolicyViolation{Severity: "warning", RuleMetadata: annotation}, true},
+		// Fatal findings and error-level annotations are the two things a user may not wave away.
+		{"a fatal violation", cloudassembly.PolicyViolation{Severity: "fatal"}, false},
+		{"a fatal violation in any casing", cloudassembly.PolicyViolation{Severity: "FATAL"}, false},
+		{"an error annotation", cloudassembly.PolicyViolation{Severity: "error", RuleMetadata: annotation}, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			v := flatViolation{violation: tt.violation, severity: normalizeSeverity(tt.violation)}
+			if got := v.suppressible(); got != tt.want {
+				t.Errorf("suppressible() = %v, want %v", got, tt.want)
 			}
 		})
 	}

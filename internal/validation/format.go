@@ -82,9 +82,10 @@ func (v flatViolation) format() string {
 	return strings.Join(lines, "\n")
 }
 
-// suppressible reports whether the violation can be acknowledged: fatal violations, and errors converted from annotations, cannot.
+// suppressible reports whether the violation can be acknowledged: fatal violations, and errors converted from annotations, cannot: upstream's isSuppressibleViolation.
+// As upstream, it reads the severity shown, so a custom violation's label counts.
 func (v flatViolation) suppressible() bool {
-	severity := strings.ToLower(v.violation.Severity)
+	severity := strings.ToLower(v.severity)
 	return severity != cloudassembly.ViolationFatal && !(v.violation.RuleMetadata["cdk:annotation"] != "" && severity == cloudassembly.ViolationError)
 }
 
