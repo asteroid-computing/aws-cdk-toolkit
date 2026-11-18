@@ -14,7 +14,8 @@ import (
 	"github.com/asteroid-computing/aws-cdk-toolkit/iohost"
 )
 
-// textHost rewrites the text of every message and request before passing it to the host it wraps, as upstream's withoutEmojis, withoutColor and withTrimmedWhitespace do, in that order.
+// textHost rewrites the text of every message and request before passing it to the host it wraps, as upstream's withoutEmojis, withoutColor and withTrimmedWhitespace do.
+// Upstream wraps them as withTrimmedWhitespace(withoutColor(withoutEmojis(host))), so a message is trimmed first, then loses its colour, then its emojis; the port removes emojis and colour first and trims last.
 // It changes nothing else, so a host that colours lines by level still does.
 type textHost struct {
 	host     iohost.Host
