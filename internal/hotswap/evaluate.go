@@ -66,6 +66,7 @@ type evaluator struct {
 	nested     map[string]cfnstack.NestedStack // the root stack's nested stacks, which every evaluator searches
 	root       *cfntemplate.Object             // the root stack's synthesized template, whose order nested is searched in
 	resources  *lazyResources
+	listings   *stackListings // shared with the evaluators of nested stacks
 	exports    *lazyExports
 
 	mu         sync.Mutex
@@ -86,6 +87,7 @@ type evaluatorOptions struct {
 	cc         cloudControlAPI
 	nested     map[string]cfnstack.NestedStack
 	root       *cfntemplate.Object // the root stack's synthesized template; nil means template
+	listings   *stackListings      // the stacks' listings already made; nil means none
 }
 
 func newEvaluator(o evaluatorOptions) *evaluator {
@@ -99,6 +101,9 @@ func newEvaluator(o evaluatorOptions) *evaluator {
 	if o.root == nil {
 		o.root = o.template
 	}
+	if o.listings == nil {
+		o.listings = &stackListings{}
+	}
 	return &evaluator{
 		root:       o.root,
 		artifact:   o.artifact,
@@ -111,7 +116,8 @@ func newEvaluator(o evaluatorOptions) *evaluator {
 		cfn:        o.cfn,
 		cc:         o.cc,
 		nested:     o.nested,
-		resources:  &lazyResources{cfn: o.cfn, stack: o.stackName},
+		resources:  o.listings.of(o.cfn, o.stackName),
+		listings:   o.listings,
 		exports:    &lazyExports{cfn: o.cfn},
 		createOnly: map[string][]string{},
 	}
@@ -141,6 +147,7 @@ func (e *evaluator) nestedEvaluator(ctx context.Context, stackName string, templ
 		cc:         e.cc,
 		nested:     e.nested,
 		root:       e.root,
+		listings:   e.listings,
 	}), nil
 }
 
@@ -657,6 +664,27 @@ func (l *lazyResources) list(ctx context.Context) ([]types.StackResourceSummary,
 		}
 	}
 	return l.resources, l.err
+}
+
+// stackListings are the listings of stacks' resources by stack name, which an evaluator shares with the evaluators of its nested stacks, so that a stack is listed once however many references point at it: upstream's stackResourcesByStackName.
+type stackListings struct {
+	mu     sync.Mutex
+	byName map[string]*lazyResources
+}
+
+// of returns the listing of the stack's resources, made the first time it is asked for.
+func (s *stackListings) of(cfn cloudformation.ListStackResourcesAPIClient, stack string) *lazyResources {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if l, ok := s.byName[stack]; ok {
+		return l
+	}
+	if s.byName == nil {
+		s.byName = map[string]*lazyResources{}
+	}
+	l := &lazyResources{cfn: cfn, stack: stack}
+	s.byName[stack] = l
+	return l
 }
 
 // lazyExports finds exports by name, reading the region's exports a page at a time until it finds the one asked for, and remembering every one it reads: upstream's LazyLookupExport.

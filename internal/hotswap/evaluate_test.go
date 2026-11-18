@@ -9,6 +9,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"strings"
 	"sync"
 	"testing"
@@ -183,6 +184,13 @@ func TestEvaluateUpstream(t *testing.T) {
 		e.resources(summary("NestedStack", "AWS::CloudFormation::Stack", "parent-stack-NestedStack-123"))
 		wantValue(t, ev, `{"Fn::GetAtt": ["NestedStack", "Outputs.JoinedOutput"]}`, `"val1||val2||val3"`)
 	})
+	runEval(t, "lists the resources of a nested stack once across several references to it", func(t *testing.T, e *evalEnv) {
+		ev := e.nestedBucketEvaluator(t)
+		for range 3 {
+			wantValue(t, ev, `{"Fn::GetAtt": ["NestedStack", "Outputs.BucketName"]}`, `"my-bucket"`)
+		}
+		e.wantListings(t, map[string]int{"parent-stack": 1, "parent-stack-NestedStack-123": 1})
+	})
 
 	// Resolving Fn::ImportValue.
 	importValue := func(e *evalEnv) {
@@ -199,6 +207,33 @@ func TestEvaluateUpstream(t *testing.T) {
 		importValue(e)
 		wantEvaluationError(t, e.evaluatorOf(t, `{}`, nil), `{"Fn::ImportValue": "blah"}`, "Export 'blah' could not be found for evaluation")
 	})
+}
+
+// nestedBucketEvaluator returns the evaluator of upstream's test "lists the resources of a nested stack once across several references to it": a parent-stack whose nested stack outputs the physical name of its bucket.
+func (e *evalEnv) nestedBucketEvaluator(t *testing.T) *evaluator {
+	t.Helper()
+	nestedTemplate := tplOf(t, `{"Resources": {"Bucket": {"Type": "AWS::S3::Bucket"}}, "Outputs": {"BucketName": {"Value": {"Ref": "Bucket"}}}}`)
+	byStack := map[string][]types.StackResourceSummary{
+		"parent-stack":                 {summary("NestedStack", "AWS::CloudFormation::Stack", "parent-stack-NestedStack-123")},
+		"parent-stack-NestedStack-123": {summary("Bucket", "AWS::S3::Bucket", "my-bucket")},
+	}
+	e.f.Handle("ListStackResources", func(c awsfake.Call) awsfake.Response {
+		return awsfake.Response{Status: 200, Body: awsfake.QueryResponse("ListStackResources", &cloudformation.ListStackResourcesOutput{StackResourceSummaries: byStack[c.Params.Get("StackName")]})}
+	})
+	return newEvaluator(evaluatorOptions{stackName: "parent-stack", template: tplOf(t, `{"Resources": {"NestedStack": {"Type": "AWS::CloudFormation::Stack", "Properties": {}}}}`), account: "0123456789", region: "ap-south-east-2", partition: "aws", cfn: e.cfn, cc: e.cc,
+		nested: map[string]cfnstack.NestedStack{"NestedStack": {PhysicalName: "parent-stack-NestedStack-123", Deployed: nestedTemplate, Generated: nestedTemplate}}})
+}
+
+// wantListings checks that ListStackResources was called want[name] times for each stack name, and for no other.
+func (e *evalEnv) wantListings(t *testing.T, want map[string]int) {
+	t.Helper()
+	got := map[string]int{}
+	for _, c := range e.f.CallsTo("ListStackResources") {
+		got[c.Params.Get("StackName")]++
+	}
+	if !maps.Equal(got, want) {
+		t.Errorf("ListStackResources calls by stack = %v, want %v", got, want)
+	}
 }
 
 // exports returns upstream's createMockExport of each number.
@@ -334,6 +369,17 @@ func TestEvaluateRules(t *testing.T) {
 		if n := len(e.f.CallsTo("ListStackResources")); n != 1 {
 			t.Errorf("ListStackResources called %d times, want 1", n)
 		}
+	})
+	runEval(t, "concurrent references to a nested stack's outputs share one listing of each stack", func(t *testing.T, e *evalEnv) {
+		ev := e.nestedBucketEvaluator(t)
+		var wg sync.WaitGroup
+		for range 5 {
+			wg.Go(func() {
+				wantValue(t, ev, `{"Fn::GetAtt": ["NestedStack", "Outputs.BucketName"]}`, `"my-bucket"`)
+			})
+		}
+		wg.Wait()
+		e.wantListings(t, map[string]int{"parent-stack": 1, "parent-stack-NestedStack-123": 1})
 	})
 	runEval(t, "create-only properties come from the type's schema once, and none when it can't be read", func(t *testing.T, e *evalEnv) {
 		ev := e.evaluatorOf(t, `{}`, nil)
