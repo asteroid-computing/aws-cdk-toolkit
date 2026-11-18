@@ -1,0 +1,21 @@
+name: Feature request
+description: Something toolkit-lib does that the port doesn't yet, or a change to the port's API.
+labels: [enhancement]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What you need
+      description: What you want to do with the toolkit, and what stops you today.
+    validations:
+      required: true
+  - type: textarea
+    id: upstream
+    attributes:
+      label: Upstream
+      description: If toolkit-lib already does this, where, such as the action, option or message code.
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposal
+      description: How you would like it to work in Go, and any alternatives you considered.
