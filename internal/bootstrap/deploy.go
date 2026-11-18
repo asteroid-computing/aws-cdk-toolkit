@@ -60,7 +60,7 @@ type Parameters struct {
 	ExamplePermissionsBoundary bool
 	CustomPermissionsBoundary  string
 
-	// ApplyPermissionsBoundaryToAllRoles, when set, applies the permissions boundary to every bootstrap role, not only the CloudFormation execution role, or to that one alone; nil means the deployed stack's choice, or the template's default, off.
+	// ApplyPermissionsBoundaryToAllRoles, when set, applies the permissions boundary to every bootstrap role, not only the CloudFormation execution role, or to that one alone; nil means the deployed stack's choice, or the template's default, off, for a new stack or with [DeployOptions.ReplaceExisting].
 	// Setting it, either way, needs a template that declares the parameter.
 	ApplyPermissionsBoundaryToAllRoles *bool
 }
@@ -137,7 +137,7 @@ const (
 // The example permissions boundary, cdk-<qualifier>-permissions-boundary, is created when missing, with upstream's policy: its DenyAccessIfRequiredPermBoundaryIsNotBeingApplied statement denies creating roles and users without the boundary, as the bootstrap template's copy of it does (E.2-D3).
 // A boundary that exists is used as it is.
 //
-// [Parameters.ApplyPermissionsBoundaryToAllRoles], when set, needs a template that declares the parameter; one that doesn't is refused before any IAM call, where upstream refuses it after creating the example boundary (#39).
+// [Parameters.ApplyPermissionsBoundaryToAllRoles], when set, needs a template that declares the parameter; one that doesn't is refused before any IAM call, and so before a custom boundary's name is validated or a change of boundary is warned of, where upstream refuses it after all three, once the example boundary is created (#39).
 // Turned on with no boundary in effect, neither given nor deployed, it is warned of as having no effect; upstream warns whenever no boundary is given, though a deployed one is kept unless the parameters are replaced (#39, as E.2-D2 is amended).
 func Deploy(ctx context.Context, o DeployOptions) (Result, error) {
 	name := o.ToolkitStackName

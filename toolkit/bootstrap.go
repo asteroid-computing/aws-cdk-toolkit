@@ -149,7 +149,7 @@ type BootstrapParameters struct {
 	// CustomPermissionsBoundary is the name of a permissions boundary of one's own to apply to the bootstrap roles.
 	CustomPermissionsBoundary string
 
-	// ApplyPermissionsBoundaryToAllRoles, when set, applies the permissions boundary to every bootstrap role, not only the CloudFormation execution role, or to that one alone; nil keeps the deployed stack's choice, or the template's default, off.
+	// ApplyPermissionsBoundaryToAllRoles, when set, applies the permissions boundary to every bootstrap role, not only the CloudFormation execution role, or to that one alone; nil keeps the deployed stack's choice, except that [ExactParameters] resets it to the template's default, off, as upstream's exactly does; a new stack takes that default too.
 	// Setting it, either way, needs a template that declares the ApplyPermissionsBoundaryToAllRoles parameter, as bootstrap templates from version 33 do; with one that doesn't, bootstrapping fails with a [cdkerr.KindToolkit] error with Code "PermissionsBoundaryAllRolesNotSupported", before any boundary is created.
 	// Turned on with no boundary given, and none deployed or the deployed one dropped by [ExactParameters], it has no effect, and bootstrapping warns so.
 	ApplyPermissionsBoundaryToAllRoles *bool

@@ -25,7 +25,7 @@
 //
 //   - when no boundary is given, a deployed boundary is warned of as removed only when it is, with the other parameters taking the template's defaults; upstream warns of it whenever no boundary is given, though the parameter otherwise keeps its previous value (E.2-D2, as amended);
 //   - in the same way, ApplyPermissionsBoundaryToAllRoles turned on is warned of as having no effect only when no boundary is in effect, neither given nor deployed; upstream warns whenever no boundary is given (#39);
-//   - a template that doesn't declare ApplyPermissionsBoundaryToAllRoles, when the option is set, is refused before any IAM call; upstream's creates the example boundary first (#39);
+//   - a template that doesn't declare ApplyPermissionsBoundaryToAllRoles, when the option is set, is refused before any IAM call, and so before the boundary's name is validated or its change warned of; upstream's does all three first, creating the example boundary (#39);
 //   - a deployment that ends paused, needing a rollback, is an error with Code "UnexpectedDeployResult", as upstream's is, but its change set is deleted first.
 //
 // Upstream's leniency is kept in naming the example boundary with the qualifier given, or the default one, not the deployed stack's.
