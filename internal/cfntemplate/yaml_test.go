@@ -60,6 +60,32 @@ func TestFormatYAMLUpstream(t *testing.T) {
 	assertRoundTrip(t, v)
 }
 
+// Where the yaml package at 2.9.1 writes what it wrote differently at 1.10.3, from yaml-cfn.ts's serialize.
+func TestFormatYAMLV2(t *testing.T) {
+	long := strings.Repeat("k", 1025)
+	tests := []struct{ in, want string }{
+		{`{"a": " line1\nline2"}`, "a: |2-\n   line1\n  line2\n"}, // the indentation indicator before the chomping one
+		{`{"a": "\n"}`, "a: |+\n  \n"},                            // only whitespace, as a block
+		{`-0`, "-0\n"},                                            // -0 keeps its sign
+		{`{"a": [-0]}`, "a:\n  - -0\n"},
+		{`{"a": "nO", "b": "oFf", "c": ".iNf"}`, "a: nO\nb: oFf\nc: .iNf\n"}, // the yaml-1.1 tests are case-sensitive
+		{`{"k,": 1, "[k]": 2}`, "k,: 1\n\"[k]\": 2\n"},                       // a flow indicator alone doesn't quote a key
+		{`{"a": {"x": null, "y": null}}`, "a:\n  x: null\n  \"y\": null\n"},  // no set for all-null values
+		{`[{"x": null}]`, "- x: null\n"},
+		{`{"---": 1, "n": {"---": 2}}`, "\"---\": 1\n\"n\":\n  ---: 2\n"}, // a top-level key that is a document marker is quoted
+		{`{"` + long + `": null}`, "? " + long + "\n: null\n"},            // a long key's null value is written
+	}
+	for _, tt := range tests {
+		v, err := ParseJSON([]byte(tt.in))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got, err := FormatYAML(v); err != nil || string(got) != tt.want {
+			t.Errorf("FormatYAML(%.60s) = %q, %v; want %q", tt.in, got, err, tt.want)
+		}
+	}
+}
+
 func TestFormatYAMLRejectsOtherValues(t *testing.T) {
 	o := &Object{}
 	o.Set("a", 1)
@@ -203,6 +229,11 @@ func TestYAMLRoundTrip(t *testing.T) {
 		res, _ := r.(*Object).Get("R")
 		props, _ := res.(*Object).Get("Properties")
 		props.(*Object).Delete("octo") // see TestYAMLOctalString
+		multi, _ := corpus.Get("Multi")
+		for _, k := range []string{"sp_nl", "nl_sp_nl"} {
+			multi.(*Object).Delete(k) // see TestYAMLBlankLines
+		}
+		multi.(*Object).Delete("tab_nl") // see TestParseYAMLTabIndentation
 		assertRoundTrip(t, corpus)
 	})
 }
@@ -222,6 +253,36 @@ func TestYAMLOctalString(t *testing.T) {
 	}
 	if got, _ := back.(*Object).Get("a"); got != 15.0 {
 		t.Errorf("ParseYAML(%q) read a as %#v; want 15", y, got)
+	}
+}
+
+// The yaml package at 2.9.1 writes a string of only newlines and spaces as a block literal, whose lines of only spaces it reads back as empty lines, so the spaces are lost.
+// The toolkit does as upstream does, both ways.
+func TestYAMLBlankLines(t *testing.T) {
+	for in, want := range map[string]string{" \n": "\n", "\n \n": "\n\n"} {
+		o := &Object{}
+		o.Set("a", in)
+		y, err := FormatYAML(o)
+		if err != nil {
+			t.Fatal(err)
+		}
+		back, err := ParseYAML(y)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got, _ := back.(*Object).Get("a"); got != want {
+			t.Errorf("%q, written as %q, read back as %q; want %q", in, y, got, want)
+		}
+	}
+}
+
+// A block literal without an indentation indicator whose first line that isn't empty starts with a tab, after its indentation, is valid YAML, which the yaml package reads and writes, as for "\t\n" or "\tx\ny".
+// go.yaml.in/yaml/v4 rejects it, as libyaml does; this test fails when that changes.
+func TestParseYAMLTabIndentation(t *testing.T) {
+	for _, in := range []string{"a: |+\n  \t\n", "a: |-\n  \tx\n  y\n"} {
+		if v, err := ParseYAML([]byte(in)); err == nil {
+			t.Errorf("ParseYAML(%q) = %v; go.yaml.in/yaml/v4 now reads it, so check the value against upstream's and remove this test", in, v)
+		}
 	}
 }
 
