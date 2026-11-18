@@ -146,7 +146,7 @@ func changedNames(c *Collection[*Difference]) []string {
 	return names
 }
 
-// refineImpacts replaces the impacts the template diff gave a resource's changed properties with those the change set gives, and hides its Metadata change: upstream's overrideDiffResourceChangeImpactWithChangeSetChangeImpact.
+// refineImpacts replaces the impacts the template diff gave a resource's changed properties with those the change set gives, and hides its Metadata change, if it has one, by clearing its Different: upstream's overrideDiffResourceChangeImpactWithChangeSetChangeImpact.
 //
 // A property the change set names takes its mode's impact, or keeps the template's for a mode other than the three.
 // A property it doesn't name, or of a resource it doesn't have, is hidden when either value is resolved at deploy time, because CloudFormation knows how those resolve, and kept otherwise, because a static difference is a real change that a change set can fail to report.
@@ -165,27 +165,10 @@ func (o *overlay) refineImpacts(id string, r *ResourceDifference) {
 			hideIfResolvedAtDeployTime(p)
 		}
 	}
-	for _, name := range changedNames(r.Other) {
-		if name != "Metadata" {
-			continue
-		}
-		m, _ := r.Other.Get(name)
-		r.Other.Set(name, hiddenMetadata(m))
+	// A Metadata change is hidden, keeping its old and new values, whether Metadata was added, changed or removed (J.3-D3).
+	if m, ok := r.Other.Get("Metadata"); ok {
+		m.Different = false
 	}
-}
-
-// hiddenMetadata returns the difference that hides a change to a resource's Metadata: the new value against itself, as upstream's overlay builds it, or, when the new resource has no Metadata, the existing difference, values included, with Different cleared.
-//
-// J.3-D3 fixes an upstream defect (#73): upstream always builds the new value against itself, and when the new resource has no Metadata, its Difference constructor throws, since both values are undefined, so the whole diff fails.
-// That happens whenever a resource that stays loses its Metadata with a change set present, even an empty one: removing AWS::CloudFormation::Init from an instance, or turning off path metadata, which removes aws:cdk:path from every resource; and it fails cdk diff and the approval of a change-set deploy.
-// Either way the metadata change isn't shown, which is what upstream's overlay means to do.
-func hiddenMetadata(d *Difference) *Difference {
-	if !d.HasNew {
-		hidden := *d
-		hidden.Different = false
-		return &hidden
-	}
-	return newDifference(d.New, true, d.New, true)
 }
 
 // hideIfResolvedAtDeployTime gives a property's difference no impact, and makes it not different, when either of its values is resolved at deploy time.

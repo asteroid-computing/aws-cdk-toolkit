@@ -34,7 +34,7 @@ type Options struct {
 // It then diffs them as [DiffTemplate] does.
 // With [Options.ChangeSet], it overlays the change set on the diff, as the package documentation describes; otherwise, with [Options.Import], it marks every changed resource as an import.
 //
-// It never fails, where upstream's throws in two places, both fixed here: when the change set is overlaid on a resource that loses its Metadata (see hiddenMetadata, J.3-D3), and where [DiffTemplate]'s would.
+// It never fails, where upstream's throws wherever its diffTemplate does, which [DiffTemplate] fixes.
 func FullDiff(current, new *Object, opts Options) *TemplateDiff {
 	current, new = cloneTemplate(current), cloneTemplate(new)
 	normalize(current)

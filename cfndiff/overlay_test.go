@@ -34,7 +34,7 @@ func bucketNameChange(recreation types.RequiresRecreation) types.Change {
 	})
 }
 
-// J.3-D3: removing a resource's Metadata with a change set present hides the metadata change, as any other metadata change is hidden, where upstream's diff throws "oldValue and newValue are both undefined!" in each of these cases.
+// J.3-D3: removing a resource's Metadata with a change set present hides the metadata change, as any other metadata change is hidden; upstream's diff threw "oldValue and newValue are both undefined!" in each of these cases until toolkit-lib 1.46.0 (aws-cdk-cli#1741).
 // The hidden difference keeps its values, with Different cleared.
 func TestRemovedMetadataWithChangeSet(t *testing.T) {
 	const path = `{"aws:cdk:path": "Stack/Bucket/Resource"}`
@@ -85,22 +85,26 @@ func TestRemovedMetadataWithChangeSet(t *testing.T) {
 	})
 }
 
-// hiddenMetadata compares the new value against itself, as upstream's overlay does; a null new value is a value.
-// When there is no new value, where upstream's Difference constructor throws, it keeps the removal, with Different cleared, and leaves the difference it was given as it was (J.3-D3).
+// The overlay hides a Metadata change by clearing Different on the difference the template diff found, keeping its old and new values, as upstream's has since toolkit-lib 1.46.0 (J.3-D3); a null value is a value.
 func TestHiddenMetadata(t *testing.T) {
-	changed := newDifference(parse(t, `{"a": 1}`), true, parse(t, `{"a": 2}`), true)
-	if got := describe(t, hiddenMetadata(changed)); got != `old={"a":2} new={"a":2} impact= different=false` {
-		t.Errorf("hidden = %s", got)
-	}
-	if got := describe(t, hiddenMetadata(newDifference(parse(t, `{"a": 1}`), true, nil, true))); got != `old=null new=null impact= different=false` {
-		t.Errorf("hiddenMetadata of a null new value = %s", got)
-	}
-	removed := newDifference(parse(t, `{"a": 1}`), true, nil, false)
-	if got := describe(t, hiddenMetadata(removed)); got != `old={"a":1} new=undefined impact= different=false` {
-		t.Errorf("hiddenMetadata of a removal = %s", got)
-	}
-	if !removed.Different {
-		t.Error("hiddenMetadata changed the difference it was given")
+	for _, tt := range []struct {
+		name, old, new, want string
+	}{
+		{"changed", `{"a": 1}`, `{"a": 2}`, `old={"a":1} new={"a":2} impact= different=false`},
+		{"set to null", `{"a": 1}`, `null`, `old={"a":1} new=null impact= different=false`},
+		{"added", ``, `{"a": 2}`, `old=undefined new={"a":2} impact= different=false`},
+		{"removed", `{"a": 1}`, ``, `old={"a":1} new=undefined impact= different=false`},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			d := diffWithChangeSet(t, bucketWithMetadata("b", tt.old), bucketWithMetadata("b", tt.new), &cloudformation.DescribeChangeSetOutput{})
+			m, ok := getResource(t, d, "Bucket").Other.Get("Metadata")
+			if !ok {
+				t.Fatal("no Metadata difference")
+			}
+			if got := describe(t, m); got != tt.want {
+				t.Errorf("Metadata = %s, want %s", got, tt.want)
+			}
+		})
 	}
 }
 

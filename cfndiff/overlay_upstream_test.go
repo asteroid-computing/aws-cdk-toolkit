@@ -5,7 +5,7 @@
 
 package cfndiff
 
-// The tests in this file are ported from upstream's packages/@aws-cdk/cloudformation-diff/test/template-and-changeset-diff-merger.test.ts at the pinned commit, as J.3-D8 and EJ-7 list them: the 20 that call fullDiff with a change set, the 24 method tests of the merger's parts, and the five that J.2 ports without a change set, run again here with the empty one they pass.
+// The tests in this file are ported from upstream's packages/@aws-cdk/cloudformation-diff/test/template-and-changeset-diff-merger.test.ts at the pinned commit, as J.3-D8 and EJ-7 list them, with the tests upstream has added since: the 21 that call fullDiff with a change set, the 24 method tests of the merger's parts, and the five that J.2 ports without a change set, run again here with the empty one they pass.
 // Each names its upstream test.
 // The method tests build an overlay with a hand-made resources map, where upstream's pass changeSetResources, its option "only specifiable for testing" (J.3-D2).
 // Upstream's change sets and fixtures from test/util.ts are written as the SDK's structs; contexts upstream gives as objects are written as the JSON strings CloudFormation sends, without the members it sets to undefined, and a change whose Type and ResourceChange are undefined is a zero types.Change.
@@ -249,6 +249,26 @@ func TestMetadataChangesAreObscuredFromTheDiff(t *testing.T) {
 	}
 	d := diffWithChangeSet(t, tmpl("/foo/BucketResource"), tmpl("/bar/BucketResource"), &cloudformation.DescribeChangeSetOutput{})
 	checkCount(t, "differenceCount", d.DifferenceCount(), 0)
+}
+
+// template-and-changeset-diff-merger.test.ts: "metadata that was %s is obscured from the diff", a test.each.
+// JSON has no undefined, so Metadata set to undefined is written as absent, which makes the last two rows the first two again.
+func TestMetadataThatWasChangedIsObscuredFromTheDiff(t *testing.T) {
+	const metadata = `, "Metadata": {"aws:cdk:path": "/foo/BucketResource"}`
+	tmpl := func(metadata string) string {
+		return `{"Resources": {"BucketResource": {"Type": "AWS::S3::Bucket", "Properties": {"BucketName": "magic-bucket"}` + metadata + `}}}`
+	}
+	for _, tt := range []struct{ name, old, new string }{
+		{"removed", metadata, ``},
+		{"added", ``, metadata},
+		{"set to undefined", metadata, ``},
+		{"added over undefined", ``, metadata},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			d := diffWithChangeSet(t, tmpl(tt.old), tmpl(tt.new), &cloudformation.DescribeChangeSetOutput{})
+			checkCount(t, "differenceCount", d.DifferenceCount(), 0)
+		})
+	}
 }
 
 // checkDependsOnWithChangeSet checks both directions of a diff between two DependsOn values, with an empty change set, as the five DependsOn tests J.2 ports without one pass it.

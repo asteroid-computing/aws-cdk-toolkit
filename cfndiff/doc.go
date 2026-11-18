@@ -53,7 +53,8 @@
 //   - It works on the resources the template diff found changed, removals first, then additions, then updates.
 //     A changed property the change set names takes its mode's impact: Always replaces, Never updates, Conditionally may replace, and any other mode keeps the template's impact.
 //     A changed property it doesn't name, or of a resource it doesn't have, is hidden, not different and with no impact, when either value is resolved at deploy time (a string containing "{{resolve:", or a member named Ref or starting with "Fn::", at any depth), and kept otherwise, since a change set can fail to report a static change.
-//     A changed Metadata is hidden, compared against itself, or, when the new resource has none, kept with Different cleared (J.3-D3, below).
+//     A changed Metadata is hidden, its old and new values kept with Different cleared, whether it was added, changed or removed (J.3-D3).
+//     Until toolkit-lib 1.46.0 (aws-cdk-cli#1741), upstream's compared the new value against itself, and failed the whole diff when there was none, which the port fixed first.
 //   - It adds each property the change set names that the template diff didn't find changed, forced different, with its mode's impact, unless the mode is none of the three; its values come from the first change for the resource, each side from the last detail for the whole property with a value, parsed as JSON where it parses, else from the change's before or after context, else an empty object (J.3-D5, below).
 //   - It adds each resource the change set modifies that the template diff didn't find changed, built from the change's before and after contexts with its type spliced in, or, without both, from its details' values, refined as above, and only if it differs; a property whose details give values only for elements below it is an empty object on each side no whole-property detail gives, forced different (J.3-D5, below).
 //   - It marks as an import each changed resource the change set imports.
@@ -65,14 +66,12 @@
 //
 // # Upstream defects fixed
 //
-// Four upstream defects in the diff and the overlay are fixed, each in one small function whose test shows what upstream gets wrong (#72, #73):
+// Three upstream defects in the diff and the overlay are fixed, each in one small function whose test shows what upstream gets wrong (#72, #73):
 //
 //   - J.2-D4, equalAsNumbers: [Equal]'s numeric rule applies only between a string and a number, so 10 and "10" are still equal.
 //     Upstream applies it whenever either value is a string, so two different strings that read as the same number, such as "1.10" and "1.1", are equal, and a change between them, to an SSM parameter's value for example, is reported as no change, even with a change set that reports it.
 //   - J.2-D6, splitGetAtt: the short form of Fn::GetAtt is split at the first dot, so "DB.Endpoint.Address" is the long form ["DB", "Endpoint.Address"].
 //     Upstream splits at every dot, so the two forms differ, and a property referring to such an attribute may be reported as replacing its resource.
-//   - J.3-D3, hiddenMetadata: when the new resource has no Metadata, the overlay hides the removal by keeping the existing difference, values included, with Different cleared, so the overlay never fails.
-//     Upstream compares the new value against itself, which its Difference constructor rejects when there is none, so removing a resource's Metadata with a change set present, even an empty one, makes its diff fail; that is reached by removing AWS::CloudFormation::Init from an instance, or by turning off path metadata, which removes aws:cdk:path from every resource.
 //   - J.3-D5, detailValues: a change-set detail gives its values only when its Path is absent or is the property's own, /Properties/<Name>, so a property only the change set knows takes the contexts' values, else an empty object, when its details are for elements below it.
 //     Upstream takes a detail's values whatever its Path, so a detail for an element gives the element's value as the whole property's: Roles shown as going from "old-role" rather than ["old-role"], and with details for two elements, the last element's value alone.
 //     Only the values shown were wrong, not the impact.
