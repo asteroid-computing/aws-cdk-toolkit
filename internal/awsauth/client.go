@@ -93,19 +93,31 @@ func stsRetryer() aws.Retryer {
 	}))
 }
 
-// newRetryer returns the SDK's standard retryer, whose retry quota matches the JavaScript SDK's, with attempts and backoff in place of its own.
+// The retry quota's costs in the JavaScript SDK upstream uses, @smithy/util-retry's StandardRetryStrategy (from @smithy/core), without its opt-in SMITHY_NEW_RETRIES_2026: a retry after a throttling error costs 5, and one after any other error it retries, a transient one such as a timeout, a connection error or a 5xx status, costs 10.
+// The Go SDK has, since v1.48.0, the same two classes, throttling and the rest, but costs them 5 and 14, so both are set.
+const (
+	jsRetryCost           = 10
+	jsThrottlingRetryCost = 5
+)
+
+// newRetryer returns the SDK's standard retryer, with attempts and backoff in place of its own, and the JavaScript SDK's retry quota.
+//
+// The rest of the quota is the JavaScript SDK's already: 500 tokens, a first attempt that succeeds adds 1, and a retry that succeeds refunds its cost.
+// So is the x-amz-retry-after header, which moves the wait into the window from the backoff's delay to 5 s beyond it.
+// Two differences remain: the JavaScript SDK also reads a Retry-After header, which the Go SDK ignores, and the Go SDK backs a long-polling operation off when the quota is spent, which the JavaScript SDK does only with SMITHY_NEW_RETRIES_2026; no operation the toolkit calls is long-polling.
 func newRetryer(attempts int, backoff retry.BackoffDelayer) aws.Retryer {
 	return retry.NewStandard(func(o *retry.StandardOptions) {
 		o.MaxAttempts = attempts
 		o.Backoff = backoff
+		o.RetryCost = jsRetryCost
+		o.ThrottlingRetryCost = jsThrottlingRetryCost
 	})
 }
 
 // cappedBackoff is upstream's cappedExponentialBackoff.
 // The delay before retry n is base·2ⁿ, capped, with equal jitter: a random point in its upper half, so that callers throttled together disperse and no wait collapses to nothing.
 //
-// The SDK numbers the first retry 1, as the JavaScript SDK does.
-// Its opt-in AWS_NEW_RETRIES_2026 numbers it 0, which shortens every wait by one step.
+// The SDK numbers the first retry 1, the number of the attempt that failed, as the JavaScript SDK's ConfiguredRetryStrategy does.
 type cappedBackoff struct {
 	base, cap time.Duration
 
