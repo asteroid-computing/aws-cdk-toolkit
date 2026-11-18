@@ -18,6 +18,8 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/cloudformation/types"
 
 	"github.com/asteroid-computing/aws-cdk-toolkit/cdkerr"
+	"github.com/asteroid-computing/aws-cdk-toolkit/cfndiff"
+	"github.com/asteroid-computing/aws-cdk-toolkit/internal/cfntemplate"
 	"github.com/asteroid-computing/aws-cdk-toolkit/internal/iohelper"
 )
 
@@ -34,6 +36,17 @@ type Describer struct {
 	io                 *iohelper.Helper
 	stack, changeSet   string
 	stackDisplay, name string
+	templates          Templates
+}
+
+// Templates are the templates a change set goes from and to: upstream's ChangeSetTemplates.
+// A nil template is an empty one.
+type Templates struct {
+	// Deployed is the deployed template the change set goes from.
+	Deployed *cfntemplate.Object
+
+	// Generated is the template the change set was created from.
+	Generated *cfntemplate.Object
 }
 
 // Report is a change set, described, and its diagnosis.
@@ -43,8 +56,10 @@ type Report struct {
 }
 
 // NewDescriber returns a describer of the change set named by changeSetNameOrARN, of the stack named by stackNameOrARN; ARNs are better.
-func NewDescriber(cfn cloudformation.DescribeChangeSetAPIClient, io *iohelper.Helper, stackNameOrARN, changeSetNameOrARN string) *Describer {
-	return &Describer{cfn: cfn, io: io, stack: stackNameOrARN, changeSet: changeSetNameOrARN, stackDisplay: nameFromARN(stackNameOrARN), name: nameFromARN(changeSetNameOrARN)}
+// The templates are the ones the change set goes from and to, which a description of it is checked against, as [Describer.DescribeCurrentState] says.
+// They are required, as upstream's are since aws-cdk-cli#2045, so that no description with property values skips the check; [Describer.WaitForGone] reads neither, so a describer used only for it may have none.
+func NewDescriber(cfn cloudformation.DescribeChangeSetAPIClient, io *iohelper.Helper, stackNameOrARN, changeSetNameOrARN string, templates Templates) *Describer {
+	return &Describer{cfn: cfn, io: io, stack: stackNameOrARN, changeSet: changeSetNameOrARN, stackDisplay: nameFromARN(stackNameOrARN), name: nameFromARN(changeSetNameOrARN), templates: templates}
 }
 
 // WaitForSettled waits for the change set to stop being created, and describes it.
@@ -139,7 +154,13 @@ func (d *Describer) cancelled(ctx context.Context, err error) error {
 }
 
 // DescribeCurrentState describes the change set as it is now, without waiting for it to settle, with IncludePropertyValues and every page of its changes.
-// When CloudFormation says it left data out, the change set is described again without property values, and what was dropped is put back.
+//
+// Such a description doesn't always list every change, and the diff takes a difference between the templates in a value resolved at deploy time that the change set doesn't mention as no change.
+// So in two cases the change set is described again without property values, and what the first description left out is put back:
+//   - CloudFormation says in the reason that it left data out (aws-cdk-cli#1780);
+//   - the change set was created, and its description would hide a difference between the describer's templates, as [cfndiff.PropertiesHiddenByChangeSet] finds, since CloudFormation can leave out, without a warning, a change to a string holding JSON that only gains a key (aws-cdk-cli#2036).
+//
+// The second check costs a description only when a difference between the templates would otherwise be hidden.
 func (d *Describer) DescribeCurrentState(ctx context.Context) (*cloudformation.DescribeChangeSetOutput, error) {
 	detailed, err := d.describe(ctx, true)
 	if err != nil {
@@ -149,17 +170,41 @@ func (d *Describer) DescribeCurrentState(ctx context.Context) (*cloudformation.D
 	if detailed.Status == types.ChangeSetStatusCreatePending || detailed.Status == types.ChangeSetStatusCreateInProgress {
 		return detailed, nil
 	}
-	if !strings.Contains(aws.ToString(detailed.StatusReason), incompletePropertyValues) {
-		return detailed, nil
-	}
-	if err := d.io.Debugf(ctx, "Changeset %s on stack %s was described with incomplete data (%s); describing it again without property values to recover what was dropped", d.name, d.stackDisplay, aws.ToString(detailed.StatusReason)); err != nil {
-		return nil, err
+	if strings.Contains(aws.ToString(detailed.StatusReason), incompletePropertyValues) {
+		if err := d.io.Debugf(ctx, "Changeset %s on stack %s was described with incomplete data (%s); describing it again without property values to recover what was dropped", d.name, d.stackDisplay, aws.ToString(detailed.StatusReason)); err != nil {
+			return nil, err
+		}
+	} else {
+		hides, err := d.hidesTemplateDifferences(ctx, detailed)
+		if err != nil {
+			return nil, err
+		}
+		if !hides {
+			return detailed, nil
+		}
 	}
 	plain, err := d.describe(ctx, false)
 	if err != nil {
 		return nil, err
 	}
 	return mergeDescriptions(detailed, plain), nil
+}
+
+// hidesTemplateDifferences reports whether the description would hide a difference between the describer's templates, and names them at debug level when it would: upstream's hidesTemplateDifferences.
+// Only a created change set can hide anything.
+func (d *Describer) hidesTemplateDifferences(ctx context.Context, description *cloudformation.DescribeChangeSetOutput) (bool, error) {
+	if description.Status != types.ChangeSetStatusCreateComplete {
+		return false, nil
+	}
+	hidden := cfndiff.PropertiesHiddenByChangeSet(d.templates.Deployed, d.templates.Generated, description)
+	if len(hidden) == 0 {
+		return false, nil
+	}
+	names := make([]string, len(hidden))
+	for i, p := range hidden {
+		names[i] = p.LogicalID + "." + p.Property
+	}
+	return true, d.io.Debugf(ctx, "Changeset %s on stack %s did not mention the template differences of %s; describing it again without property values", d.name, d.stackDisplay, strings.Join(names, ", "))
 }
 
 // describe describes the change set once, with every page of its changes.

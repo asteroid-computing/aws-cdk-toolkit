@@ -20,6 +20,7 @@ import (
 	"github.com/asteroid-computing/aws-cdk-toolkit/cdkerr"
 	"github.com/asteroid-computing/aws-cdk-toolkit/cloudassembly"
 	"github.com/asteroid-computing/aws-cdk-toolkit/internal/cfnstack"
+	"github.com/asteroid-computing/aws-cdk-toolkit/internal/cfntemplate"
 	"github.com/asteroid-computing/aws-cdk-toolkit/internal/diagnose"
 	"github.com/asteroid-computing/aws-cdk-toolkit/internal/iohelper"
 	"github.com/asteroid-computing/aws-cdk-toolkit/internal/stackevents"
@@ -80,7 +81,7 @@ type Target struct {
 	// Deployed is the stack as [Lookup] returned it; its Name is the name the stack is deployed as.
 	Deployed *cfnstack.Stack
 
-	// Artifact is the stack's cloud assembly artifact, whose metadata names each event's construct; it may be nil.
+	// Artifact is the stack's cloud assembly artifact, whose metadata names each event's construct, and whose template a change set's description is checked against; it may be nil, and then the description isn't checked.
 	Artifact *cloudassembly.Stack
 
 	// TerminationProtection is whether the stack should have termination protection.
@@ -274,7 +275,7 @@ func Prepare(ctx context.Context, opts PrepareOptions) (*ChangeSet, error) {
 		if _, err := t.CFN.DeleteChangeSet(ctx, &cloudformation.DeleteChangeSetInput{StackName: aws.String(name), ChangeSetName: aws.String(csName)}); err != nil {
 			return nil, err
 		}
-		if err := diagnose.NewDescriber(t.CFN, t.IO, name, csName).WaitForGone(ctx); err != nil {
+		if err := diagnose.NewDescriber(t.CFN, t.IO, name, csName, diagnose.Templates{}).WaitForGone(ctx); err != nil {
 			return nil, err
 		}
 	}
@@ -343,7 +344,12 @@ func Prepare(ctx context.Context, opts PrepareOptions) (*ChangeSet, error) {
 		return fail(err)
 	}
 
-	report, err := diagnose.NewDescriber(t.CFN, t.IO, aws.ToString(out.StackId), aws.ToString(out.Id)).WaitAndCheck(ctx, t.Diagnoser)
+	templates, err := t.changeSetTemplates(ctx)
+	if err != nil {
+		c.cleanupAfterFailure(ctx)
+		return nil, err
+	}
+	report, err := diagnose.NewDescriber(t.CFN, t.IO, aws.ToString(out.StackId), aws.ToString(out.Id), templates).WaitAndCheck(ctx, t.Diagnoser)
 	if err != nil {
 		c.cleanupAfterFailure(ctx)
 		return nil, err
@@ -389,12 +395,50 @@ const forcedNoChanges = "You used the --force flag, but CloudFormation reported 
 // It doesn't wait for the change set: one still being created, or that failed, or that can't otherwise be executed, fails with its diagnosis' error, because blocking on someone else's change set would be worse than saying it isn't ready.
 // [ChangeSet.Cleanup] leaves the change set alone, since this deployment didn't create it.
 func DescribeExisting(ctx context.Context, t Target, nameOrARN string) (*ChangeSet, error) {
-	report, err := diagnose.NewDescriber(t.CFN, t.IO, t.Deployed.Name(), nameOrARN).DescribeForExecution(ctx, t.Diagnoser)
+	templates, err := t.changeSetTemplates(ctx)
+	if err != nil {
+		return nil, err
+	}
+	report, err := diagnose.NewDescriber(t.CFN, t.IO, t.Deployed.Name(), nameOrARN, templates).DescribeForExecution(ctx, t.Diagnoser)
 	if err != nil {
 		return nil, err
 	}
 	update := t.Deployed.Exists() && !t.Deployed.Status().IsReviewInProgress()
 	return &ChangeSet{t: t, id: uuid.NewV4().String(), description: report.ChangeSet, update: update, noChanges: diagnose.HasNoChanges(diagnose.ChangeSetFromDescription(report.ChangeSet))}, nil
+}
+
+// DeployedTemplate returns the deployed template a change set on stack goes from, which the change set's description is checked against (aws-cdk-cli#2045): the stack's template, or an empty one, without GetTemplate, when the stack doesn't exist, exists only as a REVIEW_IN_PROGRESS shell, or is being deleted.
+// Upstream's deployment reads a REVIEW_IN_PROGRESS shell's with GetTemplate, where the shell has never been deployed, so its deployed template is nothing, as J.7-D6 settles; its validation counts the shell, and a stack being deleted, as none, as this does.
+func DeployedTemplate(ctx context.Context, stack *cfnstack.Stack) (*cfntemplate.Object, error) {
+	if !newChangeSetEnv(stack).exists {
+		return &cfntemplate.Object{}, nil
+	}
+	return stack.Template(ctx)
+}
+
+// changeSetTemplates returns the templates a change set on the stack goes from and to, which its description is checked against: the deployed template, as [DeployedTemplate] reads it, and the artifact's: upstream's changeSetTemplates.
+func (t Target) changeSetTemplates(ctx context.Context) (diagnose.Templates, error) {
+	deployed, err := DeployedTemplate(ctx, t.Deployed)
+	if err != nil {
+		return diagnose.Templates{}, err
+	}
+	generated, err := t.generatedTemplate()
+	if err != nil {
+		return diagnose.Templates{}, err
+	}
+	return diagnose.Templates{Deployed: deployed, Generated: generated}, nil
+}
+
+// generatedTemplate returns the template of the stack's artifact, the one a change set on the stack is created from, as upstream's stackArtifact.template is, or an empty one without an artifact.
+func (t Target) generatedTemplate() (*cfntemplate.Object, error) {
+	if t.Artifact == nil {
+		return &cfntemplate.Object{}, nil
+	}
+	template, err := cfntemplate.ReadTemplateFile(t.Artifact.TemplatePath())
+	if err != nil {
+		return nil, &cdkerr.Error{Kind: cdkerr.KindAssembly, Msg: "reading the template of stack " + t.Artifact.DisplayName, Err: err}
+	}
+	return template, nil
 }
 
 // Result is the outcome of [ChangeSet.Execute]: [*Deployed], [*NeedsRollbackFirst] or [*ReplacementRequiresRollback].
@@ -642,7 +686,7 @@ func (c *ChangeSet) Cleanup(ctx context.Context) error {
 	if _, err := t.CFN.DeleteChangeSet(ctx, &cloudformation.DeleteChangeSetInput{StackName: aws.String(stackARN), ChangeSetName: aws.String(arn)}); err != nil {
 		return err
 	}
-	if err := diagnose.NewDescriber(t.CFN, t.IO, stackARN, arn).WaitForGone(ctx); err != nil {
+	if err := diagnose.NewDescriber(t.CFN, t.IO, stackARN, arn, diagnose.Templates{}).WaitForGone(ctx); err != nil {
 		return err
 	}
 	c.deleted = true

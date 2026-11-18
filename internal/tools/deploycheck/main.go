@@ -251,7 +251,7 @@ func run(ctx context.Context, args []string, profile, region string, noRollback,
 		if _, err := cfn.DeleteChangeSet(ctx, &cloudformation.DeleteChangeSetInput{StackName: aws.String(id), ChangeSetName: aws.String(args[3])}); err != nil {
 			return err
 		}
-		return diagnose.NewDescriber(cfn, io, id, args[3]).WaitForGone(ctx)
+		return diagnose.NewDescriber(cfn, io, id, args[3], diagnose.Templates{}).WaitForGone(ctx)
 	case "status":
 		return status(ctx, deployed)
 	}

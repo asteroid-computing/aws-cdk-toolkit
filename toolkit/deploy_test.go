@@ -748,9 +748,9 @@ func TestDeployDecisions(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		// No failed creation deleted, no skip check, which reads the template, and no change set prepared.
-		if got := e.calls("DeleteStack", "GetTemplate", "CreateChangeSet", "ExecuteChangeSet"); !slices.Equal(got, []string{"ExecuteChangeSet"}) {
-			t.Errorf("calls %v, want only the execution", got)
+		// No failed creation deleted, no skip check, and no change set prepared; the deployed template is read for each description of the change set, the approval's and the execution's, which are checked against it, as upstream's are since aws-cdk-cli#2045.
+		if got := e.calls("DeleteStack", "GetTemplate", "CreateChangeSet", "ExecuteChangeSet"); !slices.Equal(got, []string{"GetTemplate", "GetTemplate", "ExecuteChangeSet"}) {
+			t.Errorf("calls %v, want the deployed template read twice, then only the execution", got)
 		}
 		// The template asset is checked, and, though missing, neither built nor published.
 		if got := e.calls("ListObjectsV2", "PutObject"); !slices.Equal(got, []string{"ListObjectsV2"}) {

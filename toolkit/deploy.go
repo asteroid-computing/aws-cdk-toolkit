@@ -554,7 +554,16 @@ func (st *stackDeployment) run(ctx context.Context, resources int) (_ *DeployedS
 	var cs *cloudformation.DescribeChangeSetOutput
 	switch m := d.method.(type) {
 	case *ExecuteChangeSetDeployment:
-		r, err := diagnose.NewDescriber(st.target.cfn, d.sv.io, s.StackName, cmp.Or(m.Name, deploy.DefaultChangeSetName)).WaitAndCheck(ctx, st.target.diagnoser)
+		// The change set is checked against the deployed template and the stack's, as upstream's is since aws-cdk-cli#2045, and the deployed template is read through the deploy role, as J.7-D7 reads the approval's, where upstream reads it through the lookup role.
+		existing, err := cfnstack.Lookup(ctx, st.target.cfn, s.StackName, false)
+		if err != nil {
+			return nil, err
+		}
+		deployed, err := deploy.DeployedTemplate(ctx, existing)
+		if err != nil {
+			return nil, err
+		}
+		r, err := diagnose.NewDescriber(st.target.cfn, d.sv.io, s.StackName, cmp.Or(m.Name, deploy.DefaultChangeSetName), diagnose.Templates{Deployed: deployed, Generated: st.template}).WaitAndCheck(ctx, st.target.diagnoser)
 		if err != nil {
 			return nil, err
 		}

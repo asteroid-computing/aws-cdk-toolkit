@@ -14,6 +14,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/cloudformation"
 
+	"github.com/asteroid-computing/aws-cdk-toolkit/internal/cfntemplate"
 	"github.com/asteroid-computing/aws-cdk-toolkit/internal/diagnose"
 )
 
@@ -31,6 +32,10 @@ type DiffChangeSetOptions struct {
 
 	// ImportExistingResources has CloudFormation import resources that already exist, rather than fail to create them.
 	ImportExistingResources bool
+
+	// DeployedTemplate is the deployed template the diff compares against, which the change set's description is checked against with the artifact's, so that a description that would hide a difference between them is completed: upstream's deployedTemplate.
+	// Nil is an empty template.
+	DeployedTemplate *cfntemplate.Object
 }
 
 // DiffChangeSet creates a change set of opts.Template that is never executed, waits for CloudFormation to compute it, and has it checked: upstream's createDiffChangeSet, without its fallback, which is the caller's (J.6-D7).
@@ -101,7 +106,11 @@ func DiffChangeSet(ctx context.Context, opts DiffChangeSetOptions) (_ *ChangeSet
 	if err := t.IO.Debugf(ctx, "Initiated creation of changeset: %s; waiting for it to finish creating...", aws.ToString(out.Id)); err != nil {
 		return nil, err
 	}
-	report, err := diagnose.NewDescriber(t.CFN, t.IO, stackID, changeSetID).WaitAndCheck(ctx, t.Diagnoser)
+	generated, err := t.generatedTemplate()
+	if err != nil {
+		return nil, err
+	}
+	report, err := diagnose.NewDescriber(t.CFN, t.IO, stackID, changeSetID, diagnose.Templates{Deployed: opts.DeployedTemplate, Generated: generated}).WaitAndCheck(ctx, t.Diagnoser)
 	if err != nil {
 		if ctx.Err() != nil {
 			return nil, err

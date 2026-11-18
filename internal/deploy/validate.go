@@ -74,7 +74,11 @@ func ValidationChangeSet(ctx context.Context, opts ValidationChangeSetOptions) (
 			err = errors.Join(err, cerr)
 		}
 	}()
-	return diagnose.NewDescriber(t.CFN, t.IO, stackID, changeSetID).WaitForReport(ctx, t.Diagnoser)
+	templates, err := t.changeSetTemplates(ctx)
+	if err != nil {
+		return diagnose.Report{}, err
+	}
+	return diagnose.NewDescriber(t.CFN, t.IO, stackID, changeSetID, templates).WaitForReport(ctx, t.Diagnoser)
 }
 
 // cleanupValidation deletes the validation's change set, and, unless the stack existed before, the stack and waits for it, each failure a warning: the finally of upstream's createValidationChangeSet (M.10-D3).
