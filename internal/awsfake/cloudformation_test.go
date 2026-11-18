@@ -730,6 +730,30 @@ func TestDescribeChangeSet(t *testing.T) {
 			}
 		})
 	})
+	t.Run("returns the DeploymentConfig the change set was created with, with CloudFormation's defaults", func(t *testing.T) {
+		for _, tc := range []struct {
+			name string
+			sent *types.DeploymentConfig
+			want types.DeploymentConfig
+		}{
+			{"none", nil, types.DeploymentConfig{Mode: types.DeploymentConfigModeStandard, DisableRollback: aws.Bool(false)}},
+			{"standard", &types.DeploymentConfig{Mode: types.DeploymentConfigModeStandard}, types.DeploymentConfig{Mode: types.DeploymentConfigModeStandard, DisableRollback: aws.Bool(false)}},
+			{"express", &types.DeploymentConfig{Mode: types.DeploymentConfigModeExpress}, types.DeploymentConfig{Mode: types.DeploymentConfigModeExpress, DisableRollback: aws.Bool(true)}},
+			{"express with rollback", &types.DeploymentConfig{Mode: types.DeploymentConfigModeExpress, DisableRollback: aws.Bool(false)}, types.DeploymentConfig{Mode: types.DeploymentConfigModeExpress, DisableRollback: aws.Bool(false)}},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				run(t, func(t *testing.T, m *awsfake.CloudFormation, cfn *cloudformation.Client) {
+					m.CreateStackSync(awsfake.StackSetup{Name: "S"})
+					createChangeSet(t, cfn, &cloudformation.CreateChangeSetInput{StackName: aws.String("S"), ChangeSetName: aws.String("CS"), TemplateBody: aws.String(templateWithResource), DeploymentConfig: tc.sent})
+					flush()
+					got := describeChangeSet(t, cfn, "S", "CS").DeploymentConfig
+					if got == nil || got.Mode != tc.want.Mode || aws.ToBool(got.DisableRollback) != aws.ToBool(tc.want.DisableRollback) || got.DisableRollback == nil {
+						t.Errorf("DeploymentConfig = %+v, want %+v", got, tc.want)
+					}
+				})
+			})
+		}
+	})
 }
 
 func TestExecuteChangeSet(t *testing.T) {
@@ -816,6 +840,19 @@ func TestDeleteChangeSet(t *testing.T) {
 			}
 			wantStatus(t, cfn, "S", types.StackStatusReviewInProgress)
 		})
+	})
+}
+
+func TestDescribeStacksDeploymentConfig(t *testing.T) {
+	run(t, func(t *testing.T, m *awsfake.CloudFormation, cfn *cloudformation.Client) {
+		m.CreateStackSync(awsfake.StackSetup{Name: "S", DeploymentConfig: &types.DeploymentConfig{Mode: types.DeploymentConfigModeExpress}})
+		out, err := cfn.DescribeStacks(t.Context(), &cloudformation.DescribeStacksInput{StackName: aws.String("S")})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if dc := out.Stacks[0].DeploymentConfig; dc == nil || dc.Mode != types.DeploymentConfigModeExpress {
+			t.Errorf("DeploymentConfig = %+v, want the one set up", dc)
+		}
 	})
 }
 

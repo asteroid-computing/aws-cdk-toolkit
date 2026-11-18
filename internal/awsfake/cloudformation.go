@@ -54,6 +54,7 @@ import (
 //     A change set of the same name on the stack, whatever its status, is AlreadyExistsException.
 //     The change set starts CREATE_PENDING and UNAVAILABLE; after the delay, its changes are the override set for it, a synthetic Modify of TemplateURLChange when a template URL was given, or else computed: Add, Remove, and Modify (Replacement "False") of resources whose Properties differ, and a synthetic Modify of TemplateChange when only other sections differ.
 //     With no changes it is FAILED, "The submitted information didn't contain changes.", UNAVAILABLE, unless the changes weren't overridden and the stack is in a FAILED or ROLLBACK status, or the template, tags or parameters differ: then, as with changes, CREATE_COMPLETE and AVAILABLE.
+//   - A change set records the DeploymentConfig it was created with, and DescribeChangeSet returns it with CloudFormation's defaults: STANDARD, and rollback disabled for EXPRESS and not for STANDARD, as upstream's model does; a stack's DeploymentConfig, which DescribeStacks returns, is only what a test set up, since no operation records it.
 //   - DescribeChangeSet, ExecuteChangeSet, DeleteChangeSet and GetTemplate with a change set take its name, with the stack's, or its ARN, with or without the stack's; a missing change set is ChangeSetNotFound.
 //   - ExecuteChangeSet: the change set must be AVAILABLE, else InvalidChangeSetStatus; it is removed from the stack at once, other change sets left alone, and its template, and its non-empty parameters, tags and capabilities, are applied.
 //     CREATE_IN_PROGRESS or UPDATE_IN_PROGRESS, then as UpdateStack's outcome: *_COMPLETE, *_FAILED with DisableRollback, or a rollback after a further delay, which for an update restores the stack's previous template, parameters, tags and capabilities.
@@ -151,6 +152,9 @@ type FakeStack struct {
 	TerminationProtection bool
 	RoleARN               string
 
+	// DeploymentConfig is how CloudFormation ran the stack's last operation, as DescribeStacks returns it; only a test sets it.
+	DeploymentConfig *types.DeploymentConfig
+
 	// PhysicalIDs are the physical IDs of the stack's resources, by logical ID.
 	PhysicalIDs map[string]string
 
@@ -212,6 +216,9 @@ type FakeChangeSet struct {
 	Description     string
 	Changes         []types.Change
 	CreationTime    time.Time
+
+	// DeploymentConfig is the DeploymentConfig the change set was created with; DescribeChangeSet fills in CloudFormation's defaults.
+	DeploymentConfig *types.DeploymentConfig
 
 	// IncludeNestedStacks is whether the change set was created with IncludeNestedStacks, so that deleting it deletes its hierarchy.
 	IncludeNestedStacks bool
@@ -382,6 +389,7 @@ type StackSetup struct {
 	Outputs               []types.Output
 	TerminationProtection bool
 	RoleARN               string
+	DeploymentConfig      *types.DeploymentConfig
 
 	// PhysicalIDs are physical IDs for the template's resources, by logical ID; a resource without one is given one.
 	PhysicalIDs map[string]string
@@ -416,6 +424,7 @@ func (m *CloudFormation) CreateStackSync(s StackSetup) string {
 		Outputs:               s.Outputs,
 		TerminationProtection: s.TerminationProtection,
 		RoleARN:               s.RoleARN,
+		DeploymentConfig:      s.DeploymentConfig,
 		PhysicalIDs:           maps.Clone(s.PhysicalIDs),
 		CreationTime:          s.CreationTime,
 		LastUpdatedTime:       s.LastUpdatedTime,
@@ -461,6 +470,9 @@ type ChangeSetSetup struct {
 	Tags         []types.Tag
 	Capabilities []string
 	Description  string
+
+	// DeploymentConfig is the DeploymentConfig the change set was created with; nil means none was sent.
+	DeploymentConfig *types.DeploymentConfig
 
 	// IncludeNestedStacks marks the change set as created with IncludeNestedStacks, so that deleting it deletes the change sets its Changes name by ChangeSetId.
 	IncludeNestedStacks bool
@@ -517,6 +529,7 @@ func (m *CloudFormation) CreateChangeSetSync(s ChangeSetSetup) string {
 		Changes:         changes,
 		CreationTime:    time.Now(),
 
+		DeploymentConfig:    s.DeploymentConfig,
 		IncludeNestedStacks: s.IncludeNestedStacks,
 	}
 	st.ChangeSets = append(st.ChangeSets, cs)
@@ -947,6 +960,7 @@ func (m *CloudFormation) createChangeSet(r cfnRequest) (any, *cfnError) {
 		Description:     r.Get("Description"),
 		CreationTime:    time.Now(),
 
+		DeploymentConfig:    r.deploymentConfig(),
 		IncludeNestedStacks: r.Get("IncludeNestedStacks") == "true",
 	}
 	st.ChangeSets = append(st.ChangeSets, cs)
@@ -1009,20 +1023,21 @@ func (m *CloudFormation) describeChangeSet(r cfnRequest) (any, *cfnError) {
 	}
 	changes, next := pageOf(cs.Changes, r.Get("NextToken"), m.opts.PageSize)
 	return &cloudformation.DescribeChangeSetOutput{
-		ChangeSetId:     aws.String(cs.ID),
-		ChangeSetName:   aws.String(cs.Name),
-		StackId:         aws.String(cs.StackID),
-		StackName:       aws.String(st.Name),
-		Status:          types.ChangeSetStatus(cs.Status),
-		StatusReason:    optional(cs.StatusReason),
-		ExecutionStatus: types.ExecutionStatus(cs.ExecutionStatus),
-		Changes:         changes,
-		Parameters:      cs.Parameters,
-		Tags:            cs.Tags,
-		Capabilities:    capabilities(cs.Capabilities),
-		Description:     optional(cs.Description),
-		CreationTime:    new(cs.CreationTime),
-		NextToken:       optional(next),
+		ChangeSetId:      aws.String(cs.ID),
+		ChangeSetName:    aws.String(cs.Name),
+		StackId:          aws.String(cs.StackID),
+		StackName:        aws.String(st.Name),
+		Status:           types.ChangeSetStatus(cs.Status),
+		StatusReason:     optional(cs.StatusReason),
+		ExecutionStatus:  types.ExecutionStatus(cs.ExecutionStatus),
+		Changes:          changes,
+		Parameters:       cs.Parameters,
+		Tags:             cs.Tags,
+		Capabilities:     capabilities(cs.Capabilities),
+		Description:      optional(cs.Description),
+		CreationTime:     new(cs.CreationTime),
+		DeploymentConfig: changeSetDeploymentConfig(cs.DeploymentConfig),
+		NextToken:        optional(next),
 	}, nil
 }
 
@@ -1150,7 +1165,21 @@ func (st *FakeStack) description() types.Stack {
 		NotificationARNs:            st.NotificationARNs,
 		EnableTerminationProtection: aws.Bool(st.TerminationProtection),
 		RoleARN:                     optional(st.RoleARN),
+		DeploymentConfig:            st.DeploymentConfig,
 	}
+}
+
+// changeSetDeploymentConfig is the DeploymentConfig DescribeChangeSet returns for a change set created with config: the mode, STANDARD by default, and whether rollback is disabled, which an express change set is by default and a standard one never records.
+func changeSetDeploymentConfig(config *types.DeploymentConfig) *types.DeploymentConfig {
+	mode := types.DeploymentConfigModeStandard
+	var disable *bool
+	if config != nil {
+		mode, disable = cmp.Or(config.Mode, mode), config.DisableRollback
+	}
+	if disable == nil {
+		disable = aws.Bool(mode == types.DeploymentConfigModeExpress)
+	}
+	return &types.DeploymentConfig{Mode: mode, DisableRollback: disable}
 }
 
 func (m *CloudFormation) listStacks(r cfnRequest) (any, *cfnError) {
@@ -1856,6 +1885,18 @@ func (r cfnRequest) tags(name string) []types.Tag {
 		out = append(out, types.Tag{Key: aws.String(r.Get(prefix + "Key")), Value: aws.String(r.Get(prefix + "Value"))})
 	}
 	return out
+}
+
+// deploymentConfig decodes the DeploymentConfig parameter, or nil when it wasn't sent.
+func (r cfnRequest) deploymentConfig() *types.DeploymentConfig {
+	if !r.Has("DeploymentConfig.Mode") && !r.Has("DeploymentConfig.DisableRollback") {
+		return nil
+	}
+	dc := &types.DeploymentConfig{Mode: types.DeploymentConfigMode(r.Get("DeploymentConfig.Mode"))}
+	if r.Has("DeploymentConfig.DisableRollback") {
+		dc.DisableRollback = aws.Bool(r.Get("DeploymentConfig.DisableRollback") == "true")
+	}
+	return dc
 }
 
 // optional returns the parameter's value, or nil when it wasn't sent.
