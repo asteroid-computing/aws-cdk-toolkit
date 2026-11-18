@@ -32,7 +32,7 @@ import (
 // !!binary is a Buffer; !!timestamp is a Date, or an error when the scalar isn't a date; !!set is a Set and !!omap a Map, both {} to JSON.stringify; !!pairs makes each item a single-member object, so [1, 2] is [{"1": null}, {"2": null}]; and !!merge makes its member a merge key, which drops the member.
 //
 // Because upstream writes YAML with the yaml-1.1 schema but reads it with the core schema, a string such as "0o17" is written plain and read back as a number, here as upstream (ADR 0001 lists it among the upstream defects mirrored).
-// Upstream also writes a string of only spaces and newlines, such as " \n", as a block literal whose lines of only spaces read back as empty lines, so the spaces are lost, here as upstream.
+// Upstream also writes a string of only spaces and newlines, such as " \n", as a block literal whose lines of only spaces read back as empty lines, so the spaces are lost, here as upstream (mirrored, as approved on #216).
 //
 // A duplicate key takes its first position and its last value, as it does upstream, which reads templates as CloudFormation does; an empty document is nil.
 // An alias is the value of its anchor, the same *Object or slice where the anchor is a collection.

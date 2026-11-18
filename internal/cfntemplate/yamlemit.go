@@ -336,6 +336,8 @@ var (
 // blockLiteral writes s as a block literal, as the yaml package's blockString does when folding is turned off.
 func blockLiteral(s string, c emitContext) string {
 	// A block can't end in whitespace unless its last line has other text.
+	// The yaml package at 2.9.1 lets everything else through, a string of only spaces and newlines such as " \n" included, though the lines of only spaces it writes for one read back as empty lines, losing the spaces.
+	// That is mirrored upstream behaviour, approved on #216: the bytes match the CDK CLI's, and the value reads back as upstream reads it (TestYAMLBlankLines).
 	if lastLineBlank.MatchString(s) {
 		return quoted(s, c)
 	}
