@@ -14,7 +14,7 @@ import (
 	"github.com/asteroid-computing/aws-cdk-toolkit/iohost"
 )
 
-// The tests of a stack diff's destructive changes (aws-cdk-cli #2011, #2021): upstream's api/diff/destructive-changes.test.ts, the 6 of findDestructiveChanges's 7 that don't need moves, which are J.8's; diff.test.ts's displayedDiffs and constructPaths tests, on the formatter's output, less the move test; and actions/diff.test.ts's "reports destructive changes per stack".
+// The tests of a stack diff's destructive changes (aws-cdk-cli #2011, #2021): upstream's api/diff/destructive-changes.test.ts, findDestructiveChanges's 7; diff.test.ts's displayedDiffs and constructPaths tests, on the formatter's output, less "displayedDiffs keeps moves when mangled non-ASCII changes are left out", which waits for J.8 (#78); and actions/diff.test.ts's "reports destructive changes per stack".
 // formatDestructiveChange and describeDestructiveImpact are the CLI's output, which toolkit-lib doesn't export, so their tests aren't ported.
 
 // destructiveOld and destructiveNew are upstream's templates for the first test.
@@ -90,6 +90,14 @@ func TestFindDestructiveChangesUpstream(t *testing.T) {
 		// A diff that isn't strict has already left it out, so the finder is called on the full diff.
 		d := fullDiff(t, `{"Resources": {"CDKMetadata": {"Type": "AWS::CDK::Metadata", "Properties": {"Analytics": "v2"}}}}`, `{}`)
 		wantDestructive(t, findDestructiveChanges("MyStack", d, nil))
+	})
+	t.Run("reports where a moved resource was moved to", func(t *testing.T) {
+		d := fullDiff(t, `{"Resources": {"Removed": {"Type": "AWS::SNS::Topic"}}}`, `{}`)
+		move := &cfndiff.Move{Direction: "to", StackName: "OtherStack", LogicalID: "Moved"}
+		resource(t, d, "Removed").Move = move
+		wantDestructive(t, findDestructiveChanges("MyStack", d, nil),
+			iohost.DestructiveChange{StackName: "MyStack", LogicalID: "Removed", ResourceType: "AWS::SNS::Topic", Impact: cfndiff.WillDestroy, Move: move},
+		)
 	})
 	t.Run("returns nothing when there are no diffs", func(t *testing.T) {
 		wantDestructive(t, findDestructiveChanges("MyStack", fullDiff(t, `{}`, `{}`), nil))

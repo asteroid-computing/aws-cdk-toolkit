@@ -248,7 +248,7 @@
 // Each stack's entry lists the destructive changes of the diffs shown, its nested stacks' included: the resources they replace, may replace, destroy or orphan, without the AWS::CDK::Metadata resource, as upstream's do; the deploy approval's (CDK_TOOLKIT_I5060) arrive with J.7.
 // It departs from upstream where upstream is wrong, or where Go idiom differs (#76):
 //
-//   - the result, and the payloads, hold the diffs as a tree of each stack and its nested stacks, in selection order, where upstream's is one map by name, in which names collide, so that a nested stack's destructive changes can be lost under another's name (J.6-D2);
+//   - the result, and the payloads, hold the diffs as a tree of each stack and its nested stacks, in selection order, where upstream's is one map by name, in which names collide (J.6-D2);
 //   - each nested stack's diff is computed and shown for itself, where upstream caches diffs by name, so two undeployed nested stacks with one logical ID under different parents both show the first one's (J.6-D3);
 //   - only the CheckBootstrapVersion rule is hidden from a diff that isn't strict, where upstream hides every change to Rules beside it, so that cdk diff omits a changed rule and counts the stack as unchanged (J.6-D4);
 //   - the re-diff that hides likely mangled characters keeps the import marking, and the diffs returned are those shown, where upstream's re-diff drops the import, and its result keeps the unfiltered, unmangled diff (J.6-D5);

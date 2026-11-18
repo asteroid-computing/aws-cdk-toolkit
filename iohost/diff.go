@@ -38,7 +38,7 @@ type StackDiff struct {
 
 // DestructiveChange is a resource change that replaces, deletes or orphans an existing physical resource: upstream's DestructiveChange.
 //
-// Changes are listed by node of the diff's tree, so two nested stacks with one name each report their own, where upstream's, read from a map by name, would see only one of them (J.6-D2, J.6-D3).
+// Changes are listed per node of the diff's tree, as the diffs are (J.6-D2).
 type DestructiveChange struct {
 	// StackName is the name of the stack that holds the resource, as its header shows it: the root's display name, or a nested stack's physical name or, when it isn't deployed, its logical ID.
 	StackName string
