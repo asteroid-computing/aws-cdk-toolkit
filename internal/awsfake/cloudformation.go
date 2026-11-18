@@ -46,6 +46,8 @@ import (
 //   - RollbackStack: only from CREATE_FAILED or UPDATE_FAILED, else ValidationError; ROLLBACK_IN_PROGRESS, a DELETE_COMPLETE event for each resource the creation made, in reverse order, and ROLLBACK_COMPLETE, or UPDATE_ROLLBACK_IN_PROGRESS and UPDATE_ROLLBACK_COMPLETE, restoring the template, parameters, tags and capabilities from before the update; it returns the stack's ID and the operation's.
 //   - ContinueUpdateRollback: only from UPDATE_ROLLBACK_FAILED, else ValidationError; UPDATE_ROLLBACK_IN_PROGRESS, then UPDATE_ROLLBACK_COMPLETE, restoring the stack as RollbackStack does.
 //     ResourcesToSkip names resources that failed the last rollback, which then count as rolled back; any other is a ValidationError, except a nested stack's resource, named <stack name>.<logical ID>, which the model has no nested stacks to check.
+//     ForceRollback skips every resource that failed the last rollback, as CloudFormation skips those in UPDATE_FAILED, and sending it with ResourcesToSkip is a ValidationError, as the SDK documents.
+//     Each resource skipped either way gets an UPDATE_COMPLETE event with the reason "Resource skipped during UpdateRollback", as CloudFormation reports it.
 //   - A rollback fails, for a resource whose Properties have FailRollback: true: an automatic rollback, RollbackStack and ContinueUpdateRollback alike end UPDATE_ROLLBACK_FAILED, with an UPDATE_FAILED event for the resource, or, for a creation, ROLLBACK_FAILED, with a DELETE_FAILED event; ContinueUpdateRollback fails again unless the resource is skipped (G.7-D8).
 //   - UpdateTerminationProtection: sets it at once.
 //   - CreateChangeSet: type CREATE makes a REVIEW_IN_PROGRESS stack, or reuses one already in REVIEW_IN_PROGRESS, and fails with AlreadyExistsException for any other existing stack; type UPDATE, the default, needs the stack.
@@ -799,6 +801,12 @@ func (m *CloudFormation) continueUpdateRollback(r cfnRequest) (any, *cfnError) {
 		return nil, validationError("Stack [%s] is in %s state and can not be continued", st.Name, st.Status)
 	}
 	skip := r.list("ResourcesToSkip")
+	if r.Get("ForceRollback") == "true" {
+		if len(skip) > 0 {
+			return nil, validationError("ForceRollback and ResourcesToSkip are mutually exclusive")
+		}
+		skip = slices.Clone(st.rollbackFailures)
+	}
 	for _, id := range skip {
 		if !strings.Contains(id, ".") && !slices.Contains(st.rollbackFailures, id) {
 			return nil, validationError("Resource [%s] can not be skipped: it is not one the last rollback of stack [%s] failed on", id, st.Name)
@@ -849,12 +857,20 @@ func (m *CloudFormation) rollBackCreation(st *FakeStack, tpl *cfntemplate.Object
 	m.transition(st, "ROLLBACK_COMPLETE", "", op)
 }
 
+// skippedDuringUpdateRollback is the reason of the event CloudFormation reports for a resource a continued rollback skipped.
+const skippedDuringUpdateRollback = "Resource skipped during UpdateRollback"
+
 // rollBackUpdate rolls back a failed update from tpl, ending UPDATE_ROLLBACK_COMPLETE with the stack restored, or UPDATE_ROLLBACK_FAILED when a resource of tpl whose rollback fails isn't among skip.
+// A resource of tpl among skip gets an UPDATE_COMPLETE event saying it was skipped, as CloudFormation reports it.
 func (m *CloudFormation) rollBackUpdate(st *FakeStack, tpl *cfntemplate.Object, skip []string, op string) {
 	resources := templateResources(tpl)
 	var failures []string
 	for _, id := range resources.Keys() {
-		if rollbackFails(field(resources, id)) && !slices.Contains(skip, id) {
+		switch {
+		case slices.Contains(skip, id):
+			m.addResourceEvent(st, id, resourceType(resources, id), "UPDATE_COMPLETE", op)
+			st.Events[0].ResourceStatusReason = aws.String(skippedDuringUpdateRollback)
+		case rollbackFails(field(resources, id)):
 			failures = append(failures, id)
 		}
 	}

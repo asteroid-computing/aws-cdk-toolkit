@@ -931,7 +931,7 @@ func TestDeployDecisions(t *testing.T) {
 		if len(c) != 1 {
 			t.Fatalf("%d continued rollbacks, want 1", len(c))
 		}
-		awsfake.WantParams(t, c[0], map[string]string{"ResourcesToSkip.member.1": "R"})
+		awsfake.WantParams(t, c[0], map[string]string{"ForceRollback": "true"})
 		// The retry rolls back on failure, though the deployment asked for no rollback.
 		executed := e.f.CallsTo("ExecuteChangeSet")
 		if last := executed[len(executed)-1]; last.Params.Get("DisableRollback") != "" {

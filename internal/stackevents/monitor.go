@@ -75,6 +75,9 @@ type Result struct {
 
 	// StabilizingResources are the resources that Express Mode reported complete while they were still settling.
 	StabilizingResources []StabilizingResource
+
+	// SkippedResources are the resources CloudFormation skipped while continuing an update rollback.
+	SkippedResources []SkippedResource
 }
 
 // NewMonitor returns a monitor of opts.StackARN, read with cfn, which reports to io.
@@ -161,7 +164,7 @@ func (m *Monitor) Stop(ctx context.Context) (Result, error) {
 	if err := m.io.Notify(ctx, iohost.ToolkitI5503.Msg("Completed "+m.name, m.controlEvent())); err != nil {
 		return Result{}, err
 	}
-	return Result{Errors: m.poller.Errors(), DeleteFailures: m.poller.DeleteFailures(), StabilizingResources: m.poller.StabilizingResources()}, m.hostErr
+	return Result{Errors: m.poller.Errors(), DeleteFailures: m.poller.DeleteFailures(), StabilizingResources: m.poller.StabilizingResources(), SkippedResources: m.poller.SkippedResources()}, m.hostErr
 }
 
 func (m *Monitor) controlEvent() iohost.StackMonitoringControlEvent {

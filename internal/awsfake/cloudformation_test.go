@@ -553,6 +553,72 @@ func TestRollbackExtensions(t *testing.T) {
 			}
 		})
 	})
+	skippedEvents := func(t *testing.T, cfn *cloudformation.Client) []string {
+		var out []string
+		for _, e := range stackEvents(t, cfn, &cloudformation.DescribeStackEventsInput{StackName: aws.String("S")}).StackEvents {
+			if aws.ToString(e.ResourceStatusReason) == "Resource skipped during UpdateRollback" {
+				out = append(out, aws.ToString(e.LogicalResourceId)+" "+string(e.ResourceStatus))
+			}
+		}
+		return out
+	}
+	rollbackFailed := func(t *testing.T, cfn *cloudformation.Client) {
+		t.Helper()
+		createStack(t, cfn, "S", templateWithResource)
+		failedUpdate(t, cfn, failsRollback)
+		if _, err := cfn.RollbackStack(t.Context(), &cloudformation.RollbackStackInput{StackName: aws.String("S")}); err != nil {
+			t.Fatal(err)
+		}
+		flush()
+		wantStatus(t, cfn, "S", types.StackStatusUpdateRollbackFailed)
+	}
+	t.Run("a resource skipped by name is reported skipped", func(t *testing.T) {
+		run(t, func(t *testing.T, m *awsfake.CloudFormation, cfn *cloudformation.Client) {
+			rollbackFailed(t, cfn)
+			if _, err := cfn.ContinueUpdateRollback(t.Context(), &cloudformation.ContinueUpdateRollbackInput{StackName: aws.String("S"), ResourcesToSkip: []string{"Res"}}); err != nil {
+				t.Fatal(err)
+			}
+			flush()
+			wantStatus(t, cfn, "S", types.StackStatusUpdateRollbackComplete)
+			if got := skippedEvents(t, cfn); !slices.Equal(got, []string{"Res UPDATE_COMPLETE"}) {
+				t.Errorf("skipped events = %v, want Res's", got)
+			}
+		})
+	})
+	t.Run("ForceRollback skips the resources the last rollback failed on, reporting each", func(t *testing.T) {
+		run(t, func(t *testing.T, m *awsfake.CloudFormation, cfn *cloudformation.Client) {
+			rollbackFailed(t, cfn)
+			if _, err := cfn.ContinueUpdateRollback(t.Context(), &cloudformation.ContinueUpdateRollbackInput{StackName: aws.String("S"), ForceRollback: aws.Bool(true)}); err != nil {
+				t.Fatal(err)
+			}
+			flush()
+			wantStatus(t, cfn, "S", types.StackStatusUpdateRollbackComplete)
+			if got := skippedEvents(t, cfn); !slices.Equal(got, []string{"Res UPDATE_COMPLETE"}) {
+				t.Errorf("skipped events = %v, want Res's", got)
+			}
+		})
+	})
+	t.Run("ForceRollback skips nothing that didn't fail the last rollback", func(t *testing.T) {
+		run(t, func(t *testing.T, m *awsfake.CloudFormation, cfn *cloudformation.Client) {
+			// Set up directly, the stack has no resource in UPDATE_FAILED, so the resource fails this rollback too.
+			m.CreateStackSync(awsfake.StackSetup{Name: "S", Status: "UPDATE_ROLLBACK_FAILED", TemplateBody: failsRollback})
+			if _, err := cfn.ContinueUpdateRollback(t.Context(), &cloudformation.ContinueUpdateRollbackInput{StackName: aws.String("S"), ForceRollback: aws.Bool(true)}); err != nil {
+				t.Fatal(err)
+			}
+			flush()
+			wantStatus(t, cfn, "S", types.StackStatusUpdateRollbackFailed)
+			if got := skippedEvents(t, cfn); len(got) != 0 {
+				t.Errorf("skipped events = %v, want none", got)
+			}
+		})
+	})
+	t.Run("ForceRollback with ResourcesToSkip is refused", func(t *testing.T) {
+		run(t, func(t *testing.T, m *awsfake.CloudFormation, cfn *cloudformation.Client) {
+			rollbackFailed(t, cfn)
+			_, err := cfn.ContinueUpdateRollback(t.Context(), &cloudformation.ContinueUpdateRollbackInput{StackName: aws.String("S"), ForceRollback: aws.Bool(true), ResourcesToSkip: []string{"Res"}})
+			wantAPIError(t, err, "ValidationError", "mutually exclusive")
+		})
+	})
 	t.Run("a creation whose rollback fails ends ROLLBACK_FAILED", func(t *testing.T) {
 		run(t, func(t *testing.T, m *awsfake.CloudFormation, cfn *cloudformation.Client) {
 			if _, err := cfn.CreateStack(t.Context(), &cloudformation.CreateStackInput{StackName: aws.String("S"), TemplateBody: aws.String(failsRollback)}); err != nil {
