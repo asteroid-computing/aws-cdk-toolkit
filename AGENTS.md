@@ -16,7 +16,7 @@ When asking how something should behave, read the upstream source at that commit
 - **`.claude/rules/<area>.md` holds the rules that apply now**, one file per area, which load when a session works on that area's paths.
   Each rule is a statement, one sentence that starts "Because", and links to the issues and PRs behind it.
   A rule is edited in place, and git is its history.
-- **An issue is the brief for one piece of work**, and the project board is the order.
+- **An issue is the brief for one piece of work** (`.github/ISSUE_TEMPLATE/brief.md`), and the project board is the order.
 - **A decision is written where it applies:** an answer for one issue goes in that issue's Decided section, in words with the date; a lasting rule is an edit to its `.claude/rules` file once the code exists; direction not yet built goes in its epic's Decided section.
 - **There are no new ADRs.**
   From 2026-11-19 a new decision is recorded in its issue's Decided section, in words with the date, and in `.claude/rules/<area>.md` once the code it governs exists; it is never an ADR amendment or a new ADR (owner, 2026-11-19).
@@ -78,6 +78,18 @@ When asking how something should behave, read the upstream source at that commit
 - **Surface decisions, don't make them silently.**
   When a change needs a choice the code, docs, rules or upstream don't settle, raise it with the options, your reasoning and a recommendation, then stop.
   Once the owner agrees, record the answer where it applies (see "Where things are written"), never as an ADR or an ADR amendment.
+
+## Working in a session
+
+- **The issue body is the brief.**
+  Read it with `gh issue view N`, with every rules file and upstream file it links to.
+  If the brief is not enough to do the work, ask; do not fill the gap yourself.
+- **An issue is ready when a session that has never seen the conversation that planned it could do the work from it alone, and everything it builds on has merged.**
+  The project board's Ready status marks it, and a session starts only on a Ready issue.
+  An issue written before the brief template is rewritten as a brief when it comes up to be worked on, with any decision it cites by number written out in words.
+- **Scope stays the issue's.**
+  Anything found along the way becomes a follow-up issue, its body naming the source issue and PR; do not widen the PR.
+- **A change to a rule** is proposed in the PR as an edit to its `.claude/rules` file, and listed in the hand-back as a choice for the owner.
 
 ## Line length and formatting
 
