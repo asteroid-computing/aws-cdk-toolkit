@@ -9,6 +9,21 @@ The decision and its reasoning are in [ADR 0001](docs/getting-started/adr-0001-p
 The port is translated from one pinned upstream commit, recorded in [upstream baseline](docs/getting-started/upstream-baseline.md).
 When asking how something should behave, read the upstream source at that commit, not upstream `main`.
 
+## Where things are written
+
+- **Doc comments say what the code is and does; other comments say why the code does what it does where its names cannot.**
+  Every comment is about the code it sits on and stays true while that code is unchanged, so none cites an issue, a PR, an ADR or a decision, tells the history or holds a TODO; the reason for a project decision is its rule's "Because", and work still to do is an issue.
+- **`.claude/rules/<area>.md` holds the rules that apply now**, one file per area, which load when a session works on that area's paths.
+  Each rule is a statement, one sentence that starts "Because", and links to the issues and PRs behind it.
+  A rule is edited in place, and git is its history.
+- **An issue is the brief for one piece of work**, and the project board is the order.
+- **A decision is written where it applies:** an answer for one issue goes in that issue's Decided section, in words with the date; a lasting rule is an edit to its `.claude/rules` file once the code exists; direction not yet built goes in its epic's Decided section.
+- **There are no new ADRs.**
+  From 2026-11-19 a new decision is recorded in its issue's Decided section, in words with the date, and in `.claude/rules/<area>.md` once the code it governs exists; it is never an ADR amendment or a new ADR (owner, 2026-11-19).
+  The ADRs in `docs/getting-started` still describe what was built before then, until each area's rules move into `.claude/rules`; where a rules file covers an area, it wins.
+- **The `pr-reviewer` subagent** (`.claude/agents/pr-reviewer.md`) reviews a pull request against its issue, the rules for the paths it changes and this file, and reports; run it before handing a pull request back.
+- **This file** holds what applies everywhere.
+
 ## Layout
 
 - `toolkit/`, `cdkerr/`, `cloudassembly/`, `iohost/`, `iohost/console/`, `cfndiff/`, `toolkittest/`: the public packages, laid out as ADR 0001 sets out.
@@ -26,8 +41,9 @@ When asking how something should behave, read the upstream source at that commit
   Never edit it by hand.
 - `cmd/walle/`: the developer task runner, its own Go module.
   `internal/upstream` holds the upstream pin.
-- `docs/getting-started/`: ADRs (`adr-NNNN-slug.md`) and developer documentation.
+- `docs/getting-started/`: the ADRs (`adr-NNNN-slug.md`), which take no new decisions, and developer documentation.
   All documentation goes here for now.
+- `.claude/rules/`: the rules that apply now, one file per area; `.claude/agents/`: the `pr-reviewer` subagent.
 - `.github/workflows/`: CI, which runs `./walle check`, and the release workflow.
 - `release-please-config.json`, `.release-please-manifest.json` and `CHANGELOG.md`: release-please's configuration, and the files its release pull request writes.
   Never edit the manifest or the changelog by hand; see [releasing](docs/getting-started/releasing.md).
@@ -43,17 +59,24 @@ When asking how something should behave, read the upstream source at that commit
 - **Keep the library's `go.mod` lean.**
   Every consumer inherits it.
   Developer tools and their dependencies belong in `cmd/walle/go.mod`, as `tool` directives.
-- **Read the package documentation before changing a package.**
-  Package docs record the design decisions and the upstream behaviour they mirror or deliberately diverge from.
+- **Read the package documentation, and the rules files for its paths, before changing a package.**
+  Package docs say what the package does, including where it deliberately behaves differently from upstream; the project's reasons are in the area's rules file, or, until the area has one, in the ADRs and the issues.
 - **Follow the [Google Go style guide](https://google.github.io/styleguide/go/)** (guide, decisions, best practices).
   Where the TypeScript shape and Go idiom disagree, Go idiom wins; ADR 0001 lists the standing translations.
+- **Comments follow the Google Go Style Guide** (https://google.github.io/styleguide/go/guide#clarity, https://go.dev/doc/comment).
+  A doc comment says what the package, type or function is and does, for anyone using it: what it returns or does, its special cases, its units, its errors, and whether it is safe for concurrent use.
+  A comment in a function body explains why the code does what it does where its names cannot, and never restates what the code already says: why an ignored error is safe, what an empty `switch` clause is for, what a line that looks common but is not does.
+  Every comment is about the code it sits on and stays true while that code is unchanged: none cites an ADR, an issue, a PR, a decision or a question, including this repository's item and decision IDs such as `K.3`, `K.3-D9` or `EJ-1`, tells the history, or holds a `TODO`, `FIXME`, `XXX` or `BUG` note, because work still to do is an issue; an external fact the code depends on (for example `golang/go#22682`) may be named, and so may the upstream file a port follows.
+  Directives (`//go:build`, `//go:generate`, `//go:embed` and the rest, https://go.dev/wiki/Comments) are code, not comments.
+  Comments are written one sentence per line, never wrapped, unlike the style guide's column limit (see below).
+  New and changed comments follow this rule now; existing comments are cleaned up one area at a time, after that area's rules file lands, so don't strip citations from code a change doesn't otherwise touch.
 - **Attribute what we didn't write.**
   Every Go file starts with the licence header, and a file that ports upstream code adds its derivation line; `./walle headers` adds it, and `./walle check` enforces the header.
   Material copied verbatim carries no header, and a Licence note in a README beside it instead.
   See [ADR 0002](docs/getting-started/adr-0002-licence-and-upstream-attribution.md).
 - **Surface decisions, don't make them silently.**
-  When a change needs a choice the code, docs or upstream don't settle, raise it with the options, your reasoning and a recommendation.
-  Record accepted decisions as ADRs.
+  When a change needs a choice the code, docs, rules or upstream don't settle, raise it with the options, your reasoning and a recommendation, then stop.
+  Once the owner agrees, record the answer where it applies (see "Where things are written"), never as an ADR or an ADR amendment.
 
 ## Line length and formatting
 
