@@ -20,6 +20,7 @@ When asking how something should behave, read the upstream source at that commit
 - **A decision is written where it applies:** an answer for one issue goes in that issue's Decided section, in words with the date; a lasting rule is an edit to its `.claude/rules` file once the code exists; direction not yet built goes in its epic's Decided section.
 - **There are no new ADRs.**
   From 2026-11-19 a new decision is recorded in its issue's Decided section, in words with the date, and in `.claude/rules/<area>.md` once the code it governs exists; it is never an ADR amendment or a new ADR (owner, 2026-11-19).
+  The one exception is the rewrite of ADR 0001 that moves the upstream baseline to toolkit-lib 1.46.1, already under way on that date, which is the ADRs' last amendment.
   The ADRs in `docs/getting-started` still describe what was built before then, until each area's rules move into `.claude/rules`; where a rules file covers an area, it wins.
 - **The `pr-reviewer` subagent** (`.claude/agents/pr-reviewer.md`) reviews a pull request against its issue, the rules for the paths it changes and this file, and reports; run it before handing a pull request back.
 - **This file** holds what applies everywhere.
@@ -106,3 +107,4 @@ Each epic is an issue, and its items are sub-issues.
 Pull request titles should follow the same [Conventional Commits](https://www.conventionalcommits.org/en/v1.0.0/) format as commits.
 For example: `feat(cloudassembly): load nested assemblies`.
 A squash merge makes the title the commit on `main`, and release-please builds the changelog and the next version from those commits, as [releasing](docs/getting-started/releasing.md) explains.
+A pull request body says `Closes #N` only when merging it finishes issue N, because GitHub closes the issue on merge wherever the words appear; otherwise it says `Refs #N`.
