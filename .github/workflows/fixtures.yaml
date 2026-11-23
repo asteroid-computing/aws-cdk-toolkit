@@ -86,6 +86,8 @@ jobs:
           name: fixtures
           path: internal/fixtures/synth
           if-no-files-found: error
+          # The fixtures are committed as they are, so a hidden file among them must reach the commit job too.
+          include-hidden-files: true
           retention-days: 1
 
   commit:
@@ -129,7 +131,6 @@ jobs:
           path: internal/fixtures/synth
 
       # Without owner or repositories inputs, the token is scoped to this repository, and it is revoked when the job ends.
-      # As in release-please.yaml, client-id is v3's input, which actionlint 1.7.12 wrongly reports as undefined.
       - name: Create a GitHub App token
         id: app-token
         if: steps.branch.outputs.current == 'true'
