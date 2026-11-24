@@ -59,8 +59,10 @@ func TestDockerExists(t *testing.T) {
 	if got := fake.commandLines(t); got[0] != "docker inspect foo" {
 		t.Errorf("command lines = %q", got)
 	}
-	if len(msgs) != 0 {
-		t.Errorf("inspect sent %v, want nothing", msgs)
+	// Each inspect sends its command line, as upstream's has since toolkit-lib 1.43.0.
+	want := []sent{{iohost.AssetEventShellOpen, "docker inspect foo"}, {iohost.AssetEventShellOpen, "docker inspect absent-docker"}, {iohost.AssetEventShellOpen, "docker inspect absent-podman"}, {iohost.AssetEventShellOpen, "docker inspect other"}}
+	if !slices.Equal(msgs, want) {
+		t.Errorf("inspect sent %v, want %v", msgs, want)
 	}
 
 	// An error that isn't a command's failure, such as a missing docker CLI, is an error too.
@@ -164,10 +166,25 @@ func TestRegistryHost(t *testing.T) {
 	}
 }
 
-// docker push and tag send their command lines and output; login sends nothing, and its password goes to standard input.
-func TestDockerTagPushLogin(t *testing.T) {
-	fake := newFakeDocker(t, "docker", `push*) echo layer; echo done;;
-login*) echo 'WARNING! Your password will be stored unencrypted';;`)
+// From upstream's 'ignore' output destination in shell.ts: an ignored command sends its command line, but none of its output, on either stream.
+func TestDockerIgnore(t *testing.T) {
+	fake := newFakeDocker(t, "docker", `login*) echo 'WARNING! Your password will be stored unencrypted' >&2; echo 'Login Succeeded';;`)
+	var msgs []sent
+	out, err := testDocker("docker", &msgs).execute(t.Context(), []string{"login", "--password-stdin", "host"}, execOptions{runOptions: runOptions{stdin: "secret"}, ignore: true})
+	if err != nil || out != "Login Succeeded\n" {
+		t.Errorf("execute = %q, %v, want the command's standard output", out, err)
+	}
+	if want := []sent{{iohost.AssetEventShellOpen, "docker login --password-stdin host"}}; !slices.Equal(msgs, want) {
+		t.Errorf("messages = %v, want %v", msgs, want)
+	}
+	if calls := fake.calls(t); len(calls) != 1 || calls[0].stdin != "secret" {
+		t.Errorf("calls = %+v, want one with the password on standard input", calls)
+	}
+}
+
+// docker push and tag send their command lines and output.
+func TestDockerTagPush(t *testing.T) {
+	fake := newFakeDocker(t, "docker", `push*) echo layer; echo done;;`)
 	var msgs []sent
 	d := testDocker("docker", &msgs)
 	if err := d.tag(t.Context(), "a", "b"); err != nil {

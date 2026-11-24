@@ -2,9 +2,80 @@
 
 A native Go port of [`@aws-cdk/toolkit-lib`](https://github.com/aws/aws-cdk-cli/tree/main/packages/%40aws-cdk/toolkit-lib), the library behind the AWS CDK CLI: synthesize, diff, deploy and destroy CDK apps from Go, without Node in the deploy path.
 
-It is in early development and has no usable API yet.
+This is an independent project.
+It is not affiliated with, endorsed by or supported by Amazon Web Services; AWS and AWS CDK are trademarks of Amazon.com, Inc. or its affiliates.
+Report problems with this port here, not to the AWS CDK project.
+
+## Status
+
+The port is in active development and has not reached v1.0.0.
+Its API may change in any release before then, and the release notes say what changed.
+
+It follows one pinned upstream commit, which [upstream baseline](docs/getting-started/upstream-baseline.md) records, and translates upstream's behaviour from that commit rather than from upstream's `main`.
+Where the port deliberately behaves differently, the package documentation says so.
+
+## Install
+
+The library needs Go 1.27 or later.
+
+```bash
+go get github.com/asteroid-computing/aws-cdk-toolkit
+```
+
+## Use
+
+A `toolkit.Toolkit` runs actions, such as `Synth`, `Diff`, `Deploy` and `Destroy`, on the cloud assembly a source produces.
+This deploys every stack of the CDK app in `./infra`, with the default AWS credentials and region:
+
+```go
+package main
+
+import (
+	"context"
+	"fmt"
+	"log"
+
+	"github.com/asteroid-computing/aws-cdk-toolkit/toolkit"
+)
+
+func main() {
+	ctx := context.Background()
+
+	tk, err := toolkit.New(toolkit.Options{})
+	if err != nil {
+		log.Fatal(err)
+	}
+
+	// The CDK app in ./infra, run as cdk.json's "app" would run it.
+	app := toolkit.FromCdkApp("go run .", toolkit.CdkAppOptions{WorkingDir: "infra"})
+
+	res, err := tk.Deploy(ctx, app, toolkit.DeployOptions{})
+	if err != nil {
+		log.Fatal(err)
+	}
+	for _, s := range res.Stacks {
+		fmt.Println("deployed", s.StackName)
+	}
+}
+```
+
+The packages are:
+
+- [`toolkit`](toolkit): the toolkit and its actions.
+- [`cloudassembly`](cloudassembly): reading cloud assemblies, the `cdk.out` directories a CDK app synthesizes, and selecting stacks.
+- [`cfndiff`](cfndiff): the difference between two CloudFormation templates, as `cdk diff` shows it.
+- [`iohost`](iohost) and [`iohost/console`](iohost/console): the messages the toolkit sends its caller, and hosts that write them to a terminal.
+- [`cdkerr`](cdkerr): the error type the toolkit returns.
+- [`toolkittest`](toolkittest): helpers for testing code that uses the toolkit.
+
+## Documentation
 
 - [ADR 0001: port toolkit-lib to Go](docs/getting-started/adr-0001-port-toolkit-lib-to-go.md) explains why and how.
 - [Upstream baseline](docs/getting-started/upstream-baseline.md) records the upstream commit the port follows.
 - [Development](docs/getting-started/development.md) covers the toolchain and `./walle`.
-- [Project board](https://github.com/orgs/asteroid-computing/projects/2) tracks the work.
+- [Contributing](CONTRIBUTING.md) explains how to propose a change, and [security](SECURITY.md) how to report a vulnerability.
+
+## Licence
+
+Apache License 2.0; see [LICENSE](LICENSE).
+The port is derived from the AWS CDK, and [NOTICE](NOTICE) carries its attribution and that of the other material it draws on, as [ADR 0002](docs/getting-started/adr-0002-licence-and-upstream-attribution.md) describes.

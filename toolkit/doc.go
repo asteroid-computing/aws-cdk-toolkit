@@ -172,11 +172,11 @@
 //
 // [Toolkit.Drift] checks the selected stacks, one at a time, for drift, as cdk drift does, with CloudFormation's drift detection and the base credentials for each stack's environment, assuming no role, as upstream does.
 // Its formatted sections carry no colour: ADR 0001's translation of coloured strings inside results into structured results, rendered separately, applied (K.5-D4).
+// Every page of each stack's drift records is read, as upstream reads them since toolkit-lib 1.44.0 (K.5-D1).
 // It departs from upstream where upstream is wrong, where Go idiom differs, or where an approved rule applies:
 //
 //   - the result is a slice of the stacks in the order they were selected, where upstream's is an object keyed by display name, and each entry carries the stack's name, its environment, resolved, and its drift records, besides upstream's counts and sections (K.5-D2, K.5-D3);
 //   - a failure returns the stacks checked until then beside the error, as rollback's does, where upstream returns none (K.5-D5);
-//   - every page of each stack's drift records is read, where upstream reads the first only, so that on a stack with more resources than a page holds, those beyond it are reported unchecked and their drift is never seen (K.5-D1);
 //   - a stack's error names the stack, where upstream's doesn't say which stack failed (K.5-D6);
 //   - the span ends when the checks fail, where upstream's is left open (K.3-D10).
 //
@@ -252,7 +252,7 @@
 //   - only the CheckBootstrapVersion rule is hidden from a diff that isn't strict, where upstream hides every change to Rules beside it, so that cdk diff omits a changed rule and counts the stack as unchanged (J.6-D4);
 //   - the re-diff that hides likely mangled characters keeps the import marking, and the diffs returned are those shown, where upstream's re-diff drops the import, and its result keeps the unfiltered, unmangled diff (J.6-D5);
 //   - the change set is cleaned up as a deployment's is, so that a REVIEW_IN_PROGRESS stack holding change sets someone prepared is kept, where upstream deletes it with them (J.6-D7);
-//   - the change sets CloudFormation created for nested stacks are described before the stack's change set is deleted, since deleting it deletes them, where upstream deletes it first, so that its nested descriptions race the deletion and can find them gone; pending the owner's decision (#76);
+//   - the change sets CloudFormation created for nested stacks are described before the stack's change set is deleted, since deleting it deletes them, where upstream deletes it first, so that its nested descriptions race the deletion and can find them gone (J.6-D13);
 //   - the change set gets the parameters a deployment with the same [StackParameters] would send, deployed values kept by default, where upstream's gets the template's defaults, so that a parameter deployed with another value shows as changing back, and one without a default makes the change set fail (J.6-D8);
 //   - FormattedDiff.Security is the security diff, empty without security changes, where upstream's is the whole diff (J.6-D10);
 //   - the span ends when the diff fails, where upstream's is left open (K.3-D10);
