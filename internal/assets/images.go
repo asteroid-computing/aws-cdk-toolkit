@@ -119,7 +119,7 @@ func (p *Publisher) emitterFor(ctx context.Context, e Entry) emitter {
 // buildImage is the container image handler's build: it logs in to the destination's registry, so that a Dockerfile can pull from it, and makes the local image, by building it or running the source's executable, which it records for every destination's publish to tag.
 //
 // The build always leaves a local image, and asks no destination whether it has the image, which fixes an upstream defect (H.3-D4, #64): upstream's build does nothing when its own entry's destination has the image, though the work graph builds an asset once for all its destinations, so that another destination's publish finds no local image unless docker images finds one tagged for some registry with the same tag, and its push fails on a machine without one, such as a fresh CI runner.
-// Its docker messages carry their own type and text, which fixes an upstream defect (H.3-D9, #64): upstream's build passes a function of the message alone where emitters are called with the event type and the message, so that every message about the build's docker commands is a debug message whose text is the event type, such as "debug: shell_open".
+// Its docker messages carry their own type and text, as upstream's have since toolkit-lib 1.43.0 (H.3-D9, #64): before it, upstream's build passed a function of the message alone where emitters are called with the event type and the message, so that every message about the build's docker commands was a debug message whose text was the event type, such as "debug: shell_open".
 func (p *Publisher) buildImage(ctx context.Context, e Entry, a *cloudassembly.DockerImageAssetEntry) error {
 	repo, err := p.repository(ctx, e, a)
 	if err != nil {
@@ -174,7 +174,7 @@ func (p *Publisher) localImage(ctx context.Context, e Entry, a *cloudassembly.Do
 
 // runImageExecutable runs an executable source in the manifest's directory, with the docker CLI's environment, and returns the name of the image it printed: its standard output, trimmed, which must be one line.
 //
-// The command line and each line of its standard error are sent, and a command that prints no line, or more than one, fails at once, naming the command, which departs from upstream (H.3-D5, #64): upstream sends nothing about the command, and takes its standard output, whatever it is, as the image's name, so that a command that prints nothing, or several lines, fails later, obscurely, at docker tag.
+// The command line and each line of its standard error are sent, and a command that prints no line, or more than one, fails at once, naming the command, which departs from upstream (H.3-D5, #64): upstream sends the command line but not the command's standard error, and takes its standard output, whatever it is, as the image's name, so that a command that prints nothing, or several lines, fails later, obscurely, at docker tag.
 func (p *Publisher) runImageExecutable(ctx context.Context, e Entry, argv []string) (string, error) {
 	if err := p.notify(ctx, e, iohost.AssetEventBuild, executableMessage(argv)); err != nil {
 		return "", err

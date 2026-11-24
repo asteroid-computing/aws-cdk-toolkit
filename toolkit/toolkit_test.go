@@ -46,6 +46,12 @@ func TestTextHost(t *testing.T) {
 		{"trims as JavaScript does", false, false, "\uFEFF a \u00a0", "a"},
 		{"keeps NEL, which JavaScript doesn't trim", false, false, "\u0085a", "\u0085a"},
 		{"keeps colour", false, false, "\x1b[31mred\x1b[39m", "\x1b[31mred\x1b[39m"},
+		// From upstream's "whitespace inside color codes is trimmed from a message".
+		{"trims inside colour", false, false, "\x1b[1m\n\x1b[32m test message \x1b[39m\n\x1b[22m", "\x1b[1m\x1b[32mtest message\x1b[39m\x1b[22m"},
+		{"trims inside colour, past empty text", false, false, " \x1b[1m \x1b[32m\x1b[2m a b \x1b[0m \x1b[0m ", "\x1b[1m\x1b[32m\x1b[2ma b\x1b[0m\x1b[0m"},
+		{"trims only whitespace and colour to the codes", false, false, "\x1b[1m \n \x1b[22m", "\x1b[1m\x1b[22m"},
+		{"keeps whitespace between colour inside the message", false, false, "a \x1b[1m b \x1b[22m c", "a \x1b[1m b \x1b[22m c"},
+		{"no emojis trims inside colour", true, false, "\x1b[32m✨  done\x1b[39m", "\x1b[32mdone\x1b[39m"},
 		{"no emojis", true, false, "✅  Stack (no changes)", "Stack (no changes)"},
 		{"no emojis keeps text-presentation symbols", true, false, "⚠ warning", "⚠ warning"},
 		{"no emojis removes flags and new emojis", true, false, "🇬🇧🫨 done", "done"},
