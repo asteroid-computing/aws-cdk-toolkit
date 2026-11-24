@@ -253,7 +253,12 @@ func pushed(ctx context.Context, access *awsauth.Access, e assets.Entry, del boo
 	if err != nil {
 		return "", err
 	}
-	t, err := access.ForDestination(ctx, e.Env, d.AWSDestination)
+	dest := d.AWSDestination
+	if del {
+		// The bootstrap template's image-publishing role may push an image but not delete it, so the base credentials delete it.
+		dest = cloudassembly.AWSDestination{Region: dest.Region}
+	}
+	t, err := access.ForDestination(ctx, e.Env, dest)
 	if err != nil {
 		return "", err
 	}
