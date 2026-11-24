@@ -9,6 +9,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"regexp"
 	"slices"
 	"strconv"
@@ -31,9 +32,15 @@ import (
 // A detector that meets one rejects its change; one that escapes a hotswap deployment makes the caller report that the template couldn't be resolved, and treat the deployment as one that can't be hotswapped.
 type EvaluationError struct {
 	Msg string
+
+	// Err is the failure behind the error, if any: a failed Cloud Control lookup's, which upstream keeps as the exception's cause.
+	Err error
 }
 
 func (e *EvaluationError) Error() string { return e.Msg }
+
+// Unwrap returns the failure behind the error, or nil.
+func (e *EvaluationError) Unwrap() error { return e.Err }
 
 func evaluationError(format string, args ...any) error {
 	return &EvaluationError{Msg: fmt.Sprintf(format, args...)}
@@ -66,6 +73,7 @@ type evaluator struct {
 	nested     map[string]cfnstack.NestedStack // the root stack's nested stacks, which every evaluator searches
 	root       *cfntemplate.Object             // the root stack's synthesized template, whose order nested is searched in
 	resources  *lazyResources
+	listings   *stackListings // shared with the evaluators of nested stacks
 	exports    *lazyExports
 
 	mu         sync.Mutex
@@ -86,18 +94,25 @@ type evaluatorOptions struct {
 	cc         cloudControlAPI
 	nested     map[string]cfnstack.NestedStack
 	root       *cfntemplate.Object // the root stack's synthesized template; nil means template
+	listings   *stackListings      // the stacks' listings already made; nil means none
 }
 
 func newEvaluator(o evaluatorOptions) *evaluator {
 	params := map[string]any{"AWS::AccountId": o.account, "AWS::Region": o.region, "AWS::Partition": o.partition}
 	for k, v := range o.parameters {
-		params[k] = v
+		// A parameter without a value, such as a nested stack's that evaluates to null, is passed over, as upstream's constructor passes it over, so that it hides neither a pseudo parameter nor the parameter's default.
+		if v != nil {
+			params[k] = v
+		}
 	}
 	if o.template == nil {
 		o.template = &cfntemplate.Object{}
 	}
 	if o.root == nil {
 		o.root = o.template
+	}
+	if o.listings == nil {
+		o.listings = &stackListings{}
 	}
 	return &evaluator{
 		root:       o.root,
@@ -111,7 +126,8 @@ func newEvaluator(o evaluatorOptions) *evaluator {
 		cfn:        o.cfn,
 		cc:         o.cc,
 		nested:     o.nested,
-		resources:  &lazyResources{cfn: o.cfn, stack: o.stackName},
+		resources:  o.listings.of(o.cfn, o.stackName),
+		listings:   o.listings,
 		exports:    &lazyExports{cfn: o.cfn},
 		createOnly: map[string][]string{},
 	}
@@ -141,6 +157,7 @@ func (e *evaluator) nestedEvaluator(ctx context.Context, stackName string, templ
 		cc:         e.cc,
 		nested:     e.nested,
 		root:       e.root,
+		listings:   e.listings,
 	}), nil
 }
 
@@ -233,6 +250,13 @@ func (e *evaluator) intrinsic(ctx context.Context, name string, args any) (any, 
 		}
 		return nil
 	}
+	// shown is argument i, evaluated to v, as upstream's error messages show it: as JSON.stringify writes it, which is undefined for a missing argument.
+	shown := func(i int, v any) string {
+		if i >= len(list) {
+			return "undefined"
+		}
+		return jsonOf(v)
+	}
 	switch name {
 	case "Fn::Join":
 		evaluated, err := e.evaluate(ctx, arg(1))
@@ -241,7 +265,7 @@ func (e *evaluator) intrinsic(ctx context.Context, name string, args any) (any, 
 		}
 		items, ok := evaluated.([]any)
 		if !ok {
-			return nil, evaluationError("Fn::Join: expected an array, got %s", jsonOf(evaluated))
+			return nil, evaluationError("Fn::Join: expected an array, got %s", shown(1, evaluated))
 		}
 		return jsJoin(items, separator(arg(0), len(list) > 0)), nil
 	case "Fn::Split":
@@ -251,7 +275,7 @@ func (e *evaluator) intrinsic(ctx context.Context, name string, args any) (any, 
 		}
 		s, ok := evaluated.(string)
 		if !ok {
-			return nil, evaluationError("Fn::Split: expected a string, got %s", jsonOf(evaluated))
+			return nil, evaluationError("Fn::Split: expected a string, got %s", shown(1, evaluated))
 		}
 		var out []any
 		for _, part := range strings.Split(s, separator(arg(0), len(list) > 0)) {
@@ -259,26 +283,34 @@ func (e *evaluator) intrinsic(ctx context.Context, name string, args any) (any, 
 		}
 		return out, nil
 	case "Fn::Select":
+		// The index is evaluated first, since it can be an expression, such as a Ref of a parameter.
+		index, err := e.evaluate(ctx, arg(0))
+		if err != nil {
+			return nil, err
+		}
+		i, ok := integerOf(index)
+		if !ok {
+			return nil, evaluationError("Fn::Select: expected an integer index, got %s", shown(0, index))
+		}
 		evaluated, err := e.evaluate(ctx, arg(1))
 		if err != nil {
 			return nil, err
 		}
 		items, ok := evaluated.([]any)
 		if !ok {
-			return nil, evaluationError("Fn::Select: expected an array, got %s", jsonOf(evaluated))
+			return nil, evaluationError("Fn::Select: expected an array, got %s", shown(1, evaluated))
 		}
-		// The index isn't evaluated, as upstream's isn't; JavaScript indexes an array by a number or the text of one.
-		if i, ok := jsIndex(arg(0)); ok && i < len(items) {
-			return items[i], nil
+		if i < 0 || i >= float64(len(items)) {
+			return nil, evaluationError("Fn::Select: index %s is out of range for a list of %d", cfntemplate.ToString(i), len(items))
 		}
-		return nil, nil
+		return items[int(i)], nil
 	case "Ref":
 		id, _ := arg(0).(string)
 		v, err := e.findRefTarget(ctx, id)
 		if err != nil {
 			return nil, err
 		}
-		if !truthy(v) {
+		if v == nil {
 			return nil, evaluationError("Parameter or resource '%s' could not be found for evaluation", id)
 		}
 		return v, nil
@@ -311,7 +343,7 @@ func (e *evaluator) getAtt(ctx context.Context, logicalID, attribute string, has
 	if err != nil {
 		return nil, err
 	}
-	if !truthy(v) {
+	if v == nil {
 		name := attribute
 		if !hasAttribute {
 			name = "undefined"
@@ -324,8 +356,7 @@ func (e *evaluator) getAtt(ctx context.Context, logicalID, attribute string, has
 // placeholder matches a placeholder of Fn::Sub, ${...}.
 var placeholder = regexp.MustCompile(`\$\{([^}]*)\}`)
 
-// sub evaluates Fn::Sub: each ${name} is the explicit placeholder's value, or else a Ref of name, or a Fn::GetAtt when name has a dot, split at the first.
-// As upstream's, it doesn't know the ${!Literal} escape.
+// sub evaluates Fn::Sub: each ${!name} is the literal text ${name}, and each ${name} the explicit placeholder's value, or else a Ref of name, or a Fn::GetAtt when name has a dot, split at the first.
 func (e *evaluator) sub(ctx context.Context, template, explicit any, hasExplicit bool) (any, error) {
 	placeholders := &cfntemplate.Object{}
 	if hasExplicit {
@@ -346,6 +377,11 @@ func (e *evaluator) sub(ctx context.Context, template, explicit any, hasExplicit
 	for _, m := range placeholder.FindAllStringSubmatchIndex(s, -1) {
 		b.WriteString(s[start:m[0]])
 		key := s[m[2]:m[3]]
+		if literal, ok := strings.CutPrefix(key, "!"); ok {
+			b.WriteString("${" + literal + "}")
+			start = m[1]
+			continue
+		}
 		var v any
 		if pv, ok := placeholders.Get(key); ok {
 			v = pv
@@ -371,15 +407,15 @@ func (e *evaluator) sub(ctx context.Context, template, explicit any, hasExplicit
 }
 
 // findRefTarget returns what a Ref of logicalID refers to, or nil: AWS::URLSuffix, then a parameter's value, then a parameter's default, then the deployed resource's physical ID.
-// Values are taken only when JavaScript reads them as true, so an empty parameter value, or default, counts as missing, as upstream's does.
+// Any value but null is taken, so an empty parameter value, or default, is a value, as upstream's isDefined has it.
 func (e *evaluator) findRefTarget(ctx context.Context, logicalID string) (any, error) {
 	if logicalID == "AWS::URLSuffix" {
 		return e.urlSuffixOf(ctx)
 	}
-	if v := e.parameters[logicalID]; truthy(v) {
+	if v := e.parameters[logicalID]; v != nil {
 		return v, nil
 	}
-	if d := member(member(e.template, "Parameters"), logicalID, "Default"); truthy(d) {
+	if d := member(member(e.template, "Parameters"), logicalID, "Default"); d != nil {
 		return d, nil
 	}
 	return e.findGetAttTarget(ctx, logicalID, "", false)
@@ -458,7 +494,8 @@ func findNestedStack(logicalID string, nested map[string]cfnstack.NestedStack, t
 func (e *evaluator) formatResourceAttribute(ctx context.Context, r types.StackResourceSummary, attribute string, hasAttribute bool) (any, error) {
 	physicalID := aws.ToString(r.PhysicalResourceId)
 	if !hasAttribute || attribute == "" {
-		if physicalID == "" {
+		// Only a resource without a physical ID has none: an empty one is a value, as upstream's isDefined has it.
+		if r.PhysicalResourceId == nil {
 			return nil, nil
 		}
 		return physicalID, nil
@@ -476,7 +513,7 @@ func (e *evaluator) formatResourceAttribute(ctx context.Context, r types.StackRe
 		if special, ok := specialTypeNames[resourceType]; ok {
 			typePart = special
 		}
-		return format(arnParts{partition: e.partition, service: service, region: e.region, account: e.account, resourceType: typePart, resourceName: physicalID}), nil
+		return format(arnParts{partition: e.partition, service: service, region: e.region, account: e.account, resourceType: typePart, resourceName: physicalID, hasResourceName: r.PhysicalResourceId != nil}), nil
 	}
 
 	identifier, err := e.cloudControlIdentifier(ctx, aws.ToString(r.LogicalResourceId), resourceType, physicalID)
@@ -499,9 +536,12 @@ func (e *evaluator) formatResourceAttribute(ctx context.Context, r types.StackRe
 		if cerr := cancellation(ctx, err); cerr != nil {
 			return nil, cerr
 		}
+		// An identifier that can't be evaluated is reported as it is, rather than as a failed lookup.
+		if _, ok := errors.AsType[*EvaluationError](err); ok {
+			return nil, err
+		}
 		name, msg := errorNameAndMessage(err)
-		// The missing space after "because" is upstream's.
-		return nil, evaluationError("Could not find '%s' attribute of the '%s' resource because"+"an error occured while attempting to retrieve the information: '%s:%s'", attribute, resourceType, name, msg)
+		return nil, &EvaluationError{Msg: fmt.Sprintf("Could not find '%s' attribute of the '%s' resource because an error occurred while attempting to retrieve the information: '%s:%s'", attribute, resourceType, name, msg), Err: err}
 	}
 	if o, ok := props.(*cfntemplate.Object); ok {
 		if v, ok := o.Get(attribute); ok {
@@ -532,13 +572,10 @@ type jsError struct {
 func (e *jsError) Error() string { return e.err.Error() }
 func (e *jsError) Unwrap() error { return e.err }
 
-// errorNameAndMessage returns an error's name and message as JavaScript gives them: an AWS error's code and message, and otherwise Error and the error's message, an evaluation error's included, since upstream's CfnEvaluationException doesn't set its name.
+// errorNameAndMessage returns an error's name and message as JavaScript gives them: an AWS error's code and message, and otherwise Error and the error's message.
 func errorNameAndMessage(err error) (string, string) {
 	if e, ok := errors.AsType[*jsError](err); ok {
 		return e.name, e.Error()
-	}
-	if e, ok := errors.AsType[*EvaluationError](err); ok {
-		return "Error", e.Msg
 	}
 	if e, ok := errors.AsType[smithy.APIError](err); ok {
 		return e.ErrorCode(), e.ErrorMessage()
@@ -556,7 +593,7 @@ func (e *evaluator) cloudControlIdentifier(ctx context.Context, logicalID, resou
 	parts := make([]string, 0, len(props))
 	for _, p := range props {
 		v := e.resourceProperty(logicalID, p)
-		if !truthy(v) {
+		if v == nil {
 			// Not in the template: assumed to be what Ref returns, which is right when it is the one property missing.
 			parts = append(parts, physicalID)
 			continue
@@ -659,6 +696,27 @@ func (l *lazyResources) list(ctx context.Context) ([]types.StackResourceSummary,
 	return l.resources, l.err
 }
 
+// stackListings are the listings of stacks' resources by stack name, which an evaluator shares with the evaluators of its nested stacks, so that a stack is listed once however many references point at it: upstream's stackResourcesByStackName.
+type stackListings struct {
+	mu     sync.Mutex
+	byName map[string]*lazyResources
+}
+
+// of returns the listing of the stack's resources, made the first time it is asked for.
+func (s *stackListings) of(cfn cloudformation.ListStackResourcesAPIClient, stack string) *lazyResources {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if l, ok := s.byName[stack]; ok {
+		return l
+	}
+	if s.byName == nil {
+		s.byName = map[string]*lazyResources{}
+	}
+	l := &lazyResources{cfn: cfn, stack: stack}
+	s.byName[stack] = l
+	return l
+}
+
 // lazyExports finds exports by name, reading the region's exports a page at a time until it finds the one asked for, and remembering every one it reads: upstream's LazyLookupExport.
 type lazyExports struct {
 	cfn cloudformation.ListExportsAPIClient
@@ -697,21 +755,6 @@ func (l *lazyExports) lookup(ctx context.Context, name string) (*types.Export, e
 	return nil, nil
 }
 
-// truthy reports whether JavaScript reads v as true: anything but null, false, 0, NaN and the empty string.
-func truthy(v any) bool {
-	switch v := v.(type) {
-	case nil:
-		return false
-	case bool:
-		return v
-	case float64:
-		return v != 0 && v == v
-	case string:
-		return v != ""
-	}
-	return true
-}
-
 // separator returns a join or split separator as JavaScript reads it: the text of the value, or "," when there is none.
 func separator(v any, given bool) string {
 	if !given {
@@ -734,17 +777,19 @@ func jsJoin(items []any, sep string) string {
 	return strings.Join(parts, sep)
 }
 
-// jsIndex returns the array index JavaScript reads v as: a non-negative integer, or a string that writes one.
-func jsIndex(v any) (int, bool) {
+// integerOf returns the integer an evaluated Fn::Select index is, as upstream's evaluatesToInteger reads it: a number whose value is an integer, or a string of ASCII digits, since a parameter's value is a string, read as JavaScript's Number reads it.
+// The integer is a float64, as a JavaScript number is, so that one too large for an int is out of range rather than overflowing.
+func integerOf(v any) (float64, bool) {
 	switch v := v.(type) {
 	case float64:
-		if v >= 0 && v == float64(int(v)) {
-			return int(v), true
-		}
+		return v, v == math.Trunc(v) && !math.IsInf(v, 0)
 	case string:
-		if i, err := strconv.Atoi(v); err == nil && i >= 0 && strconv.Itoa(i) == v {
-			return i, true
+		if v == "" || strings.Trim(v, "0123456789") != "" {
+			return 0, false
 		}
+		// A string of digits too long for a float64 is Infinity, which isn't an integer.
+		f, err := strconv.ParseFloat(v, 64)
+		return f, err == nil
 	}
 	return 0, false
 }
@@ -761,6 +806,7 @@ func jsonOf(v any) string {
 // arnParts are what an ARN is built from.
 type arnParts struct {
 	partition, service, region, account, resourceType, resourceName string
+	hasResourceName                                                 bool // whether the resource has a physical ID, which resourceName is
 }
 
 // specialTypeNames are the ARN resource types of the CloudFormation types whose ARN's resource type isn't the lower-cased last part of their name: upstream's RESOURCE_TYPE_SPECIAL_NAMES.
@@ -769,44 +815,54 @@ var specialTypeNames = map[string]string{
 }
 
 // attributeFormats build the attributes of deployed resources from their physical IDs: upstream's RESOURCE_TYPE_ATTRIBUTES_FORMATS.
-var attributeFormats = map[string]map[string]func(arnParts) string{
+// A format returns nil where upstream's returns undefined, so that Fn::GetAtt fails there, while an empty string is a value.
+var attributeFormats = map[string]map[string]func(arnParts) any{
 	"AWS::IAM::Role":                      {"Arn": iamARN},
 	"AWS::IAM::User":                      {"Arn": iamARN},
 	"AWS::IAM::Group":                     {"Arn": iamARN},
 	"AWS::S3::Bucket":                     {"Arn": s3ARN},
 	"AWS::Lambda::Function":               {"Arn": colonARN},
-	"AWS::Events::EventBus":               {"Arn": slashARN, "Name": func(p arnParts) string { return p.resourceName }},
+	"AWS::Events::EventBus":               {"Arn": slashARN, "Name": eventBusName},
 	"AWS::DynamoDB::Table":                {"Arn": slashARN},
-	"AWS::AppSync::GraphQLApi":            {"ApiId": func(p arnParts) string { return slashPart(p.resourceName, 1) }},
-	"AWS::AppSync::FunctionConfiguration": {"FunctionId": func(p arnParts) string { return slashPart(p.resourceName, 3) }},
-	"AWS::AppSync::DataSource":            {"Name": func(p arnParts) string { return slashPart(p.resourceName, 3) }},
+	"AWS::AppSync::GraphQLApi":            {"ApiId": func(p arnParts) any { return slashPart(p.resourceName, 1) }},
+	"AWS::AppSync::FunctionConfiguration": {"FunctionId": func(p arnParts) any { return slashPart(p.resourceName, 3) }},
+	"AWS::AppSync::DataSource":            {"Name": func(p arnParts) any { return slashPart(p.resourceName, 3) }},
 	"AWS::KMS::Key":                       {"Arn": slashARN},
 }
 
 // iamARN skips the region, as IAM's ARNs do.
-func iamARN(p arnParts) string {
+func iamARN(p arnParts) any {
 	return fmt.Sprintf("arn:%s:%s::%s:%s/%s", p.partition, p.service, p.account, p.resourceType, p.resourceName)
 }
 
 // s3ARN skips the account, region and resource type, as S3's ARNs do.
-func s3ARN(p arnParts) string {
+func s3ARN(p arnParts) any {
 	return fmt.Sprintf("arn:%s:%s:::%s", p.partition, p.service, p.resourceName)
 }
 
-func colonARN(p arnParts) string {
+func colonARN(p arnParts) any {
 	return fmt.Sprintf("arn:%s:%s:%s:%s:%s:%s", p.partition, p.service, p.region, p.account, p.resourceType, p.resourceName)
 }
 
-func slashARN(p arnParts) string {
+func slashARN(p arnParts) any {
 	return fmt.Sprintf("arn:%s:%s:%s:%s:%s/%s", p.partition, p.service, p.region, p.account, p.resourceType, p.resourceName)
 }
 
-// slashPart returns the i'th part of s split at "/", or "" when there is none, as JavaScript's split(...)[i] gives undefined.
-func slashPart(s string, i int) string {
+// eventBusName is an event bus's Name, which is its physical ID, or nil when it has none.
+func eventBusName(p arnParts) any {
+	if !p.hasResourceName {
+		return nil
+	}
+	return p.resourceName
+}
+
+// slashPart returns the i'th part of s split at "/", or nil when there is none, as JavaScript's split(...)[i] gives undefined.
+// For a resource without a physical ID, s is "", so the part is nil and the attribute can't be found, where upstream's undefined.split throws a TypeError that fails the hotswap: a departure pending the owner's decision (#216).
+func slashPart(s string, i int) any {
 	if parts := strings.Split(s, "/"); i < len(parts) {
 		return parts[i]
 	}
-	return ""
+	return nil
 }
 
 // primaryIdentifiers are the properties of the Cloud Control primary identifiers of the types whose identifier isn't their physical ID: upstream's RESOURCE_TYPE_PRIMARY_IDENTIFIERS.

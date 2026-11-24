@@ -100,6 +100,12 @@ func NewTemplateParameters(template *cfntemplate.Object) TemplateParameters {
 	return t
 }
 
+// Declares reports whether the template declares the named parameter.
+func (t TemplateParameters) Declares(name string) bool {
+	_, ok := t.params[name]
+	return ok
+}
+
 // field returns o's value for key, or nil when it has none.
 func field(o *cfntemplate.Object, key string) any {
 	v, _ := o.Get(key)

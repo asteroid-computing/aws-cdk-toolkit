@@ -183,6 +183,7 @@ func diffStack(ctx context.Context, io *iohelper.Helper, s *cloudassembly.Stack,
 		NumStacksWithSecurityChanges: security.numStacksWithChanges,
 		PermissionChanges:            security.permissionChange,
 		FormattedDiff:                iohost.FormattedDiff{Diff: stack.text},
+		DestructiveChanges:           stack.destructiveChanges,
 	}
 	if security.permissionChange != cfndiff.PermissionChangeNone {
 		// J.6-D10: the security diff, where upstream's is the stack diff.

@@ -30,6 +30,34 @@ type StackDiff struct {
 
 	// FormattedDiff is the diff as text.
 	FormattedDiff FormattedDiff
+
+	// DestructiveChanges are the changes, in the stack and its nested stacks, that replace, delete or orphan an existing resource, as the diffs shown have them: the stack's own, then each nested stack's in the order StackDiffs lists them.
+	// It is nil when there are none.
+	DestructiveChanges []DestructiveChange
+}
+
+// DestructiveChange is a resource change that replaces, deletes or orphans an existing physical resource: upstream's DestructiveChange.
+//
+// Changes are listed per node of the diff's tree, as the diffs are (J.6-D2).
+type DestructiveChange struct {
+	// StackName is the name of the stack that holds the resource, as its header shows it: the root's display name, or a nested stack's physical name or, when it isn't deployed, its logical ID.
+	StackName string
+
+	// LogicalID is the resource's logical ID.
+	LogicalID string
+
+	// ResourceType is the resource's type, the deployed one when there is one, or empty when neither template gives one.
+	ResourceType string
+
+	// ConstructPath is the resource's construct path, as the diff shows it, or empty when none is known.
+	ConstructPath string
+
+	// Impact is what the change does to the existing resource: [cfndiff.WillReplace], [cfndiff.MayReplace], [cfndiff.WillDestroy] or [cfndiff.WillOrphan].
+	Impact cfndiff.ResourceImpact
+
+	// Move is where the resource moved to, when the change was found to be a move between stacks, or nil.
+	// A deployment still destroys or orphans a moved resource unless it is refactored first.
+	Move *cfndiff.Move
 }
 
 // StackDiffs are a stack's diff and its nested stacks', as they were shown: filtered for display unless the diff was strict, so without the AWS::CDK::Metadata resource, the CheckBootstrapVersion rule, or changes that are likely mangled characters (J.6-D4, J.6-D5).

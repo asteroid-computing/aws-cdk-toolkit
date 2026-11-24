@@ -6,6 +6,7 @@
 package validation
 
 import (
+	"fmt"
 	"regexp"
 	"slices"
 	"strings"
@@ -13,18 +14,15 @@ import (
 	"github.com/asteroid-computing/aws-cdk-toolkit/cloudassembly"
 )
 
-// Format returns the text of the reports, as blocks to be joined by blank lines: upstream's formatValidationReports, without colour.
-// Plugins that failed to run come first, then the plugins' preambles, then one block per violating construct, the most severe first.
+// Format returns the text of the reports, as blocks to be joined by blank lines: upstream's ValidationReportFormatter.formatReports, without colour.
+// Plugins that failed to run come first, then one block per violating construct, the most severe first.
 func Format(reports []cloudassembly.PluginReport) []string {
-	var out, preambles []string
+	var out []string
 	var violations []flatViolation
 	for _, r := range reports {
 		if err, failed := pluginFailure(r); failed {
 			out = append(out, "ERROR "+sanitize(err))
 			continue
-		}
-		if r.Preamble != "" {
-			preambles = append(preambles, sanitize(r.PluginName)+": "+sanitize(r.Preamble))
 		}
 		for _, v := range r.Violations {
 			for _, c := range v.ViolatingConstructs {
@@ -35,7 +33,6 @@ func Format(reports []cloudassembly.PluginReport) []string {
 	slices.SortStableFunc(violations, func(a, b flatViolation) int {
 		return severityOrder(a.severity) - severityOrder(b.severity)
 	})
-	out = append(out, preambles...)
 	for _, v := range violations {
 		out = append(out, v.format())
 	}
@@ -50,33 +47,45 @@ type flatViolation struct {
 	severity  string // upper case, or a custom severity's own label
 }
 
+// maxLocations is the number of source locations a violating construct shows.
+const maxLocations = 5
+
 func (v flatViolation) format() string {
 	var lines []string
-	if location := sourceLocation(v.construct.StackTraces); location != "" {
+	locations := sourceLocations(v.construct.StackTraces)
+	for i, location := range locations[:min(len(locations), maxLocations)] {
+		if i > 0 {
+			location = "or " + location
+		}
 		lines = append(lines, sanitize(location))
 	}
-	ruleName := v.violation.RuleName
-	if !strings.Contains(ruleName, "::") {
-		ruleName = v.plugin + "::" + ruleName
+	if len(locations) > maxLocations {
+		lines = append(lines, fmt.Sprintf("(and %d more...)", len(locations)-maxLocations))
 	}
-	namespace, _, _ := strings.Cut(ruleName, "::")
-	lines = append(lines, sanitize(v.severity)+" "+stripAckTag(sanitize(v.violation.Description))+" ("+sanitize(namespace)+")")
+
+	id := parseRuleIDLeniently(v.violation.RuleName)
+	label := v.plugin
+	if id.hasNamespace {
+		label = pluginNameFromNamespace(id.namespace)
+	}
+	lines = append(lines, sanitize(v.severity)+" "+stripAckTag(sanitize(v.violation.Description))+" ("+sanitize(label)+")")
 	lines = append(lines, "   "+constructInfo(v.construct))
 	if v.violation.SuggestedFix != "" {
 		lines = append(lines, "   Suggested fix: "+strings.ReplaceAll(sanitize(v.violation.SuggestedFix), "\n", "\n   "))
 	}
-	ackID := strings.ReplaceAll(sanitize(ruleName), " ", "-")
+	ackID := sanitize(id.normalize(namespaceFromPluginName(v.plugin)))
 	if v.suppressible() {
 		lines = append(lines, "   Acknowledge with '"+ackID+"'")
 	} else {
-		lines = append(lines, "   Rule "+sanitize(ackID))
+		lines = append(lines, "   Rule "+ackID)
 	}
 	return strings.Join(lines, "\n")
 }
 
-// suppressible reports whether the violation can be acknowledged: fatal violations, and errors converted from annotations, cannot.
+// suppressible reports whether the violation can be acknowledged: fatal violations, and errors converted from annotations, cannot: upstream's isSuppressibleViolation.
+// As upstream, it reads the severity shown, so a custom violation's label counts.
 func (v flatViolation) suppressible() bool {
-	severity := strings.ToLower(v.violation.Severity)
+	severity := strings.ToLower(v.severity)
 	return severity != cloudassembly.ViolationFatal && !(v.violation.RuleMetadata["cdk:annotation"] != "" && severity == cloudassembly.ViolationError)
 }
 
@@ -145,36 +154,21 @@ func stripAckTag(description string) string {
 	return strings.TrimSpace(ackTag.ReplaceAllString(description, ""))
 }
 
-// sourceLocation returns the file and line of the first stack trace that has one, from its first frame outside node_modules and aws-cdk-lib.
-// Unlike upstream, a frame without a line, such as the placeholder in a Go app's report, gives no location.
-func sourceLocation(traces []string) string {
+// sourceLocations returns the file and line of each stack trace's first call frame, without repeats: upstream's ValidationReportFormatter.sourceLocations.
+// A frame without a file and line gives none, such as the placeholder of the jsii runtime in a Go app's report.
+func sourceLocations(traces []string) []string {
+	var out []string
 	for _, trace := range traces {
-		frames := strings.Split(trace, "\n")
-		frame := frames[0]
-		if i := slices.IndexFunc(frames, func(f string) bool {
-			return !strings.Contains(f, "node_modules") && !strings.Contains(f, "aws-cdk-lib")
-		}); i >= 0 {
-			frame = frames[i]
+		frame, ok := firstUserFrame(trace)
+		if !ok || frame.fileName == "" {
+			continue
 		}
-		frame = strings.TrimSpace(frame)
-		location := frame
-		if m := parenFrame.FindStringSubmatch(frame); m != nil {
-			location = m[1]
-		} else if m := bareFrame.FindStringSubmatch(frame); m != nil {
-			location = m[1]
-		}
-		file, line, _ := strings.Cut(location, ":")
-		if file != "" && line != "" {
-			return file + ":" + line
+		if location := frame.fileName + ":" + frame.sourceLocation; !slices.Contains(out, location) {
+			out = append(out, location)
 		}
 	}
-	return ""
+	return out
 }
-
-var (
-	parenFrame = regexp.MustCompile(`\((.+)\)$`)
-	bareFrame  = regexp.MustCompile(`at\s+(.+)$`)
-)
 
 // controlChars are the characters upstream replaces so a report can't rewrite the terminal: C0 controls but tab and newline, DEL, and the 8-bit CSI.
 var controlChars = regexp.MustCompile(`[\x00-\x08\x0B-\x1F\x7F\x{9B}]`)

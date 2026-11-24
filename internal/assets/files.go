@@ -302,7 +302,7 @@ func pathExists(path string) (bool, error) {
 }
 
 // packageExternal runs an executable source, whose standard output, trimmed, is the path of the zip file to upload, as upstream's externalPackageFile does.
-// The command runs in the process's directory, as upstream passes none; its command line and each line of its output are sent as messages (Epic H's EH-2), where upstream discards them.
+// The command runs in the process's directory, as upstream passes none; its command line is sent as a message, as upstream's is, and each line of its output too (Epic H's EH-2), where upstream discards it.
 func (p *Publisher) packageExternal(ctx context.Context, e Entry, argv []string) (packaged, error) {
 	// Upstream interpolates the array, which JavaScript joins with commas.
 	if err := p.notify(ctx, e, iohost.AssetEventBuild, "Building asset source using command: '"+strings.Join(argv, ",")+"'"); err != nil {

@@ -20,6 +20,10 @@ const (
 	semverShort = Copyright + "\n" + SemverSPDX + "\n"
 	semver      = semverShort + "//\n" + SemverDerived + "\n"
 
+	yamlShort   = Copyright + "\n" + YAMLSPDX + "\n"
+	yaml        = yamlShort + "//\n" + YAMLDerived + "\n"
+	yamlDerived = yamlShort + "//\n" + Derived + "\n" + YAMLDerived + "\n"
+
 	// A file in the library, and one in the port of node-semver.
 	libFile    = "internal/p/p.go"
 	semverFile = SemverDir + "/semver.go"
@@ -104,6 +108,43 @@ func TestAdd(t *testing.T) {
 			src:  semver + "\npackage semver\n",
 			want: semver + "\npackage semver\n",
 		},
+		{
+			name:    "yaml, no header",
+			file:    YAMLFile,
+			src:     "package cfntemplate\n",
+			want:    yaml + "\npackage cfntemplate\n",
+			changed: true,
+		},
+		{
+			name:    "yaml, no header, derived asked",
+			file:    YAMLFile,
+			src:     "package cfntemplate\n",
+			derived: true,
+			want:    yamlDerived + "\npackage cfntemplate\n",
+			changed: true,
+		},
+		{
+			name:    "yaml, header without its derivation lines",
+			file:    YAMLFile,
+			src:     yamlShort + "\npackage cfntemplate\n",
+			derived: true,
+			want:    yamlDerived + "\npackage cfntemplate\n",
+			changed: true,
+		},
+		{
+			name:    "yaml, header with the AWS CDK's derivation line alone",
+			file:    YAMLFile,
+			src:     yamlShort + "//\n" + Derived + "\n\npackage cfntemplate\n",
+			want:    yamlDerived + "\npackage cfntemplate\n",
+			changed: true,
+		},
+		{
+			name:    "yaml, header already",
+			file:    YAMLFile,
+			src:     yamlDerived + "\npackage cfntemplate\n",
+			derived: true,
+			want:    yamlDerived + "\npackage cfntemplate\n",
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -184,6 +225,9 @@ func TestCheck(t *testing.T) {
 		{"semver variant in a directory below it", SemverDir + "/sub/x.go", semver + "\npackage sub\n", false},
 		{"semver variant at the top level", "semver.go", semver + "\npackage m\n", false},
 		{"plain header in semver's directory", semverFile, short + "\npackage semver\n", false},
+		{"yaml", YAMLFile, yamlDerived + "\npackage cfntemplate\n", true},
+		{"yaml variant in another file", "internal/cfntemplate/yaml.go", yamlDerived + "\npackage cfntemplate\n", false},
+		{"plain header on the yaml port", YAMLFile, derived + "\npackage cfntemplate\n", false},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

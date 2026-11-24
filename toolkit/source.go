@@ -223,6 +223,9 @@ func (s appSource) produce(ctx context.Context, sv services) (*Assembly, error) 
 //
 // It must pass p.Outdir and p.Context to the app, as awscdk.AppProps's Outdir and Context, because the toolkit does not set them in the process's environment.
 // A [cdkerr.Error] it returns is passed on as it is; any other error is wrapped in one of Kind [cdkerr.KindAssembly] and Code "AssemblyError".
+// It runs in process, so the toolkit can't stop it: it should watch ctx and return early once ctx is done, as upstream's builder watches its abort signal.
+// One that returns successfully once ctx is done fails all the same, as upstream's does, with an error of Kind [cdkerr.KindAssembly] and Code "AssemblyError" wrapping ctx.Err(), the shape of a cancelled synthesis under G.10-D2, where upstream rethrows a bare AbortError.
+// It isn't called for a round of synthesis that would start once ctx is done; producing then fails with the bare ctx.Err().
 type AssemblyBuilder func(ctx context.Context, p BuilderProps) (dir string, err error)
 
 // BuilderProps are what an [AssemblyBuilder] synthesizes with: upstream's AssemblyBuilderProps.

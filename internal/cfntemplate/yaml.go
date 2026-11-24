@@ -19,26 +19,28 @@ import (
 	yaml "go.yaml.in/yaml/v4"
 )
 
-// ParseYAML parses b, a template as YAML or JSON, as upstream's deserializeStructure does: with the yaml package's YAML 1.2 core schema, and CloudFormation's short-form tags.
+// ParseYAML parses b, a template as YAML or JSON, as upstream's deserializeStructure does: with the yaml package's YAML 1.2 core schema, as at 2.9.1, and CloudFormation's short-form tags.
 //
-// Plain scalars resolve as the core schema resolves them: null, true and false, integers, including 0o and 0x forms, and floats; yes, on and 0777 are strings.
+// Plain scalars resolve as the core schema resolves them: null, true and false, integers, including 0o and 0x forms, and floats; yes, on, 0777 and .iNf are strings.
 // A scalar that is quoted, or a block scalar, is a string.
 //
 // The short forms !Base64, !Cidr, !FindInMap, !GetAZs, !ImportValue, !Join, !Sub, !Select, !Split, !Transform, !And, !Equals, !If, !Not, !Or and !GetAtt become {"Fn::<Name>": value}, and !Ref and !Condition become {"Ref": value} and {"Condition": value}.
-// The value is the tagged node read as if it had no tag, so !GetAtt A.B is the string "A.B", not CloudFormation's ["A", "B"], as upstream reads it.
-// The standard tags !!str, !!null, !!bool, !!int, !!float, !!map and !!seq resolve as the core schema defines them; any other tag is ignored on a collection, and makes a scalar a string, as the yaml package's fallback does.
+// On a collection, the value is the collection; on a scalar, it is the scalar's string, as the yaml package hands it to the tag, so !Ref 123 is {"Ref": "123"}, a bare !GetAZs is {"Fn::GetAZs": ""}, and !GetAtt A.B is {"Fn::GetAtt": "A.B"}, not CloudFormation's ["A", "B"].
+// The standard tags !!str, !!null, !!bool, !!int and !!float resolve a scalar as the core schema defines them, and a scalar they don't match is a string.
+// Any other tag is ignored on a collection, and makes a scalar a string, as the yaml package's fallback does.
+// That includes the yaml-1.1 tags that the package at 2.9.1 still resolves under the core schema, which ParseYAML reads with this fallback, as the package at 1.10.3 did, because what upstream reads is not a template value:
+// !!binary is a Buffer; !!timestamp is a Date, or an error when the scalar isn't a date; !!set is a Set and !!omap a Map, both {} to JSON.stringify; !!pairs makes each item a single-member object, so [1, 2] is [{"1": null}, {"2": null}]; and !!merge makes its member a merge key, which drops the member.
 //
 // Because upstream writes YAML with the yaml-1.1 schema but reads it with the core schema, a string such as "0o17" is written plain and read back as a number, here as upstream (ADR 0001 lists it among the upstream defects mirrored).
+// Upstream also writes a string of only spaces and newlines, such as " \n", as a block literal whose lines of only spaces read back as empty lines, so the spaces are lost, here as upstream (mirrored, as approved on #216).
 //
-// A duplicate key is an error, as it is upstream, and an empty document is nil.
+// A duplicate key takes its first position and its last value, as it does upstream, which reads templates as CloudFormation does; an empty document is nil.
 // An alias is the value of its anchor, the same *Object or slice where the anchor is a collection.
 // A collection as a key is an error, where the yaml package would use its YAML text.
 //
 // The yaml package reads U+0085, U+2028 and U+2029 as ordinary characters, as YAML 1.2 does, but the parser reads them as line breaks, as YAML 1.1 does: in a plain scalar it fails, and in a double-quoted one, which is how upstream writes U+0085, it silently reads a space.
 // So before parsing, ParseYAML replaces each of them with a Private Use character that b doesn't hold, which both YAML 1.2 and the parser read as an ordinary character, and puts the original back in every string afterwards.
 // The escapes \N, \L and \P still give the characters themselves.
-//
-// Unlike the yaml package, the parser rejects the escape \/, which upstream's writer never writes.
 func ParseYAML(b []byte) (any, error) {
 	b, restore := substituteYAML11Breaks(b)
 	l, err := yaml.NewLoader(bytes.NewReader(b))
@@ -133,23 +135,21 @@ func (r reader) tagged(n *yaml.Node) (any, error) {
 		return r.untagged(n)
 	}
 	if key, ok := shortForms[n.Tag]; ok {
-		v, err := r.untagged(n)
-		if err != nil {
-			return nil, err
+		var v any = r.restore(n.Value) // a scalar is its string, as the yaml package hands it to the tag
+		if n.Kind != yaml.ScalarNode {
+			var err error
+			if v, err = r.untagged(n); err != nil {
+				return nil, err
+			}
 		}
 		o := &Object{}
 		o.Set(key, v)
 		return o, nil
 	}
-	tests, ok := coreTagTests[n.Tag]
-	switch {
-	case n.Kind != yaml.ScalarNode && (n.Tag == "!!str" || ok):
-		return nil, fmt.Errorf("line %d: a collection can't have the tag %s", n.Line, n.Tag)
-	case n.Kind == yaml.ScalarNode && (n.Tag == "!!map" || n.Tag == "!!seq"):
-		return nil, fmt.Errorf("line %d: a scalar can't have the tag %s", n.Line, n.Tag)
-	case n.Kind != yaml.ScalarNode:
-		return r.untagged(n)
-	case ok:
+	if n.Kind != yaml.ScalarNode {
+		return r.untagged(n) // any other tag on a collection is ignored
+	}
+	if tests, ok := coreTagTests[n.Tag]; ok {
 		return resolveCore(r.restore(n.Value), tests), nil
 	}
 	return r.restore(n.Value), nil // !!str, and the fallback for any other tag
@@ -159,7 +159,6 @@ func (r reader) untagged(n *yaml.Node) (any, error) {
 	switch n.Kind {
 	case yaml.MappingNode:
 		o := &Object{}
-		var keys []any
 		for i := 0; i+1 < len(n.Content); i += 2 {
 			k, err := r.value(n.Content[i])
 			if err != nil {
@@ -169,15 +168,6 @@ func (r reader) untagged(n *yaml.Node) (any, error) {
 			if err != nil {
 				return nil, fmt.Errorf("line %d: %w", n.Content[i].Line, err)
 			}
-			for _, prev := range keys {
-				if prev == k {
-					if k == nil {
-						name = "null" // the package names the key as String(key)
-					}
-					return nil, fmt.Errorf("line %d: Map keys must be unique; \"%s\" is repeated", n.Line, name)
-				}
-			}
-			keys = append(keys, k)
 			v, err := r.value(n.Content[i+1])
 			if err != nil {
 				return nil, err
@@ -242,7 +232,7 @@ var (
 	octTest   = coreTest{regexp.MustCompile(`^0o([0-7]+)$`), func(m []string) any { return parseInt(m[1], 8) }}
 	intTest   = coreTest{regexp.MustCompile(`^[-+]?[0-9]+$`), func(m []string) any { return parseInt(m[0], 10) }}
 	hexTest   = coreTest{regexp.MustCompile(`^0x([0-9a-fA-F]+)$`), func(m []string) any { return parseInt(m[1], 16) }}
-	nanTest   = coreTest{regexp.MustCompile(`^(?i:[-+]?\.inf|(\.nan))$`), resolveNaN}
+	nanTest   = coreTest{regexp.MustCompile(`^(?:[-+]?\.(?:inf|Inf|INF)|(\.nan|\.NaN|\.NAN))$`), resolveNaN}
 	expTest   = coreTest{regexp.MustCompile(`^[-+]?(?:\.[0-9]+|[0-9]+(?:\.[0-9]*)?)[eE][-+]?[0-9]+$`), parseFloat}
 	floatTest = coreTest{regexp.MustCompile(`^[-+]?(?:\.([0-9]+)|[0-9]+\.([0-9]*))$`), parseFloat}
 )
