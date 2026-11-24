@@ -5,13 +5,20 @@
 
 // Package validation enforces a cloud assembly's validation report: the results of the app's policy validation plugins, merged with the stacks' construct annotations (Epic K's K.4).
 //
-// [Check] is upstream's throwIfValidationFailures, which the synth, deploy, rollback and asset publishing actions call before they act.
-// The report's text is upstream's formatValidationReports, with three differences:
+// [Check] is upstream's StackCollection.reportValidationFailuresAndThrow, which the synth, deploy, rollback and asset publishing actions call before they act.
+// The report's text is cloud-assembly-api's ValidationReportFormatter, which upstream's toolkit uses, with two differences:
 //
-//   - it has no colour or underlining, because the toolkit's messages carry none;
-//   - paths are left as the report has them, where upstream makes them relative to the process's working directory, which the library doesn't read;
-//   - a stack-trace frame without a file:line location isn't shown as the violation's source location.
-//     The stack traces in a Go app's report are a jsii placeholder, "...jsii runtime, node internals...", which upstream shows as if it were a file name.
+//   - it has no colour, underlining or bold, because the toolkit's messages carry none;
+//   - paths are left as the report has them, where upstream makes them relative to the process's working directory, which the library doesn't read.
+//
+// As upstream, a stack-trace frame without a file and line, such as the jsii placeholder "...jsii runtime, node internals..." in a Go app's report, isn't shown as a source location.
+// The stack traces of annotations are rendered as upstream's JustMyCode, with the library's frames collapsed.
+//
+// It also differs where upstream's code is wrong, or can't apply to a Go process:
+//
+//   - a malformed rule ID, such as one with a second "::" or unbalanced brackets, is split at its first "::", where upstream fails the action with a plain error;
+//   - a stack-trace frame without parentheses, "<file>:<line>:<col>", is a frame of that file, where upstream mangles it;
+//   - the hint for a trace without user code names Node's default stack trace limit, 10, since a Go process has no Error.stackTraceLimit to name.
 //
 // A stack checked twice, because it is both selected and marked validateOnSynth, is checked once, where upstream reports its annotations twice.
 package validation
@@ -48,7 +55,7 @@ const (
 // constructAnnotations is the name of the plugin report that holds construct annotations, which aws-cdk-lib also uses when it writes them into the report itself.
 const constructAnnotations = "Construct Annotations"
 
-// Check reads the validation report of a for stacks, and fails when its findings reach failAt: upstream's throwIfValidationFailures.
+// Check reads the validation report of a for stacks, and fails when its findings reach failAt: upstream's StackCollection.reportValidationFailuresAndThrow.
 // When there are findings, it first sends them as CDK_TOOLKIT_E9600.
 //
 // It fails with a [cdkerr.Error] of Kind [cdkerr.KindAssembly] and Code "AssemblyError", whose SynthesisCode is "AnnotationErrors" or "StrictAnnotationWarnings" and whose cause is a [*cloudassembly.StacksError] naming the stacks checked, and with the errors of [cloudassembly.Assembly.ValidationReport].
@@ -80,7 +87,7 @@ func Check(ctx context.Context, io *iohelper.Helper, a *cloudassembly.Assembly, 
 	return nil
 }
 
-// Report returns the plugin reports for stacks: upstream's obtainUnifiedValidationReport.
+// Report returns the plugin reports for stacks: cloud-assembly-api's loadUnifiedValidationReport.
 // They are the app's own report, filtered to stacks, and, unless the app's report already holds them, the stacks' annotations as a report of their own, when there are any.
 func Report(a *cloudassembly.Assembly, stacks []*cloudassembly.Stack) ([]cloudassembly.PluginReport, error) {
 	var reports []cloudassembly.PluginReport
@@ -156,7 +163,8 @@ func filterReport(r cloudassembly.PluginReport, stackIDs []string) cloudassembly
 	return r
 }
 
-// annotationReport turns the stacks' annotations into a plugin report, grouping them by rule, severity and message: upstream's collectAnnotationReport.
+// annotationReport turns the stacks' annotations into a plugin report, grouping them by rule, severity and message: cloud-assembly-api's pluginReportFromAnnotations.
+// Each construct carries the annotation's stack trace rendered by [renderJustMyCode], or no trace when the annotation has none.
 func annotationReport(stacks []*cloudassembly.Stack) cloudassembly.PluginReport {
 	var keys []string
 	byKey := map[string]*cloudassembly.PolicyViolation{}
@@ -189,7 +197,12 @@ func annotationReport(stacks []*cloudassembly.Stack) cloudassembly.PluginReport 
 				byKey[key] = v
 				keys = append(keys, key)
 			}
-			v.ViolatingConstructs = append(v.ViolatingConstructs, cloudassembly.ViolatingConstruct{ConstructPath: strings.TrimPrefix(m.ID, "/")})
+			// The constructs library records the trace, so its library frames haven't been collapsed yet.
+			traces := []string{}
+			if m.Entry.Trace != nil {
+				traces = []string{strings.Join(renderJustMyCode(m.Entry.Trace), "\n")}
+			}
+			v.ViolatingConstructs = append(v.ViolatingConstructs, cloudassembly.ViolatingConstruct{ConstructPath: strings.TrimPrefix(m.ID, "/"), StackTraces: traces})
 		}
 	}
 	r := cloudassembly.PluginReport{PluginName: constructAnnotations, Conclusion: cloudassembly.ConclusionSuccess, Violations: []cloudassembly.PolicyViolation{}}

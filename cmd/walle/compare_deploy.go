@@ -36,7 +36,7 @@ import (
 // Then Toolkit.Deploy publishes as it deploys (K.3-D13, K.7): Lambda code assets, a re-deploy that publishes nothing, the fixture corpus's default-synthesizer stacks, nested stacks, a template too large to pass directly and, with docker on the PATH, an image asset, as deployAssets says.
 //
 // Last, the drift action runs on a stack of its own (K.5-D11): the CLI deploys walle-compare-drift-<random>, 150 SSM parameters, more than a page of DescribeStackResourceDrifts holds by default; one is changed outside CloudFormation and one deleted; Toolkit.Drift checks the stack, and reports the counts and how many drift records it read, which shows the page size; and the CLI's cdk drift checks it too, its output printed beside the toolkit's for the record.
-// The toolkit reads every page of records (K.5-D1), so the step fails unless the counts are two drifted and none unchecked.
+// The toolkit reads every page of records, as upstream has since toolkit-lib 1.44.0 (K.5-D1), so the step fails unless the counts are two drifted and none unchecked.
 //
 // After each step, the stack must be in the status the deployment leaves it in, with the resources its template declares.
 // The stacks are named walle-compare-deploy-<random>, walle-compare-direct-<random>, walle-compare-rollback-<random>, walle-compare-producer-<random> and walle-compare-consumer-<random>; the first two hold only wait conditions and their handles, the last two only wait condition handles, and the third a Lambda function, its role, which has no permissions, and the custom resource, all of which cost nothing at rest; and they are deleted at the end, whatever happened.
@@ -314,7 +314,7 @@ func (c *compareDeployCmd) drift(work, suffix, cdk string, env []string, deployc
 		return fmt.Errorf("checking %s for drift gave %+v, want its drift", stack, res)
 	}
 	s := res.Stacks[0]
-	// The records read show the page size upstream's single call would have stopped at (K.5-D1).
+	// The records read show that more than one page was read, as upstream reads every page since toolkit-lib 1.44.0, where before it its single call stopped at the first (K.5-D1).
 	fmt.Fprintf(os.Stderr, "walle: report for K.5-D1: Toolkit.Drift read %d drift records for %d resources, and found %d drifted and %d unchecked\n", s.Records, driftParameters, s.Drifted, s.Unchecked)
 	if s.Unchecked != 0 || s.Drifted != 2 {
 		return fmt.Errorf("checking %s for drift found %d drifted and %d unchecked, want 2, one modified and one deleted, and none unchecked", stack, s.Drifted, s.Unchecked)

@@ -10,8 +10,8 @@ import (
 	"testing"
 )
 
-// The cases are written from node-semver's documented range semantics, its README's sections on ranges, and in the shape of its range-include and range-exclude fixtures.
-// node-semver's fixture files aren't in the pinned clone, so they were written here rather than copied.
+// These cases were written here, from node-semver's documented range semantics, its README's sections on ranges, and in the shape of its range-include and range-exclude fixtures, before those fixtures were ported into fixtures_test.go.
+// They overlap the fixtures, and add invalid versions and ranges, numeric limits and the identifier comparisons.
 type rangeCase struct {
 	rng, version      string
 	includePrerelease bool
@@ -150,8 +150,6 @@ var includes = []rangeCase{
 	{"^1.x", "1.0.0-0", true},
 	{"^0.2.x", "0.2.0-0", true},
 	{"^1.2.x", "1.2.0-0", true},
-	{"^0.0.3", "0.0.3-0", true},
-	{"^0.2.3", "0.2.3-0", true},
 	{">=1.0.0 <=1.1.0", "1.1.0-pre", true},
 	// Prerelease identifiers compare numbers numerically and before words.
 	{">1.0.0-alpha.2", "1.0.0-alpha.10", false},
@@ -162,9 +160,14 @@ var includes = []rangeCase{
 	{">1.2.3-alpha.3", "3.4.5-alpha.9", true},
 	{">1.0.0-alpha", "1.0.0-inf", false}, // "inf" is a word, though Go's ParseFloat reads it
 	{"2.X", "2.1.3", false},
+	// A difference from node-semver that the package documentation describes.
+	{"~*." + strings.Repeat("1", 300), "1.2.3", false}, // node-semver's bounded regular expressions make the range invalid
 }
 
 var excludes = []rangeCase{
+	// A range with an alternative that allows any version is "*", which allows no prerelease.
+	{"1.2.3-pre || *", "1.2.3-pre", false},
+	{"1.2.3-pre || * *", "1.2.3-pre", false},
 	{"1.0.0 - 2.0.0", "2.2.3", false},
 	{"1.2.3+asdf - 2.4.3+asdf", "1.2.3-pre.2", false},
 	{"1.2.3+asdf - 2.4.3+asdf", "2.4.3-alpha", false},
@@ -246,6 +249,8 @@ var excludes = []rangeCase{
 	{"^1.x", "1.0.0-0", false},
 	{"^0.0.3", "0.0.3-0", false},
 	{"^0.2.3", "0.2.3-0", false},
+	{"^0.0.3", "0.0.3-0", true},
+	{"^0.2.3", "0.2.3-0", true},
 	{"1 - 2", "3.0.0-pre", true},
 	{"1 - 2", "2.0.0-pre", false},
 	{"1 - 2", "1.0.0-pre", false},
