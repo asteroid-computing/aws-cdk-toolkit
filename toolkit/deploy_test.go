@@ -748,9 +748,21 @@ func TestDeployDecisions(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		// No failed creation deleted, no skip check, which reads the template, and no change set prepared.
-		if got := e.calls("DeleteStack", "GetTemplate", "CreateChangeSet", "ExecuteChangeSet"); !slices.Equal(got, []string{"ExecuteChangeSet"}) {
-			t.Errorf("calls %v, want only the execution", got)
+		// No failed creation deleted, no skip check, and no change set prepared; the deployed template is read once, for both descriptions of the change set, the approval's and the execution's, which are checked against it, as upstream's are since aws-cdk-cli#2045, and the stack is looked up for each, so that the execution reads its state from after approval, as upstream's does.
+		if got := e.calls("DeleteStack", "GetTemplate", "CreateChangeSet", "ExecuteChangeSet"); !slices.Equal(got, []string{"GetTemplate", "ExecuteChangeSet"}) {
+			t.Errorf("calls %v, want the deployed template read once, then only the execution", got)
+		}
+		var lookups int
+		for _, c := range e.f.Calls() {
+			if c.Op == "ExecuteChangeSet" {
+				break
+			}
+			if c.Op == "DescribeStacks" && c.Params.Get("StackName") == "Stack1" {
+				lookups++
+			}
+		}
+		if lookups != 2 {
+			t.Errorf("%d lookups of Stack1 before the execution, want 2, the approval's and the execution's", lookups)
 		}
 		// The template asset is checked, and, though missing, neither built nor published.
 		if got := e.calls("ListObjectsV2", "PutObject"); !slices.Equal(got, []string{"ListObjectsV2"}) {

@@ -169,6 +169,31 @@ func TestDriftUpstream(t *testing.T) {
 			t.Errorf("messages %+v, want the count and no unchecked", e.rec.Messages())
 		}
 	})
+	// Upstream's "reports drift from later pages instead of marking the resource unchecked", on the model's pages of 5 records (K.5-D1).
+	t.Run("reports drift from later pages instead of marking the resource unchecked", func(t *testing.T) {
+		e := newDriftEnv(t)
+		var resources []string
+		var drifts []types.StackResourceDrift
+		for i := range 11 {
+			id := fmt.Sprintf("Handle%d", i)
+			resources = append(resources, fmt.Sprintf("%q: {\"Type\": \"AWS::CloudFormation::WaitConditionHandle\"}", id))
+			status := types.StackResourceDriftStatusInSync
+			if i == 10 {
+				status = types.StackResourceDriftStatusModified
+			}
+			drifts = append(drifts, types.StackResourceDrift{LogicalResourceId: aws.String(id), ResourceType: aws.String("AWS::CloudFormation::WaitConditionHandle"), StackResourceDriftStatus: status})
+		}
+		e.deployed("Big", drifts...)
+		dir := writeStacks(t, testStack{name: "Big", template: `{"Resources": {` + strings.Join(resources, ", ") + `}}`})
+		res, err := e.drift(t, inDir(dir), DriftOptions{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		// Reading the first page only, as upstream did before toolkit-lib 1.44.0, would report 0 drifted and 6 unchecked, the eleventh, which drifted, among them.
+		if len(res.Stacks) != 1 || res.Stacks[0].NumResourcesWithDrift != 1 || res.Stacks[0].NumResourcesUnchecked != 0 || len(res.Stacks[0].ResourceDrifts) != 11 || len(e.f.CallsTo("DescribeStackResourceDrifts")) != 3 {
+			t.Errorf("result %+v, want three pages read: 1 drifted and 0 unchecked", res)
+		}
+	})
 }
 
 // failingOn is a host that fails the messages with one code.
@@ -283,30 +308,6 @@ func TestDriftDecisions(t *testing.T) {
 		}
 		if len(e.messages(iohost.LevelDebug, "Unchecked Resources\n[ ] AWS::S3::Bucket MyBucket MyBucketF68F3FF0")) != 1 || len(e.messages(iohost.LevelInfo, "Unchecked")) != 0 {
 			t.Errorf("messages %+v, want the unchecked section at debug", e.rec.Messages())
-		}
-	})
-	t.Run("every page of records is read, so drift on the last page is seen (K.5-D1)", func(t *testing.T) {
-		e := newDriftEnv(t)
-		var resources []string
-		var drifts []types.StackResourceDrift
-		for i := range 11 {
-			id := fmt.Sprintf("Handle%d", i)
-			resources = append(resources, fmt.Sprintf("%q: {\"Type\": \"AWS::CloudFormation::WaitConditionHandle\"}", id))
-			status := types.StackResourceDriftStatusInSync
-			if i == 10 {
-				status = types.StackResourceDriftStatusModified
-			}
-			drifts = append(drifts, types.StackResourceDrift{LogicalResourceId: aws.String(id), ResourceType: aws.String("AWS::CloudFormation::WaitConditionHandle"), StackResourceDriftStatus: status})
-		}
-		e.deployed("Big", drifts...)
-		dir := writeStacks(t, testStack{name: "Big", template: `{"Resources": {` + strings.Join(resources, ", ") + `}}`})
-		res, err := e.drift(t, inDir(dir), DriftOptions{})
-		if err != nil {
-			t.Fatal(err)
-		}
-		// The model's pages hold 5 records, so upstream, reading the first only, reports 0 drifted and 6 unchecked, the eleventh, which drifted, among them.
-		if len(res.Stacks) != 1 || res.Stacks[0].NumResourcesWithDrift != 1 || res.Stacks[0].NumResourcesUnchecked != 0 || len(res.Stacks[0].ResourceDrifts) != 11 || len(e.f.CallsTo("DescribeStackResourceDrifts")) != 3 {
-			t.Errorf("result %+v, want three pages read: 1 drifted and 0 unchecked", res)
 		}
 	})
 	t.Run("the result is in selection order, with each stack's names and resolved environment (K.5-D2, K.5-D3)", func(t *testing.T) {

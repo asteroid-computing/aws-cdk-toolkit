@@ -32,7 +32,7 @@ It fails at the first problem it finds, in this order: gofmt drift, generated co
 
 ## Modules
 
-The repository holds two Go modules:
+The repository holds three Go modules:
 
 - `github.com/asteroid-computing/aws-cdk-toolkit` at the root is the library.
   Its `go.mod` should list only what the library itself needs, because every consumer inherits it.
@@ -40,6 +40,8 @@ The repository holds two Go modules:
   It is a separate module so that its dependencies, such as kong and staticcheck, never reach the library's consumers.
   Developer tools are pinned there with `tool` directives.
   Add one with `go -C cmd/walle get -tool <package>@<version>`.
+- `internal/fixtures/apps` is the Go CDK app that synthesizes our own fixtures, described below.
+  It is a separate module so that aws-cdk-go never reaches the library's consumers, and its tests use the library through a `replace` directive pointing at the repository root.
 
 ## Fixtures
 

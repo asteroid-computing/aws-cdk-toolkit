@@ -83,8 +83,8 @@ func TestNotificationARNsInvalid(t *testing.T) {
 func TestValidateSNSTopicARN(t *testing.T) {
 	tests := map[string]bool{
 		"arn:aws:sns:us-east-1:123456789012:my_topic-1":      true,
-		"ARN:AWS:SNS:US-EAST-1:123456789012:Topic":           true,
-		"arn:aws-cn:sns:cn-north-1:123456789012:topic":       true, // G.5-D6
+		"ARN:AWS:SNS:US-EAST-1:123456789012:Topic":           false, // only the topic's name is case-insensitive
+		"arn:aws-cn:sns:cn-north-1:123456789012:topic":       true,  // G.5-D6
 		"arn:aws-us-gov:sns:us-gov-west-1:123456789012:t":    true,
 		"arn:aws-iso-b:sns:us-isob-east-1:123456789012:t":    true,
 		"arn:aws:sns:us-east-1:123456789012:topic.fifo":      false,
@@ -93,10 +93,37 @@ func TestValidateSNSTopicARN(t *testing.T) {
 		"arn:aws:sns:us-east-1:account:topic":                false,
 		"arn:aws:sns:us-east-1:123456789012:topic:extra":     false,
 		"prefix arn:aws:sns:us-east-1:123456789012:topic":    false,
-		"arn:awsx:sns:us-east-1:123456789012:topic":          true, // partitions aren't checked against a list
+		"arn:awsx:sns:us-east-1:123456789012:topic":          false, // the partition is aws or aws- and a word
 		"arn:aws:sns:us-east-1:123456789012:topic\nnewline":  false,
 		"arn:aws:sns:us_east_1:123456789012:topic":           false,
 		"arn:aws:sns:us-east-1:123456789012:topic with dots": false,
+		"arn:aws:sns:us-east-1:123456789012:topic\n":         false,
+		"arn:aws:sns:us-east-1:123456789012:Kelvin":          false, // the Kelvin sign, which Go's case folding, but not JavaScript's, matches with k
+		"arn:aws:sns:us-east-1:123456789012:ſign":            false, // the long s, likewise with s
+		"arn:aws-cn-:sns:cn-north-1:123456789012:topic":      false,
+		"arn:aws--cn:sns:cn-north-1:123456789012:topic":      false,
+		"arn:aws-c1:sns:cn-north-1:123456789012:topic":       false,
+		"arn:aws:sns:US-EAST-1:123456789012:topic":           false,
+		"arn:aws:sns:us-east-1:123456789012:TOPIC":           true,
+		"ARN:aws:sns:us-east-1:123456789012:topic":           false,
+
+		// From upstream's validateSnsTopicArn tests.
+		"":                              false,
+		"arn:aws:sns:eu-west-1:abc:foo": false,
+		"arn:sns:eu-west-1:foobar":      false,
+		"arn:aws:sns:eu-west-1:123456789876:foo-bar":                true,
+		"arn:aws:sns:eu-west-1:123456789876:foo-bar_baz":            true,
+		"arn:aws:sns:eu-west-1:123456789876:MyTopic":                true,
+		"arn:aws-cn:sns:cn-northwest-1:123456789876:my-topic":       true,
+		"arn:aws-us-gov:sns:us-gov-west-1:123456789876:my-topic":    true,
+		"arn:aws-iso-b:sns:us-isob-east-1:123456789876:my-topic":    true,
+		"arn:awscn:sns:cn-northwest-1:123456789876:my-topic":        false,
+		"arn:aws-:sns:cn-northwest-1:123456789876:my-topic":         false,
+		"arn:aws-cn:sqs:cn-northwest-1:123456789876:my-queue":       false,
+		"arn:aws-cn:sns:cn-northwest-1:123456789876:my-topic:extra": false,
+		"arn:aws-cn:sns:cn-northwest-1:123456789876":                false,
+		"arn:aws:SnS:eu-west-1:123456789876:my-topic":               false,
+		"arn:AWS-CN:sns:cn-northwest-1:123456789876:my-topic":       false,
 	}
 	for arn, want := range tests {
 		if got := ValidateSNSTopicARN(arn); got != want {

@@ -16,7 +16,7 @@
 //     A member that is missing, which JavaScript reads as undefined, differs from one holding nil, which is null.
 //   - [ParseJSON] and [FormatJSON] read and write JSON as JSON.parse and JSON.stringify do, with the key order and number formatting of internal/jsonjs.
 //     Strings are as JSON.stringify writes them, except that a lone UTF-16 surrogate escape becomes U+FFFD, where JavaScript keeps the escape.
-//   - [ParseYAML] reads YAML or JSON as upstream's deserializeStructure does, with CloudFormation's short-form tags, using go.yaml.in/yaml/v4's node API; [FormatYAML] writes YAML as upstream's toYAML does, byte for byte, with an emitter of its own, since no Go library writes what upstream's yaml package writes.
+//   - [ParseYAML] reads YAML or JSON as upstream's deserializeStructure does, with CloudFormation's short-form tags, using go.yaml.in/yaml/v4's node API; [FormatYAML] writes YAML as upstream's toYAML does, byte for byte, with an emitter of its own that mirrors the stringifier of upstream's yaml package at 2.9.1, since no Go library writes what that package writes.
 //   - [StringToNumber], [CompareStrings], [Clone] and [ToString] are the JavaScript the diff's rules are written in: Number(string), the default sort's order of strings, a deep copy, and String(v) (EJ-4).
 //     [Object.MarshalJSON] writes an object as [FormatJSON] does, so that a template value in a payload encodes as the template it is (EJ-2).
 //     Their tests compare them with Node, through testdata/js/oracle.mjs and tostring.mjs and the tables they write.

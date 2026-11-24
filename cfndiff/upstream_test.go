@@ -15,6 +15,10 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/aws/aws-sdk-go-v2/aws"
+	"github.com/aws/aws-sdk-go-v2/service/cloudformation"
+	"github.com/aws/aws-sdk-go-v2/service/cloudformation/types"
 )
 
 // template returns a JSON object as a template.
@@ -491,4 +495,70 @@ func TestForEachAlongsideRegularResourcesDiffsCorrectly(t *testing.T) {
 	if want := []string{"MyBucket", "Fn::ForEach::Env"}; !slices.Equal(ids, want) {
 		t.Errorf("changed resources = %q, want %q", ids, want)
 	}
+}
+
+// joinedJSON is diff-template.test.ts's json: Stack.toJsonString({ stack: Aws.STACK_NAME, ...values }) stored in a string property, written as JSON, with the members after stack's given as they are written inside a JSON string.
+func joinedJSON(members string) string {
+	return `{"Fn::Join": ["", ["{\"stack\":\"", {"Ref": "AWS::StackName"}, "\",` + members + `}"]]}`
+}
+
+// paramTemplate is diff-template.test.ts's template: a String SSM parameter with properties, written as JSON members.
+func paramTemplate(t *testing.T, properties string) *Object {
+	t.Helper()
+	return template(t, `{"Resources": {"Param": {"Type": "AWS::SSM::Parameter", "Properties": {"Type": "String", `+properties+`}}}}`)
+}
+
+// paramChange is diff-template.test.ts's change: a change set that modifies Param and names properties, none requiring recreation.
+func paramChange(properties ...string) *cloudformation.DescribeChangeSetOutput {
+	var details []types.ResourceChangeDetail
+	for _, name := range properties {
+		details = append(details, types.ResourceChangeDetail{Target: &types.ResourceTargetDefinition{Attribute: types.ResourceAttributeProperties, Name: aws.String(name), RequiresRecreation: types.RequiresRecreationNever}})
+	}
+	return changeSetOf(resourceChange(types.ResourceChange{Action: types.ChangeActionModify, LogicalResourceId: aws.String("Param"), ResourceType: aws.String("AWS::SSM::Parameter"), Details: details}))
+}
+
+func checkHidden(t *testing.T, got []HiddenProperty, want ...HiddenProperty) {
+	t.Helper()
+	if !slices.Equal(got, want) {
+		t.Errorf("PropertiesHiddenByChangeSet = %v, want %v", got, want)
+	}
+}
+
+// hiddenValue is diff-template.test.ts's hiddenValue.
+var hiddenValue = HiddenProperty{LogicalID: "Param", Property: "Value"}
+
+// diff-template.test.ts: "propertiesHiddenByChangeSet (https://github.com/aws/aws-cdk-cli/issues/2036)", "returns a property whose value contains a token when the change set leaves out the resource".
+func TestPropertiesHiddenByChangeSetReturnsATokenPropertyWhenTheChangeSetLeavesOutTheResource(t *testing.T) {
+	before := paramTemplate(t, `"Value": `+joinedJSON(`\"a\":\"1\"`))
+	after := paramTemplate(t, `"Value": `+joinedJSON(`\"a\":\"1\",\"b\":\"2\"`))
+	checkHidden(t, PropertiesHiddenByChangeSet(before, after, changeSetOf()), hiddenValue)
+}
+
+// diff-template.test.ts: "propertiesHiddenByChangeSet (https://github.com/aws/aws-cdk-cli/issues/2036)", "returns a property whose value contains a token when the change set lists the resource without it".
+func TestPropertiesHiddenByChangeSetReturnsATokenPropertyWhenTheChangeSetListsTheResourceWithoutIt(t *testing.T) {
+	before := paramTemplate(t, `"Value": `+joinedJSON(`\"a\":\"1\"`)+`, "Description": "d1"`)
+	after := paramTemplate(t, `"Value": `+joinedJSON(`\"a\":\"1\",\"b\":\"2\"`)+`, "Description": "d2"`)
+	checkHidden(t, PropertiesHiddenByChangeSet(before, after, paramChange("Description")), hiddenValue)
+}
+
+// diff-template.test.ts: "propertiesHiddenByChangeSet (https://github.com/aws/aws-cdk-cli/issues/2036)", "returns nothing when the change set mentions the change".
+func TestPropertiesHiddenByChangeSetReturnsNothingWhenTheChangeSetMentionsTheChange(t *testing.T) {
+	before := paramTemplate(t, `"Value": `+joinedJSON(`\"a\":\"1\"`))
+	after := paramTemplate(t, `"Value": `+joinedJSON(`\"a\":\"1\",\"b\":\"2\"`))
+	checkHidden(t, PropertiesHiddenByChangeSet(before, after, paramChange("Value")))
+}
+
+// diff-template.test.ts: "propertiesHiddenByChangeSet (https://github.com/aws/aws-cdk-cli/issues/2036)", "returns nothing for an unchanged value with a token, when another property of the resource changes".
+func TestPropertiesHiddenByChangeSetReturnsNothingForAnUnchangedTokenValue(t *testing.T) {
+	before := paramTemplate(t, `"Value": `+joinedJSON(`\"a\":\"1\"`)+`, "Description": "d1"`)
+	after := paramTemplate(t, `"Value": `+joinedJSON(`\"a\":\"1\"`)+`, "Description": "d2"`)
+	checkHidden(t, PropertiesHiddenByChangeSet(before, after, paramChange("Description")))
+}
+
+// diff-template.test.ts: "propertiesHiddenByChangeSet (https://github.com/aws/aws-cdk-cli/issues/2036)", "returns nothing for a static value, whether the change set leaves out the resource or only the property".
+func TestPropertiesHiddenByChangeSetReturnsNothingForAStaticValue(t *testing.T) {
+	before := paramTemplate(t, `"Value": "{\"a\":\"1\"}", "Description": "d1"`)
+	after := paramTemplate(t, `"Value": "{\"a\":\"1\",\"b\":\"2\"}", "Description": "d2"`)
+	checkHidden(t, PropertiesHiddenByChangeSet(before, after, changeSetOf()))
+	checkHidden(t, PropertiesHiddenByChangeSet(before, after, paramChange("Description")))
 }

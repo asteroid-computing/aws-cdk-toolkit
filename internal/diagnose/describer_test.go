@@ -10,6 +10,7 @@ import (
 	"errors"
 	"net/http"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"testing/synctest"
@@ -21,6 +22,7 @@ import (
 
 	"github.com/asteroid-computing/aws-cdk-toolkit/cdkerr"
 	"github.com/asteroid-computing/aws-cdk-toolkit/internal/awsfake"
+	"github.com/asteroid-computing/aws-cdk-toolkit/internal/cfntemplate"
 	"github.com/asteroid-computing/aws-cdk-toolkit/internal/diagnose"
 	"github.com/asteroid-computing/aws-cdk-toolkit/internal/iohelper"
 	"github.com/asteroid-computing/aws-cdk-toolkit/iohost"
@@ -44,8 +46,50 @@ func newDescriberEnv(t *testing.T) *describerEnv {
 	return &describerEnv{f: f, cfn: cloudformation.NewFromConfig(f.ConfigFor("us-east-1")), rec: &toolkittest.Recorder{}}
 }
 
+// describer returns a describer whose templates are identical, so that the check against them never asks for a second description, as upstream's tests' is.
 func (e *describerEnv) describer() *diagnose.Describer {
-	return diagnose.NewDescriber(e.cfn, iohelper.New(e.rec, iohost.ActionDiff), "my-stack", "my-change-set")
+	return e.describerWith(diagnose.Templates{Deployed: &cfntemplate.Object{}, Generated: &cfntemplate.Object{}})
+}
+
+func (e *describerEnv) describerWith(templates diagnose.Templates) *diagnose.Describer {
+	return diagnose.NewDescriber(e.cfn, iohelper.New(e.rec, iohost.ActionDiff), "my-stack", "my-change-set", templates)
+}
+
+// describedAs makes DescribeChangeSet answer detailed, created, when property values are asked for, and plain, created, otherwise.
+func (e *describerEnv) describedAs(detailed, plain []types.Change) {
+	e.f.Handle("DescribeChangeSet", func(c awsfake.Call) awsfake.Response {
+		out := &cloudformation.DescribeChangeSetOutput{Status: types.ChangeSetStatusCreateComplete, Changes: plain}
+		if c.Params.Get("IncludePropertyValues") == "true" {
+			out.Changes = detailed
+		}
+		return awsfake.Response{Status: http.StatusOK, Body: awsfake.QueryResponse("DescribeChangeSet", out)}
+	})
+}
+
+// jsonParameterTemplate returns a template with one SSM parameter whose value is Stack.toJsonString({ stack: Aws.STACK_NAME, ...values }), the values written as JSON members: upstream's jsonParameterTemplate.
+func jsonParameterTemplate(t *testing.T, members string) *cfntemplate.Object {
+	t.Helper()
+	v, err := cfntemplate.ParseJSON([]byte(`{"Resources": {"Param": {"Type": "AWS::SSM::Parameter", "Properties": {"Type": "String", "Value": {"Fn::Join": ["", ["{\"stack\":\"", {"Ref": "AWS::StackName"}, ` + strconv.Quote(`",`+members+`}`) + `]]}}}}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return v.(*cfntemplate.Object)
+}
+
+// parameterValueChange is the change CloudFormation describes, without property values, for a changed SSM parameter value: upstream's parameterValueChange.
+func parameterValueChange(logicalID string) types.Change {
+	return change(types.ResourceChange{
+		Action:            types.ChangeActionModify,
+		LogicalResourceId: aws.String(logicalID),
+		ResourceType:      aws.String("AWS::SSM::Parameter"),
+		Replacement:       types.ReplacementFalse,
+		Scope:             []types.ResourceAttribute{types.ResourceAttributeProperties},
+		Details: []types.ResourceChangeDetail{{
+			Target:       &types.ResourceTargetDefinition{Attribute: types.ResourceAttributeProperties, Name: aws.String("Value"), RequiresRecreation: types.RequiresRecreationNever},
+			Evaluation:   types.EvaluationTypeStatic,
+			ChangeSource: types.ChangeSourceDirectModification,
+		}},
+	})
 }
 
 // diagnoser is one that finds no problem in a change set that didn't fail, as upstream's tests stub it, since nothing here fails.
@@ -270,6 +314,52 @@ func TestDescriber(t *testing.T) {
 		}
 		if !slices.Equal(ids, []string{"First", "Second"}) || cs.NextToken != nil {
 			t.Errorf("changes = %q, token %v, want both pages' and no token", ids, cs.NextToken)
+		}
+	})
+
+	// With the templates (aws-cdk-cli#2036): a JSON string built with Stack.toJsonString() gains a key, which CloudFormation can leave out of a description with property values without a warning.
+	templates := func(t *testing.T) diagnose.Templates {
+		return diagnose.Templates{Deployed: jsonParameterTemplate(t, `"a":"1"`), Generated: jsonParameterTemplate(t, `"a":"1","b":"2"`)}
+	}
+	t.Run("with the templates, describes a created change set again without property values when it would hide a template difference", func(t *testing.T) {
+		e := newDescriberEnv(t)
+		e.describedAs([]types.Change{}, []types.Change{parameterValueChange("Param")})
+		r, err := e.describerWith(templates(t)).WaitForReport(t.Context(), e.diagnoser())
+		if err != nil {
+			t.Fatal(err)
+		}
+		// What the first description left out is put back.
+		if got := r.ChangeSet.Changes; len(got) != 1 || aws.ToString(got[0].ResourceChange.LogicalResourceId) != "Param" || len(got[0].ResourceChange.Details) != 1 || aws.ToString(got[0].ResourceChange.Details[0].Target.Name) != "Value" {
+			t.Errorf("changes = %+v, want Param's Value change", got)
+		}
+		if n := len(e.plainCalls()); n != 1 {
+			t.Errorf("%d descriptions without property values, want 1", n)
+		}
+		if !slices.ContainsFunc(e.rec.Messages(), func(m iohost.Message) bool {
+			return m.Level == iohost.LevelDebug && m.Text == "Changeset my-change-set on stack my-stack did not mention the template differences of Param.Value; describing it again without property values"
+		}) {
+			t.Error("want the debug message naming Param.Value")
+		}
+	})
+	t.Run("with the templates, does not describe a created change set again when it mentions every template difference", func(t *testing.T) {
+		e := newDescriberEnv(t)
+		e.describedAs([]types.Change{parameterValueChange("Param")}, []types.Change{parameterValueChange("Param")})
+		if _, err := e.describerWith(templates(t)).WaitForReport(t.Context(), e.diagnoser()); err != nil {
+			t.Fatal(err)
+		}
+		// A single describe, with property values.
+		if calls := e.f.CallsTo("DescribeChangeSet"); len(calls) != 1 || calls[0].Params.Get("IncludePropertyValues") != "true" {
+			t.Errorf("DescribeChangeSet calls = %+v, want one, with property values", calls)
+		}
+	})
+	t.Run("with the templates, does not check a change set that isn't created", func(t *testing.T) {
+		e := newDescriberEnv(t)
+		e.f.On("DescribeChangeSet", awsfake.QueryResponse("DescribeChangeSet", &cloudformation.DescribeChangeSetOutput{Status: types.ChangeSetStatusFailed, StatusReason: aws.String("The submitted information didn't contain changes.")}))
+		if _, err := e.describerWith(templates(t)).WaitForReport(t.Context(), e.diagnoser()); err != nil {
+			t.Fatal(err)
+		}
+		if n := len(e.plainCalls()); n != 0 {
+			t.Errorf("%d descriptions without property values, want none", n)
 		}
 	})
 }

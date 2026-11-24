@@ -60,7 +60,7 @@ type execOptions struct {
 	// extraEnv is added to the environment.
 	extraEnv []string
 
-	// ignore sends nothing about the command, neither its command line nor its output, as upstream's 'ignore' output destination does.
+	// ignore sends the command line but none of the command's output, as upstream's 'ignore' output destination does.
 	// Otherwise its command line is sent, as upstream's default destination sends it, and each line of its output, which upstream writes to the process's streams (Epic H's EH-2).
 	ignore bool
 }
@@ -76,11 +76,11 @@ func (d docker) execute(ctx context.Context, args []string, o execOptions) (stri
 		}
 		o.env = append(slices.Clip(o.env), o.extraEnv...)
 	}
+	if err := d.emit(iohost.AssetEventShellOpen, renderForDisplay(redactArgs(argv, o.redact))); err != nil {
+		return "", err
+	}
 	onLine := func(bool, string) error { return nil }
 	if !o.ignore {
-		if err := d.emit(iohost.AssetEventShellOpen, renderForDisplay(redactArgs(argv, o.redact))); err != nil {
-			return "", err
-		}
 		onLine = func(stderr bool, line string) error {
 			if stderr {
 				return d.emit(iohost.AssetEventShellStderr, line)
@@ -170,7 +170,7 @@ func cacheFlag(c cloudassembly.DockerCacheOption) string {
 }
 
 // login logs docker in to the registry of client's account and region, as upstream's login does: with an ECR authorization token, whose password goes to docker login's standard input, never its arguments, so that it lands wherever the user's Docker configuration keeps credentials (H.3-D3).
-// Nothing is sent about the command, as upstream ignores it, so that docker's warning about storing the password unencrypted isn't shown.
+// Its command line is sent but not its output, as upstream ignores the output, so that docker's warning about storing the password unencrypted isn't shown; the password is on standard input, so the command line holds no secret.
 func (d docker) login(ctx context.Context, client *ecr.Client) error {
 	c, err := ecrCredentials(ctx, client, d.emit)
 	if err != nil {

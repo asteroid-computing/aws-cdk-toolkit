@@ -6,6 +6,7 @@
 package toolkit
 
 import (
+	"cmp"
 	"fmt"
 	"maps"
 	"strings"
@@ -90,11 +91,14 @@ type diffFormatOptions struct {
 	quiet bool
 }
 
-// stackDiffOutput is what [diffFormatter.formatStackDiff] wrote: upstream's FormatStackDiffOutput, with the diffs shown.
+// stackDiffOutput is what [diffFormatter.formatStackDiff] wrote: upstream's FormatStackDiffOutput, with the diffs shown and their destructive changes.
 type stackDiffOutput struct {
 	numStacksWithChanges int
 	text                 string
 	diffs                iohost.StackDiffs
+
+	// destructiveChanges are those of the diffs shown, the stack's own then its nested stacks', in the order upstream's displayedDiffs lists them.
+	destructiveChanges []iohost.DestructiveChange
 }
 
 // securityDiffOutput is what [diffFormatter.formatSecurityDiff] wrote: upstream's FormatSecurityDiffOutput.
@@ -150,11 +154,13 @@ func (f *diffFormatter) stackDiff(n *diffNode, environment string, opts diffForm
 	}
 	metadataWasFiltered := wasNonEmpty && active.IsEmpty()
 	out.diffs.Diff = active
+	// The construct paths shown: upstream's recordPaths, kept by node rather than by name.
+	paths := templatePaths(n.old)
+	maps.Copy(paths, templatePaths(n.new))
+	maps.Copy(paths, n.paths)
+	out.destructiveChanges = findDestructiveChanges(n.name, active, paths)
 	if !active.IsEmpty() {
 		out.numStacksWithChanges++
-		paths := templatePaths(n.old)
-		maps.Copy(paths, templatePaths(n.new))
-		maps.Copy(paths, n.paths)
 		if err := cfndiff.Format(&b, active, cfndiff.FormatOptions{Paths: paths, ContextLines: opts.contextLines}); err != nil {
 			return stackDiffOutput{}, err
 		}
@@ -177,8 +183,35 @@ func (f *diffFormatter) stackDiff(n *diffNode, environment string, opts diffForm
 		out.numStacksWithChanges += next.numStacksWithChanges
 		out.text += next.text
 		out.diffs.Nested = append(out.diffs.Nested, iohost.NestedStackDiff{LogicalID: c.logicalID, PhysicalName: c.physicalName, StackDiffs: next.diffs})
+		out.destructiveChanges = append(out.destructiveChanges, next.destructiveChanges...)
 	}
 	return out, nil
+}
+
+// findDestructiveChanges returns the changes in d, the diff shown of the stack named stackName, that replace, delete or orphan an existing resource, in the order upstream's forEachDifference visits them: upstream's findDestructiveChanges, for one stack.
+//
+// The AWS::CDK::Metadata resource is skipped, since it isn't a physical resource; a diff that isn't strict has already left it out.
+// A resource's type is its deployed type, or its new one when it has none, and its construct path is the one in paths, or else the aws:cdk:path in its new metadata, then its deployed one.
+func findDestructiveChanges(stackName string, d *cfndiff.TemplateDiff, paths map[string]string) []iohost.DestructiveChange {
+	var out []iohost.DestructiveChange
+	for id, r := range d.Resources.Ordered() {
+		typ := cmp.Or(r.OldType, r.NewType)
+		if typ == "AWS::CDK::Metadata" {
+			continue
+		}
+		switch impact := r.ChangeImpact(); impact {
+		case cfndiff.WillReplace, cfndiff.MayReplace, cfndiff.WillDestroy, cfndiff.WillOrphan:
+			path := paths[id]
+			if path == "" {
+				path, _ = member(member(r.New, "Metadata"), "aws:cdk:path").(string)
+			}
+			if path == "" {
+				path, _ = member(member(r.Old, "Metadata"), "aws:cdk:path").(string)
+			}
+			out = append(out, iohost.DestructiveChange{StackName: stackName, LogicalID: id, ResourceType: typ, ConstructPath: path, Impact: impact, Move: r.Move})
+		}
+	}
+	return out
 }
 
 // formatSecurityDiff writes the IAM and security-group changes of the stack and its nested stacks, and returns the most severe permission change among them: upstream's formatSecurityDiff.

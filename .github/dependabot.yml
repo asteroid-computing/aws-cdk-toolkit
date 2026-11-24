@@ -12,3 +12,16 @@ updates:
     commit-message:
       prefix: chore(fixtures)
     labels: []
+  # The workflows pin every action to a full commit SHA, with its version in a comment; Dependabot moves the SHA and the comment together.
+  # One grouped pull request a week keeps the actions current without a pull request per action.
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      actions:
+        patterns:
+          - "*"
+    commit-message:
+      prefix: ci
+    labels: []

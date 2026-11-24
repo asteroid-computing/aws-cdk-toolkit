@@ -211,7 +211,15 @@ func run(ctx context.Context, args []string, profile, region string, noRollback,
 	case "prepare":
 		return prepare(ctx, io, target, stack, env, args[3])
 	case "execute":
-		cs, err := deploy.DescribeExisting(ctx, target, args[3])
+		deployedTemplate, err := deploy.DeployedTemplate(ctx, deployed)
+		if err != nil {
+			return err
+		}
+		template, err := cfntemplate.ReadTemplateFile(stack.TemplatePath())
+		if err != nil {
+			return err
+		}
+		cs, err := deploy.DescribeExisting(ctx, target, args[3], diagnose.Templates{Deployed: deployedTemplate, Generated: template})
 		if err != nil {
 			return err
 		}
@@ -251,7 +259,7 @@ func run(ctx context.Context, args []string, profile, region string, noRollback,
 		if _, err := cfn.DeleteChangeSet(ctx, &cloudformation.DeleteChangeSetInput{StackName: aws.String(id), ChangeSetName: aws.String(args[3])}); err != nil {
 			return err
 		}
-		return diagnose.NewDescriber(cfn, io, id, args[3]).WaitForGone(ctx)
+		return diagnose.NewDescriber(cfn, io, id, args[3], diagnose.Templates{}).WaitForGone(ctx)
 	case "status":
 		return status(ctx, deployed)
 	}

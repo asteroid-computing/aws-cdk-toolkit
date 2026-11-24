@@ -192,7 +192,7 @@ func TestLookupErrors(t *testing.T) {
 	}
 	f := awsfake.New(t)
 	f.On("DescribeStacks", describeStacks(stackMember("S", "")))
-	f.On("GetTemplate", getTemplate("a: 1\na: 2\n"))
+	f.On("GetTemplate", getTemplate("a: [\n"))
 	s, err := Lookup(t.Context(), client(f), "S", false)
 	if err != nil {
 		t.Fatal(err)

@@ -204,6 +204,31 @@ func TestFromFresh(t *testing.T) {
 			t.Error("the tracer wasn't called")
 		}
 	})
+	t.Run("finds the failed nested change set on a later page, describing without property values", func(t *testing.T) {
+		e := newEnv(t)
+		// One change a page, so that the parent change set lists the failed nested stack on its second page.
+		e.m.Reset(awsfake.CloudFormationOptions{PageSize: 1})
+		e.m.CreateStackSync(awsfake.StackSetup{Name: "ParentStack", Status: "CREATE_COMPLETE"})
+		e.m.CreateStackSync(awsfake.StackSetup{Name: "NestedStack", Status: "CREATE_COMPLETE"})
+		nestedID := e.m.CreateChangeSetSync(awsfake.ChangeSetSetup{StackName: "NestedStack", Name: "nested-cs", Status: "FAILED", StatusReason: "Some nested error"})
+		other := types.Change{Type: types.ChangeTypeResource, ResourceChange: &types.ResourceChange{Action: types.ChangeActionModify, LogicalResourceId: aws.String("Other"), ResourceType: aws.String("AWS::SNS::Topic")}}
+		parentID := e.m.CreateChangeSetSync(awsfake.ChangeSetSetup{StackName: "ParentStack", Name: "parent-cs", Status: "FAILED", StatusReason: "Nested change set " + nestedID + " failed", Changes: []types.Change{other, nestedStackChange(nestedID)}})
+		p := wantProblem(t, e.diagnoser().FromFresh(t.Context(), "ParentStack"), cdkerr.ProblemSourceChangeSet)
+		if len(p.Problems) != 1 {
+			t.Errorf("problems = %+v, want one", p.Problems)
+		}
+		described := map[string]int{}
+		for _, c := range e.f.CallsTo("DescribeChangeSet") {
+			described[c.Params.Get("ChangeSetName")]++
+			if got := c.Params.Get("IncludePropertyValues"); got != "false" {
+				t.Errorf("DescribeChangeSet of %s with IncludePropertyValues %q, want false", c.Params.Get("ChangeSetName"), got)
+			}
+		}
+		// The parent change set's two pages, and the nested one's.
+		if described[parentID] != 2 || described[nestedID] == 0 {
+			t.Errorf("DescribeChangeSet calls by change set = %v, want two of %s and some of %s", described, parentID, nestedID)
+		}
+	})
 	t.Run("diagnoses early validation failure", func(t *testing.T) {
 		e := newEnv(t)
 		e.m.CreateStackSync(awsfake.StackSetup{Name: "MyStack", Status: "CREATE_COMPLETE"})

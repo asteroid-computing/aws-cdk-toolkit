@@ -183,6 +183,7 @@ func diffStack(ctx context.Context, io *iohelper.Helper, s *cloudassembly.Stack,
 		NumStacksWithSecurityChanges: security.numStacksWithChanges,
 		PermissionChanges:            security.permissionChange,
 		FormattedDiff:                iohost.FormattedDiff{Diff: stack.text},
+		DestructiveChanges:           stack.destructiveChanges,
 	}
 	if security.permissionChange != cfndiff.PermissionChangeNone {
 		// J.6-D10: the security diff, where upstream's is the stack diff.
@@ -293,7 +294,7 @@ func cloudFormationDiff(ctx context.Context, io *iohelper.Helper, prep *changeSe
 	}
 	root.nested = newNestedNodes(root.new, nested)
 	if changeSet != nil {
-		cs, err := diffChangeSet(ctx, io, prep, s, root.new, changeSet)
+		cs, err := diffChangeSet(ctx, io, prep, s, root.old, root.new, changeSet)
 		if err != nil {
 			return nil, err
 		}
@@ -313,10 +314,10 @@ func cloudFormationDiff(ctx context.Context, io *iohelper.Helper, prep *changeSe
 	return &diffFormatter{root: root, environment: "aws://" + env.Account + "/" + env.Region}, nil
 }
 
-// diffChangeSet creates and describes the change set of stack s, whose new template is template, and returns it for the caller to clean up, or nil when it couldn't be created and m allows falling back to the templates: upstream's createDiffChangeSet.
+// diffChangeSet creates and describes the change set of stack s, whose deployed template, which the diff compares against, is deployed, and whose new template is template, and returns it for the caller to clean up, or nil when it couldn't be created and m allows falling back to the templates: upstream's createDiffChangeSet.
 // A done ctx returns its error rather than falling back, since nothing new starts once it is done.
-func diffChangeSet(ctx context.Context, io *iohelper.Helper, prep *changeSetPrep, s *cloudassembly.Stack, template *cfntemplate.Object, m *ChangeSetDiff) (*deploy.ChangeSet, error) {
-	cs, err := createDiffChangeSet(ctx, prep, s, template, m)
+func diffChangeSet(ctx context.Context, io *iohelper.Helper, prep *changeSetPrep, s *cloudassembly.Stack, deployed, template *cfntemplate.Object, m *ChangeSetDiff) (*deploy.ChangeSet, error) {
+	cs, err := createDiffChangeSet(ctx, prep, s, deployed, template, m)
 	if err == nil {
 		return cs, nil
 	}
@@ -332,8 +333,8 @@ func diffChangeSet(ctx context.Context, io *iohelper.Helper, prep *changeSetPrep
 	return nil, io.Infof(ctx, "%s", "Could not create a change set, will base the diff on template differences (run again with -v to see the reason)\n")
 }
 
-// createDiffChangeSet prepares the stack's environment and creates its diff change set, with the parameters a deployment with m.Parameters would send (J.6-D8).
-func createDiffChangeSet(ctx context.Context, prep *changeSetPrep, s *cloudassembly.Stack, template *cfntemplate.Object, m *ChangeSetDiff) (*deploy.ChangeSet, error) {
+// createDiffChangeSet prepares the stack's environment and creates its diff change set, with the parameters a deployment with m.Parameters would send (J.6-D8), its description checked against deployed, the template the diff compares against, as upstream's is since aws-cdk-cli#2042.
+func createDiffChangeSet(ctx context.Context, prep *changeSetPrep, s *cloudassembly.Stack, deployed, template *cfntemplate.Object, m *ChangeSetDiff) (*deploy.ChangeSet, error) {
 	env, err := prep.prepare(ctx, s)
 	if err != nil {
 		return nil, err
@@ -347,6 +348,7 @@ func createDiffChangeSet(ctx context.Context, prep *changeSetPrep, s *cloudassem
 		StackInputs:             deploy.StackInputs{Template: env.template, Parameters: params.API, Tags: deploy.StackTags(nil, s.Tags), RoleARN: env.role},
 		Name:                    m.ChangeSetName,
 		ImportExistingResources: m.ImportExistingResources,
+		Templates:               diagnose.Templates{Deployed: deployed, Generated: template},
 	})
 }
 
@@ -379,7 +381,8 @@ func attachNested(ctx context.Context, io *iohelper.Helper, cfn cloudformation.D
 		if rc.PhysicalResourceId != nil {
 			stack = *rc.PhysicalResourceId
 		}
-		described, err := diagnose.NewDescriber(cfn, io, stack, aws.ToString(rc.ChangeSetId)).WaitForSettled(ctx)
+		// Its description is checked against the nested stack's templates, as upstream's is since aws-cdk-cli#2045.
+		described, err := diagnose.NewDescriber(cfn, io, stack, aws.ToString(rc.ChangeSetId), diagnose.Templates{Deployed: n.old, Generated: n.new}).WaitForSettled(ctx)
 		if err != nil {
 			return err
 		}

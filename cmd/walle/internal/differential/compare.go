@@ -79,13 +79,6 @@ var Divergences = []Divergence{
 		What:     "a POSIX class in a stack pattern, such as [[:alpha:]], isn't one to path.Match, so the toolkit's pattern matches no stack where picomatch's matches some",
 		Expect:   matchesNoneWhereToolkitLibMatches,
 	},
-	{
-		// Pending the owner's decision on #90: (A) read the ! literally, as picomatch does, which removes this entry, or (B) keep the rewrite as a recorded divergence.
-		Decision: "B.4-D1",
-		Cases:    regexp.MustCompile(`^select/.*/class:\[!`),
-		What:     "a class written [!...] in a stack pattern is rewritten to path.Match's [^...], which excludes what it lists, where picomatch reads the ! as one more character the class includes, so the two match disjoint stacks: the toolkit's [!A-Z]* those whose IDs don't start with a capital, and toolkit-lib's those whose do; pending the owner's decision: read the ! literally, or keep the rewrite as a recorded divergence",
-		Expect:   matchesDisjointStacks,
-	},
 }
 
 // rejectsUnsupportedSyntax reports whether the toolkit rejects the case's patterns for a brace expansion or an extglob, with an error without a code, and toolkit-lib doesn't.
@@ -108,14 +101,6 @@ func matchesNoneWhereToolkitLibMatches(c Case, ours, theirs Result) bool {
 		return ours.Error == "AmbiguousStackSelection" && theirs.Error == "" && len(theirs.Stacks) > 0
 	}
 	return false
-}
-
-// matchesDisjointStacks reports whether the two sides' patterns match disjoint stacks: one side's match none where the other's match some, either way round, or both select stacks and no stack is selected by both.
-func matchesDisjointStacks(c Case, ours, theirs Result) bool {
-	if matchesNoneWhereToolkitLibMatches(c, ours, theirs) || matchesNoneWhereToolkitLibMatches(c, theirs, ours) {
-		return true
-	}
-	return ours.Error == "" && theirs.Error == "" && len(ours.Stacks) > 0 && len(theirs.Stacks) > 0 && !slices.ContainsFunc(ours.Stacks, func(s string) bool { return slices.Contains(theirs.Stacks, s) })
 }
 
 // Report is the outcome of [Compare].

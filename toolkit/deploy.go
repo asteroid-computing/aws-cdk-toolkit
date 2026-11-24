@@ -525,6 +525,8 @@ type stackDeployment struct {
 
 	cs   *deploy.ChangeSet // the change set prepared or found last, which Cleanup removes unless kept
 	keep bool              // the change set is the deployment's result, as with NoExecute
+
+	approvedTemplate *cfntemplate.Object // the deployed template an existing change set's approval read, which the first pass reuses
 }
 
 // pass is what one pass of the deploy loop deploys: a result already final, such as a skip's or a hotswap's; a change set to execute; or a direct deployment.
@@ -556,7 +558,19 @@ func (st *stackDeployment) run(ctx context.Context, resources int) (_ *DeployedS
 	var cs *cloudformation.DescribeChangeSetOutput
 	switch m := d.method.(type) {
 	case *ExecuteChangeSetDeployment:
-		r, err := diagnose.NewDescriber(st.target.cfn, d.sv.io, s.StackName, cmp.Or(m.Name, deploy.DefaultChangeSetName)).WaitAndCheck(ctx, st.target.diagnoser)
+		// The change set is checked against the deployed template and the stack's, as upstream's is since aws-cdk-cli#2045.
+		// The deployed template is read here, through the deploy role, and the first pass checks the change set's description against it again, so that the path costs one GetTemplate, as upstream adds one, where upstream reads it here through the lookup role.
+		// So the template is from before approval, while the stack's state, which the execution reads, such as its status, termination protection and outputs, is from a lookup after it, as upstream reads it.
+		existing, err := cfnstack.Lookup(ctx, st.target.cfn, s.StackName, false)
+		if err != nil {
+			return nil, err
+		}
+		deployed, err := deploy.DeployedTemplate(ctx, existing)
+		if err != nil {
+			return nil, err
+		}
+		st.approvedTemplate = deployed
+		r, err := diagnose.NewDescriber(st.target.cfn, d.sv.io, s.StackName, cmp.Or(m.Name, deploy.DefaultChangeSetName), diagnose.Templates{Deployed: deployed, Generated: st.template}).WaitAndCheck(ctx, st.target.diagnoser)
 		if err != nil {
 			return nil, err
 		}
@@ -740,11 +754,19 @@ func (st *stackDeployment) prepare(ctx context.Context, rollback deploy.Rollback
 		}
 	}
 	if m, ok := d.method.(*ExecuteChangeSetDeployment); ok {
+		// Every pass looks the stack up, so that the execution reads its state as it is now; the first reuses the deployed template the approval read, and a pass after a rollback reads it again.
 		deployed, err := cfnstack.Lookup(ctx, st.target.cfn, s.StackName, false)
 		if err != nil {
 			return pass{}, err
 		}
-		cs, err := deploy.DescribeExisting(ctx, target(deployed), cmp.Or(m.Name, deploy.DefaultChangeSetName))
+		template := st.approvedTemplate
+		st.approvedTemplate = nil
+		if template == nil {
+			if template, err = deploy.DeployedTemplate(ctx, deployed); err != nil {
+				return pass{}, err
+			}
+		}
+		cs, err := deploy.DescribeExisting(ctx, target(deployed), cmp.Or(m.Name, deploy.DefaultChangeSetName), diagnose.Templates{Deployed: template, Generated: st.template})
 		if err != nil {
 			return pass{}, err
 		}

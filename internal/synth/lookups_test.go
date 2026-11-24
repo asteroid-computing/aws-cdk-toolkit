@@ -250,3 +250,18 @@ func TestWithLookupsCancelled(t *testing.T) {
 		t.Errorf("%d syntheses, want no more after the cancellation", *calls)
 	}
 }
+
+// From upstream's "a signal aborted before produce starts": a context cancelled before a round never produces, and returns its error.
+func TestWithLookupsCancelledBefore(t *testing.T) {
+	produce, calls := rounds(t)
+	opts, _ := recordingOptions()
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	io, _ := newHelper()
+	if _, err := WithLookups(ctx, io, produce, opts); err != context.Canceled {
+		t.Errorf("WithLookups() error = %v, want the context's", err)
+	}
+	if *calls != 0 {
+		t.Errorf("%d syntheses, want none", *calls)
+	}
+}

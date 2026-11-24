@@ -37,7 +37,7 @@ type DriftResult struct {
 //
 // The checks are a span, CDK_TOOLKIT_I4000 to CDK_TOOLKIT_I4592, whose start code is the diff's, as upstream's is (A.3-D2).
 // Each stack is checked with the base credentials for its environment, resolved, and no role, as upstream checks it, so that a stack in another account needs credentials for that account, and others fail with Code "IncorrectDefaultCredentials" (K.5-D8).
-// CloudFormation's drift detection is started, waited for, and its records read, as the internal drift package's Detect does, failing with Code "DriftDetectionFailed" when CloudFormation reports the detection failed (K.5-D9), or "DriftDetectionTimeout" after 5 minutes (K.5-D10); every page of records is read.
+// CloudFormation's drift detection is started, waited for, and its records read, as the internal drift package's Detect does, failing with Code "DriftDetectionFailed" when CloudFormation reports the detection failed (K.5-D9), or "DriftDetectionTimeout" after 5 minutes (K.5-D10); every page of records is read, as upstream reads them since toolkit-lib 1.44.0 (K.5-D1).
 // A stack for which CloudFormation returns no drift results gets CDK_TOOLKIT_W4591 and no entry in the result; the others get their header at info, their sections in sync and unchecked at debug, modified and deleted at info, and CDK_TOOLKIT_I4590 with the summary.
 // The span ends with the number of resources with drift, and of those unchecked, and a warning follows when any stack had no drift results.
 //
@@ -47,11 +47,10 @@ type DriftResult struct {
 //
 // The formatted sections carry no colour, as ADR 0001 translates coloured strings inside results into structured results, rendered separately (K.5-D4).
 //
-// It departs from upstream in five places:
+// It departs from upstream in four places:
 //
 //   - the result is a slice in selection order, where upstream's is an object keyed by display name, and each entry carries the stack's name, display name, resolved environment and drift records besides upstream's counts and sections (K.5-D2, K.5-D3);
 //   - when a stack fails, the stacks checked until then are returned beside the error, where upstream returns none (K.5-D5);
-//   - every page of a stack's drift records is read, where upstream reads the first only, so that on a large stack the resources beyond it are reported unchecked and their drift is never seen (K.5-D1);
 //   - a stack's error names the stack, where upstream's doesn't say which stack failed (K.5-D6);
 //   - the span ends when the checks fail, with the counts so far, where upstream leaves it open (K.3-D10).
 //

@@ -17,17 +17,22 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/cloudformation/types"
 
 	"github.com/asteroid-computing/aws-cdk-toolkit/internal/cfnstack"
+	"github.com/asteroid-computing/aws-cdk-toolkit/internal/cfntemplate"
 	"github.com/asteroid-computing/aws-cdk-toolkit/internal/diagnose"
 )
 
 // ValidationChangeSetOptions are the options for [ValidationChangeSet].
 type ValidationChangeSetOptions struct {
-	// Target is the stack: its CFN, IO, Deployed, as [cfnstack.Lookup] returned it, without deleting a failed creation, Diagnoser and PollingInterval, which bounds the wait for a stack the change set created to be deleted.
+	// Target is the stack: its CFN, IO, Deployed, as [cfnstack.Lookup] returned it, without deleting a failed creation, whose template the change set's description is checked against, Diagnoser and PollingInterval, which bounds the wait for a stack the change set created to be deleted.
 	// Its other fields aren't used, since the change set is never executed.
 	Target
 
 	// StackInputs are the change set's Template, published already if it was uploaded, Parameters, Tags and RoleARN; its NotificationARNs aren't sent, as upstream's aren't.
 	StackInputs
+
+	// Generated is the stack's template, which the change set's description is checked against with Deployed's template, as [DeployedTemplate] reads it: upstream's options.stack.template.
+	// Nil is an empty template.
+	Generated *cfntemplate.Object
 }
 
 // ValidationChangeSet creates a change set of opts.Template that is never executed, waits for CloudFormation to compute it, has it diagnosed, and always deletes it again, with the stack it created: upstream's createValidationChangeSet, for the validate action's online validation (M.10).
@@ -45,6 +50,11 @@ func ValidationChangeSet(ctx context.Context, opts ValidationChangeSetOptions) (
 	name := t.Deployed.Name()
 	id := uuid.NewV4().String()
 	csName := "cdk-validate-" + id
+	// The deployed template is read before the change set is created, so that a failure to read it leaves nothing to clean up.
+	deployed, err := DeployedTemplate(ctx, t.Deployed)
+	if err != nil {
+		return diagnose.Report{}, err
+	}
 	in := &cloudformation.CreateChangeSetInput{
 		StackName:           aws.String(name),
 		ChangeSetName:       aws.String(csName),
@@ -74,7 +84,7 @@ func ValidationChangeSet(ctx context.Context, opts ValidationChangeSetOptions) (
 			err = errors.Join(err, cerr)
 		}
 	}()
-	return diagnose.NewDescriber(t.CFN, t.IO, stackID, changeSetID).WaitForReport(ctx, t.Diagnoser)
+	return diagnose.NewDescriber(t.CFN, t.IO, stackID, changeSetID, diagnose.Templates{Deployed: deployed, Generated: opts.Generated}).WaitForReport(ctx, t.Diagnoser)
 }
 
 // cleanupValidation deletes the validation's change set, and, unless the stack existed before, the stack and waits for it, each failure a warning: the finally of upstream's createValidationChangeSet (M.10-D3).

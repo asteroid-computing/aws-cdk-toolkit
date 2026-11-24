@@ -33,7 +33,8 @@ func diffThroughFake(t *testing.T, deployed, new string, changes []types.Change)
 	model.CreateStackSync(awsfake.StackSetup{Name: "my-stack", TemplateBody: deployed})
 	model.CreateChangeSetSync(awsfake.ChangeSetSetup{StackName: "my-stack", Name: "my-change-set", TemplateBody: new, Changes: changes})
 	cfn := cloudformation.NewFromConfig(f.ConfigFor("us-east-1"))
-	cs, err := diagnose.NewDescriber(cfn, iohelper.New(&toolkittest.Recorder{}, iohost.ActionDiff), "my-stack", "my-change-set").DescribeCurrentState(t.Context())
+	templates := diagnose.Templates{Deployed: parseTemplate(t, deployed), Generated: parseTemplate(t, new)}
+	cs, err := diagnose.NewDescriber(cfn, iohelper.New(&toolkittest.Recorder{}, iohost.ActionDiff), "my-stack", "my-change-set", templates).DescribeCurrentState(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}

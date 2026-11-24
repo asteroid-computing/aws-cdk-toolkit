@@ -31,6 +31,9 @@ type DiffChangeSetOptions struct {
 
 	// ImportExistingResources has CloudFormation import resources that already exist, rather than fail to create them.
 	ImportExistingResources bool
+
+	// Templates are the deployed template the diff compares against, upstream's deployedTemplate, and the stack's template, which the change set's description is checked against, so that a description that would hide a difference between them is completed.
+	Templates diagnose.Templates
 }
 
 // DiffChangeSet creates a change set of opts.Template that is never executed, waits for CloudFormation to compute it, and has it checked: upstream's createDiffChangeSet, without its fallback, which is the caller's (J.6-D7).
@@ -101,7 +104,7 @@ func DiffChangeSet(ctx context.Context, opts DiffChangeSetOptions) (_ *ChangeSet
 	if err := t.IO.Debugf(ctx, "Initiated creation of changeset: %s; waiting for it to finish creating...", aws.ToString(out.Id)); err != nil {
 		return nil, err
 	}
-	report, err := diagnose.NewDescriber(t.CFN, t.IO, stackID, changeSetID).WaitAndCheck(ctx, t.Diagnoser)
+	report, err := diagnose.NewDescriber(t.CFN, t.IO, stackID, changeSetID, opts.Templates).WaitAndCheck(ctx, t.Diagnoser)
 	if err != nil {
 		if ctx.Err() != nil {
 			return nil, err
