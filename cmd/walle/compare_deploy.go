@@ -24,7 +24,7 @@ import (
 // First the toolkit prepares a change set that creates a stack and the CLI executes it, with --method=execute-change-set; then the CLI prepares one that updates it, with --method=prepare-change-set, and the toolkit executes it.
 // The toolkit must then find the stack unchanged, and skip deploying it again, reading the template CloudFormation holds (G.6-D6).
 //
-// Then a second stack is deployed directly: an empty REVIEW_IN_PROGRESS stack, which the CLI's direct deployment fails on, is replaced (G.2-D3); the stack is created, redeployed as a no-op, and updated; an update that fails with rollback disabled leaves it UPDATE_FAILED, which the CLI's direct deployment, with rollback, fails on, and the toolkit's says needs a rollback first (G.2-D2); and an update with rollback disabled then deploys.
+// Then a second stack is deployed directly: the CLI's direct deployment onto an empty REVIEW_IN_PROGRESS stack is reported, without judging, since whether CloudFormation accepts it is the service's choice, and the toolkit's replaces such a stack (G.2-D3); the stack is created, redeployed as a no-op, and updated; an update that fails with rollback disabled leaves it UPDATE_FAILED, which the CLI's direct deployment, with rollback, fails on, and the toolkit's says needs a rollback first (G.2-D2); and an update with rollback disabled then deploys.
 //
 // Then the toolkit rolls back: the second stack, paused in UPDATE_FAILED again, is rolled back, and a second rollback finds nothing to do; and a third stack is put in UPDATE_ROLLBACK_FAILED on purpose, by a custom resource whose handler fails the rollback's update, which a plain rollback can't recover and a forced one does, skipping it.
 // On that stack it also reports, without judging, whether CloudFormation creates a change set for a stack in UPDATE_ROLLBACK_FAILED, the question open on #47.
@@ -779,14 +779,28 @@ func (c *compareDeployCmd) direct(work, stack, first string, deploycheck func(..
 	}
 
 	fmt.Fprintln(os.Stderr, "==> an empty REVIEW_IN_PROGRESS stack (G.2-D3)")
-	if _, err := deploycheck("prepare", first, stack, "walle-shell"); err != nil {
+	shell := func() error {
+		if _, err := deploycheck("prepare", first, stack, "walle-shell"); err != nil {
+			return err
+		}
+		_, err := deploycheck("delete-change-set", first, stack, "walle-shell")
 		return err
 	}
-	if _, err := deploycheck("delete-change-set", first, stack, "walle-shell"); err != nil {
+	if err := shell(); err != nil {
 		return err
 	}
-	if err := cliFails(first, stack, "--method=direct"); err != nil {
-		return err
+	// Whether CloudFormation accepts the CLI's CreateStack on such a stack is the service's behaviour, not upstream's, so the CLI's result is reported, not judged.
+	if err := cli(first, stack, "--method=direct"); err != nil {
+		fmt.Fprintf(os.Stderr, "walle: report for G.2-D3: the CLI's direct deployment onto an empty REVIEW_IN_PROGRESS stack failed: %v\n", err)
+	} else {
+		fmt.Fprintln(os.Stderr, "walle: report for G.2-D3: the CLI's direct deployment onto an empty REVIEW_IN_PROGRESS stack succeeded")
+		// The toolkit's own step needs the empty stack again.
+		if _, err := deploycheck("destroy", first, stack); err != nil {
+			return err
+		}
+		if err := shell(); err != nil {
+			return err
+		}
 	}
 	if err := direct(first, "deployed"); err != nil {
 		return err

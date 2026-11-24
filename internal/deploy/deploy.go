@@ -73,7 +73,7 @@
 // Upstream's defects there that are fixed:
 //
 //   - a stack paused in a failed state, which CloudFormation updates only with rollback disabled, needs a rollback first when the deployment would roll back, as on the change-set path, where upstream sends UpdateStack and fails (G.2-D2);
-//   - an empty REVIEW_IN_PROGRESS stack is deleted and then created, and one holding change sets is refused, naming them, where upstream sends CreateStack, which CloudFormation refuses (G.2-D3);
+//   - an empty REVIEW_IN_PROGRESS stack is deleted and then created, and one holding change sets is refused, naming them, where upstream sends CreateStack onto it, which CloudFormation may refuse;
 //   - the events of a stack Direct creates are all reported, where upstream reports those from its local clock's start time, which skew can lose (G.2-D5); an update still reads from the local clock, as upstream's does.
 //
 // Refusing an import with the direct method belongs to the importer, G.13, which can refuse before anything changes, where upstream refuses after deleting a failed stack and publishing assets (G.2-D4).

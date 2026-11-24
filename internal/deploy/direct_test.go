@@ -288,7 +288,7 @@ func TestDirectPausedStack(t *testing.T) {
 }
 
 func TestDirectReviewInProgress(t *testing.T) {
-	// G.2-D3: upstream sends CreateStack for the shell, which CloudFormation refuses.
+	// Upstream sends CreateStack onto the shell, which CloudFormation may refuse.
 	run(t, "an empty REVIEW_IN_PROGRESS stack is deleted, then created", func(t *testing.T, e *env) {
 		e.givenStackExists(func(s *awsfake.StackSetup) { s.Status = "REVIEW_IN_PROGRESS"; s.TemplateBody = "" })
 		e.mustDirect(t, options{})
