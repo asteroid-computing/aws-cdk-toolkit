@@ -1,5 +1,7 @@
 # Anchored to the repository root: an unanchored pattern matches at any depth.
 /bin/
 .DS_Store
-.claude/
+# Claude Code's worktrees and local settings stay local; .claude/rules and .claude/agents are committed.
+/.claude/worktrees/
+.claude/settings.local.json
 # cdk.out is deliberately NOT ignored: the fixture corpus under internal/fixtures/testdata is made of cdk.out directories.

@@ -52,6 +52,8 @@ type BuilderOptions struct {
 // A temporary output directory is always removed when the assembly is closed; upstream means to, but its check runs after the directory is marked kept, so it never does.
 //
 // A [cdkerr.Error] from the build is returned as it is; any other error is wrapped in one of Kind [cdkerr.KindAssembly] and Code "AssemblyError".
+// A build that returns successfully once ctx is done fails too, as upstream's fails once the abort signal has fired: the build runs in process, so it can't be stopped, and must watch ctx itself.
+// Its error has the same Kind and Code, wrapping ctx.Err(), the shape of a cancelled synthesis under G.10-D2, where upstream rethrows a bare AbortError.
 func FromBuilder(ctx context.Context, io *iohelper.Helper, opts BuilderOptions) (*Assembly, error) {
 	outdir, temporary := opts.Outdir, opts.Outdir == ""
 	var err error
@@ -136,6 +138,10 @@ func build(ctx context.Context, io *iohelper.Helper, opts BuilderOptions, outdir
 			return nil, err
 		}
 		return nil, &cdkerr.Error{Kind: cdkerr.KindAssembly, Code: "AssemblyError", Msg: "assembly builder failed", Err: err}
+	}
+	// A build that ignored the cancellation still fails, as upstream's fails when the signal fired, with G.10-D2's AssemblyError rather than upstream's bare AbortError.
+	if ctx.Err() != nil {
+		return nil, &cdkerr.Error{Kind: cdkerr.KindAssembly, Code: "AssemblyError", Msg: "synthesis was cancelled", Err: ctx.Err()}
 	}
 
 	r, err := w.ToRead()

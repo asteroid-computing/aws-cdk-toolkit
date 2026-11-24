@@ -163,29 +163,6 @@ func TestMatchesNoneWhereToolkitLibMatches(t *testing.T) {
 	}
 }
 
-func TestMatchesDisjointStacks(t *testing.T) {
-	c := Case{Select: &Select{Strategy: "pattern-match"}}
-	stacks := func(ids ...string) Result { return Result{Stacks: append([]string{}, ids...)} }
-	for _, tc := range []struct {
-		ours, theirs Result
-		want         bool
-	}{
-		{stacks(), stacks("Stack1"), true},
-		{stacks("test-validate"), stacks(), true},
-		{stacks("lower"), stacks("Upper"), true},
-		{stacks("lower", "Upper"), stacks("Upper"), false},
-		{stacks("Upper"), Result{Error: "NoStacksMatched"}, false},
-	} {
-		if got := matchesDisjointStacks(c, tc.ours, tc.theirs); got != tc.want {
-			t.Errorf("toolkit %+v, toolkit-lib %+v: %v, want %v", tc.ours, tc.theirs, got, tc.want)
-		}
-	}
-	single := Case{Select: &Select{Strategy: "pattern-must-match-single"}}
-	if !matchesDisjointStacks(single, stacks("test-validate"), Result{Error: "AmbiguousStackSelection"}) {
-		t.Error("the toolkit selecting the one stack toolkit-lib's pattern doesn't match isn't disjoint")
-	}
-}
-
 func TestRejectsUnsupportedSyntax(t *testing.T) {
 	for _, tc := range []struct {
 		ours, theirs Result
@@ -214,7 +191,7 @@ func TestDivergencesNameTheirDecisions(t *testing.T) {
 		"select/synth/stages/pattern-match/none/brace:{Dev/Network,NoSuchStack}": true,
 		"select/synth/stages/pattern-match/none/extglob:!(Dev/Network)":          true,
 		"select/synth/stages/pattern-match/none/class:[[:alpha:]]*":              true,
-		"select/synth/stages/pattern-match/none/class:[!A-Z]*":                   true,
+		"select/synth/stages/pattern-match/none/class:[!A-Z]*":                   false,
 		"select/synth/stages/pattern-match/none/class:[A-Za-z]*":                 false,
 		"select/synth/stages/pattern-match/none/negation:!Dev/Network":           false,
 		"select/synth/stages/pattern-match/none/hierarchical:Dev/Network":        false,

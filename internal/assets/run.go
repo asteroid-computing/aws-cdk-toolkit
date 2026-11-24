@@ -22,7 +22,7 @@ import (
 // run runs argv as a command, never through a shell, in the process's directory, and returns its standard output, as upstream's shell does; docker commands and container image executables run through [runWith], which adds a working directory, an environment, standard input and redaction.
 // Each line of its output, standard output and error alike, goes to onLine as it comes, from the calling goroutine (Epic H's EH-2); an error from onLine stops the command and is returned.
 //
-// The command runs in a process group of its own, killed when ctx is done, with a grace period for its pipes to close, as a CDK app runs (G.10).
+// The command runs in a process group of its own, killed when ctx is done, and again until it is empty, with a grace period for its pipes to close, as a CDK app runs (G.10).
 // A command that can't start fails with the system's error, as upstream rethrows it; one that fails fails with upstream's text, "<command> exited with error code <n>", followed by its standard error, trimmed, when it wrote any.
 func run(ctx context.Context, argv []string, onLine func(stderr bool, line string) error) (string, error) {
 	return runWith(ctx, argv, runOptions{}, onLine)

@@ -416,8 +416,27 @@ func TestPublishAssetsFailure(t *testing.T) {
 	})
 	t.Run("every failure is returned, joined (EI-1)", func(t *testing.T) {
 		e := newPublishEnv(t)
-		e.f.OnError("PutObject", http.StatusForbidden, awsfake.S3Error("AccessDenied", "denied"))
-		res, err := e.publish(t, fixture("stack-with-asset"), PublishAssetsOptions{})
+		var res *PublishAssetsResult
+		var err error
+		synctest.Test(t, func(t *testing.T) {
+			// Each upload fails only once both are in flight.
+			// Otherwise a failure could come before the slower asset's build finished, and its publish would never start (G.10-D3).
+			// The channel is the bubble's, so a second upload that never comes fails the test as a deadlock rather than hanging it.
+			var mu sync.Mutex
+			arrived := 0
+			both := make(chan struct{})
+			e.f.On("PutObject")
+			e.f.Handle("PutObject", func(awsfake.Call) awsfake.Response {
+				mu.Lock()
+				if arrived++; arrived == 2 {
+					close(both)
+				}
+				mu.Unlock()
+				<-both
+				return awsfake.Response{Status: http.StatusForbidden, Body: awsfake.S3Error("AccessDenied", "denied")}
+			})
+			res, err = e.tk.PublishAssets(t.Context(), fixture("stack-with-asset")(t), PublishAssetsOptions{})
+		})
 		if err == nil || !strings.Contains(err.Error(), "Stack1 Template") || !strings.Contains(err.Error(), "Function1/Code") {
 			t.Errorf("PublishAssets() error = %v, want both assets' failures", err)
 		}

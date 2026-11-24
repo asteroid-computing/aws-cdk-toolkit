@@ -1,7 +1,8 @@
 // Copyright 2026 Asteroid Computing
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: Apache-2.0 AND ISC
 //
 // Portions derived from the AWS CDK (github.com/aws/aws-cdk-cli), Copyright Amazon.com, Inc. or its affiliates, licensed under the Apache License 2.0, and modified; see NOTICE.
+// Portions derived from yaml (github.com/eemeli/yaml), Copyright Eemeli Aro <eemeli@gmail.com>, licensed under the ISC License, and modified; see the LICENSE-yaml file beside this one.
 
 package cfntemplate
 
@@ -18,17 +19,19 @@ import (
 	"github.com/asteroid-computing/aws-cdk-toolkit/internal/jsonjs"
 )
 
-// FormatYAML returns v as upstream's toYAML writes it: yaml.stringify from the yaml package at 1.10.3, with the yaml-1.1 schema and line folding turned off.
+// FormatYAML returns v as upstream's toYAML writes it: yaml.stringify from the yaml package at 2.9.1, with the yaml-1.1 schema and lineWidth 0, which turns off line folding.
 //
 // Go has no YAML library that writes what that package writes, and the bytes matter: they are the template body sent to CloudFormation, the YAML Synth reports, and the input to the hash in the S3 key of an uploaded template.
 // So this is a port of the package's stringifier, for template values only:
 //
 //   - Mappings and sequences are in block style, indented by two spaces, with a sequence indented under its key; empty ones are {} and [].
-//   - A mapping whose values are all null is written as a set, with each key as "? key", as the package writes it.
+//     A null value is written null, so a mapping whose values are all null is not written as a set, as the package at 1.x wrote it.
 //   - A string is plain unless YAML 1.1 would read it as something else, such as "yes", "0777" or "2024-01-01", or it holds an indicator, or edge spaces; then it is double-quoted, or single-quoted when it holds a " and no '.
+//     A key of the top-level mapping that starts with --- or ... is quoted too; flow indicators such as "," don't make a key quoted.
 //   - A string with control characters is double-quoted, with the package's escapes.
-//   - A multi-line string is a block literal, |, with the package's chomping and indentation indicators, unless it ends in a line of only spaces or is all whitespace.
-//   - Numbers are written as JSON.stringify writes them, and infinities as .inf and -.inf.
+//   - A multi-line string is a block literal, |, with the package's indentation and chomping indicators, in that order, unless its last line is spaces and tabs, even when it is only whitespace, such as "\n".
+//   - A key longer than 1024 characters is an explicit key, "? key".
+//   - Numbers are written as JSON.stringify writes them, except -0, which is -0, and infinities and NaN, which are .inf, -.inf and .nan.
 //
 // Unlike the package, it never writes anchors and aliases: a value that appears twice is written twice.
 // It fails if v, or anything in it, is not a template value.
@@ -42,10 +45,12 @@ func FormatYAML(v any) ([]byte, error) {
 
 // emitContext is the part of the yaml package's stringify context that template values use.
 type emitContext struct {
-	indent        string // the indentation of the node's lines after its first
-	implicitKey   bool   // the node is a mapping key
-	allNullValues bool   // the node is a pair of a mapping whose values are all null
+	indent      string // the indentation of the node's lines after its first
+	implicitKey bool   // the node is a mapping key
 }
+
+// indentStep is the yaml package's default indentation step.
+const indentStep = "  "
 
 func emit(v any, c emitContext) (string, error) {
 	switch v := v.(type) {
@@ -54,20 +59,12 @@ func emit(v any, c emitContext) (string, error) {
 	case bool:
 		return strconv.FormatBool(v), nil
 	case float64:
-		switch {
-		case math.IsNaN(v):
-			return ".nan", nil
-		case math.IsInf(v, 1):
-			return ".inf", nil
-		case math.IsInf(v, -1):
-			return "-.inf", nil
-		}
-		return jsNumberString(v), nil
+		return emitNumber(v), nil
 	case string:
 		return emitString(v, c), nil
 	case []any:
 		items := make([]string, len(v))
-		itemContext := emitContext{indent: c.indent + "  ", implicitKey: c.implicitKey}
+		itemContext := emitContext{indent: c.indent + indentStep}
 		for i, e := range v {
 			s, err := emit(e, itemContext)
 			if err != nil {
@@ -78,14 +75,9 @@ func emit(v any, c emitContext) (string, error) {
 		return joinItems(items, c.indent, "[]"), nil
 	case *Object:
 		keys := v.Keys()
-		allNull := true
-		for _, k := range keys {
-			allNull = allNull && v.values[k] == nil
-		}
 		items := make([]string, len(keys))
-		itemContext := emitContext{indent: c.indent, implicitKey: c.implicitKey, allNullValues: allNull}
 		for i, k := range keys {
-			s, err := emitPair(k, v.values[k], itemContext)
+			s, err := emitPair(k, v.values[k], c.indent)
 			if err != nil {
 				return "", err
 			}
@@ -96,6 +88,21 @@ func emit(v any, c emitContext) (string, error) {
 	return "", fmt.Errorf("%T is not a template value", v)
 }
 
+// emitNumber writes a number as the yaml package's stringifyNumber does.
+func emitNumber(f float64) string {
+	switch {
+	case math.IsNaN(f):
+		return ".nan"
+	case math.IsInf(f, 1):
+		return ".inf"
+	case math.IsInf(f, -1):
+		return "-.inf"
+	case f == 0 && math.Signbit(f):
+		return "-0"
+	}
+	return jsNumberString(f)
+}
+
 // joinItems joins a collection's items in block style, each line after the first starting with indent, or returns empty for no items.
 func joinItems(items []string, indent, empty string) string {
 	if len(items) == 0 {
@@ -104,16 +111,13 @@ func joinItems(items []string, indent, empty string) string {
 	return strings.Join(items, "\n"+indent)
 }
 
-// emitPair writes a mapping member, as the yaml package's Pair.toString does.
-func emitPair(key string, value any, c emitContext) (string, error) {
-	inner := c.indent + "  "
+// emitPair writes a mapping member, as the yaml package's stringifyPair does, for a mapping whose lines after its first start with indent.
+func emitPair(key string, value any, indent string) (string, error) {
+	inner := indent + indentStep
 	s := emitString(key, emitContext{indent: inner, implicitKey: true})
 	explicitKey := utf16Len(s) > 1024
-	if c.allNullValues {
-		return "? " + s, nil
-	}
 	if explicitKey {
-		s = "? " + s + "\n" + c.indent + ":"
+		s = "? " + s + "\n" + indent + ":"
 	} else {
 		s += ":"
 	}
@@ -122,9 +126,13 @@ func emitPair(key string, value any, c emitContext) (string, error) {
 		return "", err
 	}
 	ws := " "
-	switch value.(type) {
-	case []any, *Object:
-		if !explicitKey && ((vs[0] != '[' && vs[0] != '{') || strings.Contains(vs, "\n")) {
+	switch value := value.(type) {
+	case []any:
+		if !explicitKey && (len(value) > 0 || strings.Contains(vs, "\n")) {
+			ws = "\n" + inner
+		}
+	case *Object:
+		if !explicitKey && (value.Len() > 0 || strings.Contains(vs, "\n")) {
 			ws = "\n" + inner
 		}
 	}
@@ -136,56 +144,64 @@ func emitString(s string, c emitContext) string {
 	if strings.ContainsFunc(s, isControl) {
 		return doubleQuoted(s, c)
 	}
-	if c.implicitKey && strings.ContainsAny(s, "\n[]{},") {
-		return doubleQuoted(s, c)
-	}
+	return plainString(s, c)
+}
+
+// isControl reports whether r is one the yaml package forces into double quotes: C0 controls but tab and newline, DEL, and C1 controls.
+// The package also forces lone surrogates into double quotes, which a Go string can't hold.
+func isControl(r rune) bool {
+	return r <= 0x08 || (r >= 0x0b && r <= 0x1f) || (r >= 0x7f && r <= 0x9f)
+}
+
+// plainString writes s plain if it can be, as the yaml package's plainString does, and otherwise quoted or as a block literal.
+func plainString(s string, c emitContext) string {
 	multiline := strings.Contains(s, "\n")
-	if s == "" || notPlain.MatchString(s) {
+	if c.implicitKey && multiline {
+		return quoted(s, c)
+	}
+	if notPlain.MatchString(s) {
 		if c.implicitKey || !multiline {
-			if strings.Contains(s, `"`) && !strings.Contains(s, "'") {
-				return singleQuoted(s, c)
-			}
-			return doubleQuoted(s, c)
+			return quoted(s, c)
 		}
 		return blockLiteral(s, c)
 	}
-	if !c.implicitKey && multiline {
+	if multiline {
 		return blockLiteral(s, c)
 	}
-	if c.indent == "" && containsDocumentMarker(s) {
-		return blockLiteral(s, c) // which indents it, as the package's forceBlockIndent does
+	if containsDocumentMarker(s) {
+		if c.indent == "" {
+			return blockLiteral(s, c) // which indents it, as the package's forceBlockIndent does
+		}
+		if c.implicitKey && c.indent == indentStep {
+			return quoted(s, c)
+		}
 	}
 	for _, re := range yaml11Scalars {
 		if re.MatchString(s) {
-			return doubleQuoted(s, c)
+			return quoted(s, c)
 		}
 	}
 	return s
 }
 
-// isControl reports whether r is one the yaml package forces into double quotes: C0 controls but tab and newline, DEL, and C1 controls.
-func isControl(r rune) bool {
-	return r <= 0x08 || (r >= 0x0b && r <= 0x1f) || (r >= 0x7f && r <= 0x9f)
-}
-
-// notPlain matches the strings that can't be written as plain scalars: empty, "-" or "?", starting with an indicator or with "- " or "? ", holding ": ", " #", or a newline next to a space, or ending in a space or ":".
+// notPlain matches the strings that can't be written as plain scalars: starting with an indicator or with "- " or "? ", "-" or "?" alone, holding ": ", " #", or a newline next to a space, or ending in a space, newline or ":".
 var notPlain = regexp.MustCompile("^[\n\t ,\\[\\]{}#&*!|>'\"%@`]|^[?-]$|^[?-][ \t]|[\n:][ \t]|[ \t]\n|[\n\t ]#|[\n\t :]$")
 
-// yaml11Scalars are the yaml-1.1 schema's patterns for scalars that aren't strings, in the yaml package's order: a plain string that matches one is double-quoted.
+// yaml11Scalars are the tests of the yaml-1.1 schema's tags other than strings, in the yaml package's order: a plain string that matches one is quoted.
 var yaml11Scalars = []*regexp.Regexp{
 	regexp.MustCompile(`^(?:~|[Nn]ull|NULL)?$`),
 	regexp.MustCompile(`^(?:Y|y|[Yy]es|YES|[Tt]rue|TRUE|[Oo]n|ON)$`),
-	regexp.MustCompile(`^(?i:N|n|[Nn]o|NO|[Ff]alse|FALSE|[Oo]ff|OFF)$`),
-	regexp.MustCompile(`^([-+]?)0b([0-1_]+)$`),
-	regexp.MustCompile(`^([-+]?)0([0-7_]+)$`),
-	regexp.MustCompile(`^([-+]?)([0-9][0-9_]*)$`),
-	regexp.MustCompile(`^([-+]?)0x([0-9a-fA-F_]+)$`),
-	regexp.MustCompile(`^(?i:[-+]?\.inf|(\.nan))$`),
-	regexp.MustCompile(`^[-+]?([0-9][0-9_]*)?(\.[0-9_]*)?[eE][-+]?[0-9]+$`),
-	regexp.MustCompile(`^[-+]?(?:[0-9][0-9_]*)?\.([0-9_]*)$`),
-	regexp.MustCompile(`^([-+]?)([0-9][0-9_]*(?::[0-5]?[0-9])+)$`),
-	regexp.MustCompile(`^([-+]?)([0-9][0-9_]*(?::[0-5]?[0-9])+\.[0-9_]*)$`),
-	regexp.MustCompile(`^(?:([0-9]{4})-([0-9]{1,2})-([0-9]{1,2})(?:(?:t|T|[ \t]+)([0-9]{1,2}):([0-9]{1,2}):([0-9]{1,2}(\.[0-9]+)?)(?:[ \t]*(Z|[-+][012]?[0-9](?::[0-9]{2})?))?)?)$`),
+	regexp.MustCompile(`^(?:N|n|[Nn]o|NO|[Ff]alse|FALSE|[Oo]ff|OFF)$`),
+	regexp.MustCompile(`^[-+]?0b[0-1_]+$`),
+	regexp.MustCompile(`^[-+]?0[0-7_]+$`),
+	regexp.MustCompile(`^[-+]?[0-9][0-9_]*$`),
+	regexp.MustCompile(`^[-+]?0x[0-9a-fA-F_]+$`),
+	regexp.MustCompile(`^(?:[-+]?\.(?:inf|Inf|INF)|\.nan|\.NaN|\.NAN)$`),
+	regexp.MustCompile(`^[-+]?(?:[0-9][0-9_]*)?(?:\.[0-9_]*)?[eE][-+]?[0-9]+$`),
+	regexp.MustCompile(`^[-+]?(?:[0-9][0-9_]*)?\.[0-9_]*$`),
+	regexp.MustCompile(`^[-+]?[0-9][0-9_]*(?::[0-5]?[0-9])+$`),
+	regexp.MustCompile(`^[-+]?[0-9][0-9_]*(?::[0-5]?[0-9])+\.[0-9_]*$`),
+	regexp.MustCompile(`^([0-9]{4})-([0-9]{1,2})-([0-9]{1,2})(?:(?:t|T|[ \t]+)([0-9]{1,2}):([0-9]{1,2}):([0-9]{1,2}(\.[0-9]+)?)(?:[ \t]*(Z|[-+][012]?[0-9](?::[0-9]{2})?))?)?$`),
 }
 
 // containsDocumentMarker reports whether a line of s starts with %, --- or ..., as the yaml package checks with a JavaScript multiline regular expression, whose lines also end at \r, U+2028 and U+2029.
@@ -201,6 +217,14 @@ func containsDocumentMarker(s string) bool {
 		_, size := utf8.DecodeRuneInString(s[i:])
 		s = s[i+size:]
 	}
+}
+
+// quoted writes s single-quoted when it holds a " and no ', and double-quoted otherwise, as the yaml package's quotedString does.
+func quoted(s string, c emitContext) string {
+	if strings.Contains(s, `"`) && !strings.Contains(s, "'") {
+		return singleQuoted(s, c)
+	}
+	return doubleQuoted(s, c)
 }
 
 // doubleQuoted writes s double-quoted, as the yaml package's doubleQuotedString does with folding turned off.
@@ -293,11 +317,7 @@ func doubleQuoted(s string, c emitContext) string {
 
 // singleQuoted writes s single-quoted, as the yaml package's singleQuotedString does with folding turned off.
 func singleQuoted(s string, c emitContext) string {
-	if c.implicitKey {
-		if strings.Contains(s, "\n") {
-			return doubleQuoted(s, c)
-		}
-	} else if spaceAroundNewline.MatchString(s) {
+	if (c.implicitKey && strings.Contains(s, "\n")) || spaceAroundNewline.MatchString(s) {
 		return doubleQuoted(s, c)
 	}
 	indent := c.indent
@@ -316,46 +336,42 @@ var (
 
 // blockLiteral writes s as a block literal, as the yaml package's blockString does when folding is turned off.
 func blockLiteral(s string, c emitContext) string {
-	// A block can't end in whitespace unless its last line has other text, and a string of only whitespace is clearer written explicitly.
-	if lastLineBlank.MatchString(s) || strings.TrimFunc(s, isJSSpace) == "" {
-		return doubleQuoted(s, c)
+	// A block can't end in whitespace unless its last line has other text.
+	// The yaml package at 2.9.1 lets everything else through, a string of only spaces and newlines such as " \n" included, though the lines of only spaces it writes for one read back as empty lines, losing the spaces.
+	// That is mirrored upstream behaviour, approved on #216: the bytes match the CDK CLI's, and the value reads back as upstream reads it (TestYAMLBlankLines).
+	if lastLineBlank.MatchString(s) {
+		return quoted(s, c)
 	}
 	indent := c.indent
 	if indent == "" && containsDocumentMarker(s) {
 		indent = "  "
 	}
-	indentSize := "1" // the root is at -1
-	if indent != "" {
-		indentSize = "2"
-	}
-	header := "|"
 
 	// chomping, from the trailing whitespace
 	value := strings.TrimRight(s, "\n\t ")
-	ws := s[len(value):]
-	if n := strings.IndexByte(ws, '\n'); n == -1 {
-		header += "-"
-	} else if s == ws || n != len(ws)-1 {
-		header += "+"
+	end := s[len(value):]
+	chomp := ""
+	if n := strings.IndexByte(end, '\n'); n == -1 {
+		chomp = "-"
+	} else if s == end || n != len(end)-1 {
+		chomp = "+"
 	}
-	wsEnd := strings.TrimSuffix(ws, "\n")
+	end = indentNewlineRuns(strings.TrimSuffix(end, "\n"), indent, false)
 
 	// the indentation indicator, from the leading spaces and newlines
 	lead := value[:len(value)-len(strings.TrimLeft(value, "\n "))]
+	header := chomp
 	if strings.Contains(lead, " ") {
-		header += indentSize
+		indentSize := "1" // the root is at -1
+		if indent != "" {
+			indentSize = "2"
+		}
+		header = indentSize + chomp
 	}
-	spaces := lead[len(strings.TrimRight(lead, " ")):]
-	wsStart := lead[:len(lead)-len(spaces)]
-	value = spaces + value[len(lead):]
-
-	wsEnd = indentNewlineRuns(wsEnd, indent, false)
-	wsStart = indentNewlineRuns(wsStart, indent, true)
-	if value == "" {
-		return header + indentSize + "\n" + indent + wsEnd
-	}
-	value = indentNewlineRuns(value, indent, true)
-	return header + "\n" + indent + wsStart + value + wsEnd
+	start := lead[:strings.LastIndexByte(lead, '\n')+1]
+	value = indentNewlineRuns(value[len(start):], indent, true)
+	start = indentNewlineRuns(start, indent, true)
+	return "|" + header + "\n" + indent + start + value + end
 }
 
 // indentNewlineRuns follows each run of newlines in s with indent, except a run at the end of s when atEnd is false.
@@ -378,15 +394,6 @@ func indentNewlineRuns(s, indent string, atEnd bool) string {
 		i = j
 	}
 	return b.String()
-}
-
-// isJSSpace reports whether r is white space or a line terminator to JavaScript's \s.
-func isJSSpace(r rune) bool {
-	switch r {
-	case '\t', '\n', '\v', '\f', '\r', ' ', 0xa0, 0x1680, 0x2028, 0x2029, 0x202f, 0x205f, 0x3000, 0xfeff:
-		return true
-	}
-	return r >= 0x2000 && r <= 0x200a
 }
 
 // utf16Len returns the length of s in UTF-16 code units, as JavaScript measures a string.

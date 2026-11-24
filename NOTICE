@@ -9,6 +9,8 @@ Licensed under the Apache License, Version 2.0.
 
 This product includes data from @aws-cdk/aws-service-spec (https://github.com/cdklabs/awscdk-service-spec), licensed under the Apache License, Version 2.0.
 
+This product includes code ported from yaml 2.9.1 (https://github.com/eemeli/yaml), Copyright Eemeli Aro, licensed under the ISC License, whose text is in internal/cfntemplate/LICENSE-yaml beside the port.
+
 This product includes data from mime 2.6.0 (https://github.com/broofa/mime), under the following licence:
 
 The MIT License (MIT)
