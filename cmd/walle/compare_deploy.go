@@ -507,6 +507,11 @@ func (c *compareDeployCmd) rollbackActions(work, loop string, app, ok func(...st
 	if err != nil {
 		return err
 	}
+	// CloudFormation creates no change set for second on the paused stack, since Wait was never created and First and Second were, so the deployment that rolls back first needs a change beyond the failing template's.
+	third, err := writeDeployAssembly(work, "loop-third", loop, "First", "Second", "Third")
+	if err != nil {
+		return err
+	}
 	fail := func() error {
 		res, err := app("-no-rollback", "deploy-app", failing)
 		if err != nil {
@@ -520,14 +525,14 @@ func (c *compareDeployCmd) rollbackActions(work, loop string, app, ok func(...st
 	if err := fail(); err != nil {
 		return err
 	}
-	res, err := ok("deploy-app", second)
+	res, err := ok("deploy-app", third)
 	if err != nil {
 		return err
 	}
 	if !res.asked("CDK_TOOLKIT_I5050") || len(res.Stacks) != 1 || res.Stacks[0].NoOp {
 		return fmt.Errorf("deploying %s paused gave %+v, want the question whether to roll back, and the stack deployed", loop, res)
 	}
-	if err := want(second, loop, "UPDATE_COMPLETE", "First", "Second"); err != nil {
+	if err := want(third, loop, "UPDATE_COMPLETE", "First", "Second", "Third"); err != nil {
 		return err
 	}
 
@@ -541,7 +546,7 @@ func (c *compareDeployCmd) rollbackActions(work, loop string, app, ok func(...st
 	if len(res.Stacks) != 1 || res.Stacks[0].Result != "rolled-back" {
 		return fmt.Errorf("rolling %s back gave %+v, want it rolled back", loop, res)
 	}
-	if err := want(second, loop, "UPDATE_ROLLBACK_COMPLETE", "First", "Second"); err != nil {
+	if err := want(second, loop, "UPDATE_ROLLBACK_COMPLETE", "First", "Second", "Third"); err != nil {
 		return err
 	}
 	if res, err = app("rollback-app", second); err != nil {
