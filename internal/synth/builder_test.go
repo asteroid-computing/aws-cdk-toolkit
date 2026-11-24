@@ -190,3 +190,62 @@ func TestFromBuilderErrors(t *testing.T) {
 	}
 	wantUnlocked(t, outdir)
 }
+
+// From upstream's fromAssemblyBuilder abort tests: a build runs in process, so it is the build's job to watch ctx, and FromBuilder guarantees only the outcome.
+func TestFromBuilderCancel(t *testing.T) {
+	// A build that ignores the cancellation and returns normally still fails, removing a temporary directory.
+	ctx, cancel := context.WithCancel(t.Context())
+	var c call
+	build := emptyBuild(t, &c)
+	io, _ := newHelper()
+	_, err := FromBuilder(ctx, io, BuilderOptions{Build: func(ctx context.Context, o string, cx map[string]any, env map[string]string) (string, error) {
+		cancel()
+		return build(ctx, o, cx, env)
+	}})
+	if e, ok := errors.AsType[*cdkerr.Error](err); !ok || e.Kind != cdkerr.KindAssembly || e.Code != "AssemblyError" || !errors.Is(err, context.Canceled) {
+		t.Errorf("error = %v, want an AssemblyError wrapping context.Canceled", err)
+	}
+	if _, err := os.Stat(c.outdir); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("a cancelled build left the temporary output directory: %v", err)
+	}
+
+	// A given directory is left unlocked.
+	ctx, cancel = context.WithCancel(t.Context())
+	outdir := t.TempDir()
+	if _, err := FromBuilder(ctx, io, BuilderOptions{Outdir: outdir, Build: func(ctx context.Context, o string, cx map[string]any, env map[string]string) (string, error) {
+		cancel()
+		return build(ctx, o, cx, env)
+	}}); !errors.Is(err, context.Canceled) {
+		t.Errorf("error = %v, want one wrapping context.Canceled", err)
+	}
+	wantUnlocked(t, outdir)
+
+	// The build is handed the context, so that it can stop.
+	ctx, cancel = context.WithCancel(t.Context())
+	defer cancel()
+	type key struct{}
+	ctx = context.WithValue(ctx, key{}, "mine")
+	var seen any
+	a, err := FromBuilder(ctx, io, BuilderOptions{Build: func(ctx context.Context, o string, cx map[string]any, env map[string]string) (string, error) {
+		seen = ctx.Value(key{})
+		return build(ctx, o, cx, env)
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.Close()
+	if seen != "mine" {
+		t.Errorf("the build saw %v, want the caller's context", seen)
+	}
+
+	// The build's own failure is still the error, an AssemblyError wrapping it, when the context is cancelled too.
+	ctx, cancel = context.WithCancel(t.Context())
+	wild := errors.New("a wild error appeared")
+	_, err = FromBuilder(ctx, io, BuilderOptions{Build: func(context.Context, string, map[string]any, map[string]string) (string, error) {
+		cancel()
+		return "", wild
+	}})
+	if e, ok := errors.AsType[*cdkerr.Error](err); !ok || e.Code != "AssemblyError" || e.Msg != "assembly builder failed" || !errors.Is(err, wild) {
+		t.Errorf("error = %v, want the builder's failure", err)
+	}
+}

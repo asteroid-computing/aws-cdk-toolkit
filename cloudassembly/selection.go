@@ -238,7 +238,7 @@ type pattern struct {
 // parsePattern parses a stack pattern.
 //
 // Leading "!"s are read as picomatch reads them: an odd number makes an exclusion and an even number cancels out, but a "!" followed by "(" starts an extglob.
-// A class written "[!...]" becomes path.Match's "[^...]".
+// A "!" just after a class's "[" is a member of the class, as picomatch compiles it, not a negation, and path.Match reads it the same way; "[^...]" negates in both.
 // Brace expansions and extglobs, which path.Match does not have, are errors rather than being matched literally, which would make an exclusion exclude nothing.
 func parsePattern(orig string) (pattern, error) {
 	var p pattern
@@ -255,9 +255,6 @@ func parsePattern(orig string) (pattern, error) {
 		case c == '\\' && i+1 < len(s):
 			i++
 			b.WriteByte(s[i])
-		case c == '[' && i+1 < len(s) && s[i+1] == '!':
-			i++
-			b.WriteByte('^')
 		case c == '{':
 			return p, &cdkerr.Error{Kind: cdkerr.KindToolkit, Msg: fmt.Sprintf("stack pattern %q uses a brace expansion, which is not supported", orig)}
 		case strings.IndexByte("!@+*?", c) >= 0 && i+1 < len(s) && s[i+1] == '(':

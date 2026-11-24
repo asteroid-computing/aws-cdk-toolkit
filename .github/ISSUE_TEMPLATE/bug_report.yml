@@ -1,0 +1,35 @@
+name: Bug report
+description: The port does something wrong, or differently from toolkit-lib at the pinned upstream commit.
+labels: [bug]
+body:
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened
+      description: What you ran, and what the toolkit did, with its messages or error. Remove account IDs, ARNs and other details of your own environment.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What you expected
+      description: What should have happened, and, if you know it, what toolkit-lib or the CDK CLI does in the same case.
+    validations:
+      required: true
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: How to reproduce it
+      description: The smallest Go program, CDK app or cloud assembly that shows the problem.
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: The module version, from your go.mod, or the commit.
+    validations:
+      required: true
+  - type: input
+    id: environment
+    attributes:
+      label: Environment
+      description: Go version, operating system and architecture.
