@@ -43,7 +43,8 @@ func (c *compareDeployCmd) deployAssets(r *repo, work, suffix string, deploychec
 
 	fmt.Fprintln(os.Stderr, "==> Lambda code assets deploy")
 	lambda := "walle-compare-lambda-" + suffix
-	lambdaDir, err := writeAssetsAssembly(work, "deploy-lambda", lambda, suffix, "deploy")
+	// The stack's name, not the shorter suffix, makes the run, so that the data file is over 22 bytes, which the existence check would count as missing.
+	lambdaDir, err := writeAssetsAssembly(work, "deploy-lambda", lambda, lambda, "deploy")
 	if err != nil {
 		return err
 	}
