@@ -26,9 +26,10 @@ import (
 // The only call it makes is GetTemplate, once the checks before need it.
 // A skip is a no-op with the stack's ARN and outputs.
 //
-// It departs from upstream in three places:
+// It runs before the change set is prepared, and opts.NoExecute means only that the caller won't execute it, so an unchanged deployment through a change set is skipped, as upstream's is since toolkit-lib 1.43.0.
 //
-//   - it runs before the change set is prepared, and opts.NoExecute means only that the caller won't execute it, so an unchanged deployment through a change set is skipped, where upstream prepares every change set with execute false and so never skips one (G.6-D2);
+// It departs from upstream in two places:
+//
 //   - nil NotificationARNs, which leave the stack's as they are, aren't compared, where upstream compares them as none (G.6-D3);
 //   - a REVIEW_IN_PROGRESS stack counts as no stack, so its template isn't read, where upstream reads it (G.6-D4).
 func CanSkip(ctx context.Context, opts PrepareOptions, template *cfntemplate.Object, params ParameterValues, skipOpts SkipOptions) (*Deployed, error) {

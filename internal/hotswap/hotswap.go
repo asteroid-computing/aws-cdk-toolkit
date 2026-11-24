@@ -44,7 +44,7 @@
 // A stack's resources are listed once, every page, however many of the evaluators of the root stack and its nested stacks read them, and the region's exports read a page at a time, remembered.
 // AWS::URLSuffix is the domain of the CloudFormation endpoint the SDK resolves for the region.
 // Attributes are built from physical IDs for the eleven types upstream knows the ARN formats of, and otherwise read with Cloud Control's GetResource.
-// For a resource without a physical ID, two of those built attributes depart from upstream's, pending the owner's decision (#216): an ARN ends in an empty name, such as "…:role/", where upstream's template literal writes "…:role/undefined"; and AppSync's ApiId, FunctionId and DataSource Name can't be found, an [*EvaluationError] that rejects the change, where upstream's undefined.split throws a TypeError that fails the hotswap.
+// For a resource without a physical ID, two of those built attributes depart from upstream's: an ARN ends in an empty name, such as "…:role/", where upstream's template literal writes "…:role/undefined"; and AppSync's ApiId, FunctionId and DataSource Name can't be found, an [*EvaluationError] that rejects the change, where upstream's undefined.split throws a TypeError that fails the hotswap.
 // Every resource's metadata is the root stack's, nested stacks' included, as upstream reads it.
 package hotswap
 

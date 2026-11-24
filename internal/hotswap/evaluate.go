@@ -857,7 +857,7 @@ func eventBusName(p arnParts) any {
 }
 
 // slashPart returns the i'th part of s split at "/", or nil when there is none, as JavaScript's split(...)[i] gives undefined.
-// For a resource without a physical ID, s is "", so the part is nil and the attribute can't be found, where upstream's undefined.split throws a TypeError that fails the hotswap: a departure pending the owner's decision (#216).
+// For a resource without a physical ID, s is "", so the part is nil and the attribute can't be found, an evaluation error that rejects the change, where upstream's undefined.split throws a TypeError that fails the hotswap.
 func slashPart(s string, i int) any {
 	if parts := strings.Split(s, "/"); i < len(parts) {
 		return parts[i]

@@ -253,7 +253,7 @@ func writeCache(t *testing.T, stack *cloudassembly.Stack, template string) {
 
 func TestCanSkipFixes(t *testing.T) {
 	run(t, "an unchanged redeploy sends only DescribeStacks and GetTemplate", func(t *testing.T, e *env) {
-		// The issue's done-when; upstream creates and deletes an empty change set (G.6-D2).
+		// No change set is created, as upstream's creates none since toolkit-lib 1.43.0.
 		if _, err := e.deployOrSkip(t, skipOptions{}); err != nil {
 			t.Fatal(err)
 		}

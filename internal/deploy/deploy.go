@@ -59,9 +59,9 @@
 // # Skipping unchanged deployments
 //
 // [CanSkip] makes upstream's checks, in its order and with its messages, before anything is prepared, so that an unchanged deployment makes no change to the stack, not even an empty change set.
+// An unchanged change-set deployment is skipped, as upstream's is since toolkit-lib 1.43.0.
 // Upstream's defects there that are fixed:
 //
-//   - a change-set deployment is skipped, where upstream prepares every change set with execute false, which its skip check refuses, so cdk deploy never skips one, and a stack with nested stacks, whose change set always shows them changed, goes through approval and an update every time (G.6-D2);
 //   - notification ARNs left alone aren't compared, so a stack whose topics are managed elsewhere can be skipped (G.6-D3);
 //   - a REVIEW_IN_PROGRESS stack counts as none (G.6-D4).
 //
