@@ -98,11 +98,13 @@ func TestRunLineErrorStops(t *testing.T) {
 func TestRunCancelled(t *testing.T) {
 	dir := t.TempDir()
 	late := filepath.Join(dir, "late")
-	tool := script(t, dir, "tool", "(sleep 1; echo late > '"+late+"') &\necho started\nwait\n")
+	// The background subshell prints "started" only after its last fork, so this test checks the kill of a group that isn't forking; TestRunCancelledWhileForking in run_unix_test.go covers a fork in flight.
+	tool := script(t, dir, "tool", "(sleep 2 & echo started; wait; echo late > '"+late+"') &\nwait\n")
 	ctx, cancel := context.WithCancel(t.Context())
-	start := time.Now()
+	var cancelled time.Time
 	_, err := run(ctx, []string{tool}, func(_ bool, text string) error {
 		if text == "started" {
+			cancelled = time.Now()
 			cancel()
 		}
 		return nil
@@ -110,10 +112,12 @@ func TestRunCancelled(t *testing.T) {
 	if !errors.Is(err, context.Canceled) {
 		t.Errorf("error = %v, want the cancellation", err)
 	}
-	if d := time.Since(start); d > 900*time.Millisecond {
+	// A run that waited for the background processes would take the 2s of their sleep.
+	if d := time.Since(cancelled); d > time.Second {
 		t.Errorf("run took %v to return after cancellation", d)
 	}
-	time.Sleep(1500 * time.Millisecond)
+	// The sleep started before "started" was printed, so the subshell, had it lived, would have written by now.
+	time.Sleep(2500 * time.Millisecond)
 	if _, err := os.Stat(late); err == nil {
 		t.Error("a process the command started ran on after cancellation")
 	}

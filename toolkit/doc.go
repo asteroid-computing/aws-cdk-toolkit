@@ -252,7 +252,7 @@
 //   - only the CheckBootstrapVersion rule is hidden from a diff that isn't strict, where upstream hides every change to Rules beside it, so that cdk diff omits a changed rule and counts the stack as unchanged (J.6-D4);
 //   - the re-diff that hides likely mangled characters keeps the import marking, and the diffs returned are those shown, where upstream's re-diff drops the import, and its result keeps the unfiltered, unmangled diff (J.6-D5);
 //   - the change set is cleaned up as a deployment's is, so that a REVIEW_IN_PROGRESS stack holding change sets someone prepared is kept, where upstream deletes it with them (J.6-D7);
-//   - the change sets CloudFormation created for nested stacks are described before the stack's change set is deleted, since deleting it deletes them, where upstream deletes it first, so that its nested descriptions race the deletion and can find them gone; pending the owner's decision (#76);
+//   - the change sets CloudFormation created for nested stacks are described before the stack's change set is deleted, since deleting it deletes them, where upstream deletes it first, so that its nested descriptions race the deletion and can find them gone (J.6-D13);
 //   - the change set gets the parameters a deployment with the same [StackParameters] would send, deployed values kept by default, where upstream's gets the template's defaults, so that a parameter deployed with another value shows as changing back, and one without a default makes the change set fail (J.6-D8);
 //   - FormattedDiff.Security is the security diff, empty without security changes, where upstream's is the whole diff (J.6-D10);
 //   - the span ends when the diff fails, where upstream's is left open (K.3-D10);

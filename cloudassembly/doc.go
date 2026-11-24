@@ -27,7 +27,8 @@
 // It sends no IO messages: [Selection.Added] lists the stacks the expansion added, for the toolkit to report.
 //
 // Patterns are matched with the standard library's [path.Match], one "/"-separated segment at a time, and a "**" segment matches any number of segments.
-// Upstream matches them with picomatch, and the two agree on "*", "**", "?", classes such as "[a-z]" and "[!a]", escapes, and leading "!"s.
+// Upstream matches them with picomatch, and the two agree on "*", "**", "?", classes such as "[a-z]" and "[^a]", escapes, and leading "!"s.
+// A class written "[!a]" is not a negation in either: picomatch compiles it to a regular expression class that includes "!", and path.Match reads it the same way, so "[!A-Z]*" matches IDs that start with a capital or a "!".
 // They differ where picomatch has syntax path.Match lacks:
 //
 //   - A brace expansion, such as "{Dev,Prod}/*", or an extglob, such as "!(Canary)", is an error.
