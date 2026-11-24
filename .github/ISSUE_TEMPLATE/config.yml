@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Report a security vulnerability
+    url: https://github.com/asteroid-computing/aws-cdk-toolkit/security/advisories/new
+    about: Report vulnerabilities privately, as SECURITY.md describes, never in an issue.
+  - name: A problem in the AWS CDK itself
+    url: https://github.com/aws/aws-cdk-cli/issues
+    about: This port is not affiliated with AWS; report problems that also occur with the CDK CLI or toolkit-lib upstream.

@@ -232,6 +232,8 @@ func TestImageFoundDoesNothing(t *testing.T) {
 	want := []string{
 		"start: Building theAsset",
 		"debug: Fetching ECR authorization token",
+		"shell_open: docker login --username user --password-stdin proxy.com",
+		"shell_open: docker inspect cdkasset-theasset",
 		"cached: Cached cdkasset-theasset",
 		"success: Built theAsset",
 		"start: Publishing theAsset:theDestination",
@@ -569,7 +571,7 @@ func TestLoginRetriedAfterFailure(t *testing.T) {
 	)
 }
 
-// The messages of a build and a publish: the build's docker messages carry their type and text, as the publish's do, where upstream's carry only their event type, such as "debug: shell_open" (H.3-D9); logging in and docker inspect send nothing, as upstream ignores them.
+// The messages of a build and a publish: the build's docker messages carry their type and text, as the publish's do, and as upstream's have since toolkit-lib 1.43.0, where before it they carried only their event type, such as "debug: shell_open" (H.3-D9); logging in and docker inspect send their command lines but not their output, as upstream's do, the login once per registry for the action (H.3-D3).
 func TestImageMessages(t *testing.T) {
 	e := newEnv(t)
 	e.ecrOK()
@@ -583,6 +585,8 @@ push*) echo pushed;;`)
 	want := []string{
 		"Stack: start: Building theAsset",
 		"Stack: debug: Fetching ECR authorization token",
+		"Stack: shell_open: docker login --username user --password-stdin proxy.com",
+		"Stack: shell_open: docker inspect cdkasset-theasset",
 		"Stack: build: Building Docker image at " + filepath.Join(e.dir, "dockerdir"),
 		"Stack: shell_open: docker build --tag cdkasset-theasset .",
 		"Stack: shell_stdout: step 1",
@@ -600,7 +604,7 @@ push*) echo pushed;;`)
 	}
 }
 
-// The build's login sends its message with its text, where upstream's is "debug: debug" (H.3-D9).
+// The build's login sends its message with its text, as upstream's has since toolkit-lib 1.43.0, where before it upstream's was "debug: debug" (H.3-D9).
 func TestImageBuildLoginMessage(t *testing.T) {
 	e := newEnv(t)
 	e.ecrOK()
@@ -777,7 +781,7 @@ func TestImageNoDirectory(t *testing.T) {
 }
 
 // TestImageExecutableSendsItself pins H.3-D5's fix: the command line and each line of the executable's standard error are sent, and one that prints no image name, or more than one line, fails naming the command.
-// Upstream sends nothing about the command, and takes an empty standard output as the image's name, so that the failure comes from docker tag.
+// Upstream sends the command line but not the standard error, and takes an empty standard output as the image's name, so that the failure comes from docker tag.
 func TestImageExecutableSendsItself(t *testing.T) {
 	e := newEnv(t)
 	e.ecrOK()

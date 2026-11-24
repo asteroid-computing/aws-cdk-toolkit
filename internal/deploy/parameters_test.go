@@ -192,6 +192,25 @@ func TestNewTemplateParameters(t *testing.T) {
 	}
 }
 
+func TestDeclares(t *testing.T) {
+	params := NewTemplateParameters(template(t, `{"Parameters": {"A": {"Type": "String"}, "B": "not an object"}}`))
+	for _, tt := range []struct {
+		name string
+		want bool
+	}{
+		{"A", true},
+		{"B", true},
+		{"C", false},
+	} {
+		if got := params.Declares(tt.name); got != tt.want {
+			t.Errorf("Declares(%q) = %t, want %t", tt.name, got, tt.want)
+		}
+	}
+	if NewTemplateParameters(template(t, `{"Resources": {}}`)).Declares("A") {
+		t.Error("a template without parameters declares A")
+	}
+}
+
 func TestStackParametersResolve(t *testing.T) {
 	tmpl := NewTemplateParameters(template(t, `{"Parameters": {"A": {"Type": "String", "Default": "defaultA"}, "B": {"Type": "String", "Default": "defaultB"}}}`))
 	deployed := map[string]string{"A": "deployedA", "B": "deployedB"}

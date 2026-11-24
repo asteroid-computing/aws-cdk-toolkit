@@ -162,6 +162,27 @@ func TestBootstrap(t *testing.T) {
 			}
 		})
 	})
+	t.Run("passes ApplyPermissionsBoundaryToAllRoles to the template", func(t *testing.T) {
+		tk, _, f := fakeToolkit(t)
+		awsfake.NewCloudFormation(f, awsfake.CloudFormationOptions{})
+		f.On("ListHookResults", awsfake.QueryResponse("ListHookResults", &cloudformation.ListHookResultsOutput{}))
+		synctest.Test(t, func(t *testing.T) {
+			p := BootstrapParameters{CloudFormationExecutionPolicies: []string{"arn:policy"}, CustomPermissionsBoundary: "my-boundary", ApplyPermissionsBoundaryToAllRoles: new(true)}
+			if _, err := tk.Bootstrap(t.Context(), mustEnvironments(t, bootstrapEnv), BootstrapOptions{Parameters: ParametersWithExisting(p)}); err != nil {
+				t.Fatal(err)
+			}
+			params := f.CallsTo("CreateChangeSet")[0].Params
+			for i := 1; params.Get(fmt.Sprintf("Parameters.member.%d.ParameterKey", i)) != ""; i++ {
+				if params.Get(fmt.Sprintf("Parameters.member.%d.ParameterKey", i)) == "ApplyPermissionsBoundaryToAllRoles" {
+					if got := params.Get(fmt.Sprintf("Parameters.member.%d.ParameterValue", i)); got != "true" {
+						t.Errorf("ApplyPermissionsBoundaryToAllRoles = %q, want \"true\"", got)
+					}
+					return
+				}
+			}
+			t.Errorf("ApplyPermissionsBoundaryToAllRoles not sent: %v", params)
+		})
+	})
 	t.Run("a legacy template is refused", func(t *testing.T) {
 		tk, _, _ := fakeBootstrap(t)
 		name := filepath.Join(t.TempDir(), "legacy.yaml")
