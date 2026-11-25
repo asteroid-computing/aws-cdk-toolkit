@@ -134,6 +134,11 @@ func (c *compareDeployCmd) deployAssets(r *repo, work, suffix string, deploychec
 		fmt.Fprintf(os.Stderr, "walle: %s isn't on the PATH, so the image-asset stack's step is skipped\n", docker)
 		return nil
 	}
+	// A CLI on the PATH builds nothing without a daemon to talk to, which docker info asks for.
+	if ierr := exec.Command(docker, "info").Run(); ierr != nil {
+		fmt.Fprintf(os.Stderr, "walle: %s info failed, so no daemon answers and the image-asset stack's step is skipped: %v\n", docker, ierr)
+		return nil
+	}
 	fmt.Fprintln(os.Stderr, "==> an image-asset stack deploys")
 	img := "walle-compare-image-" + suffix
 	imageDir, err := writeImageAssembly(work, "deploy-image", img, suffix, "deploy")
