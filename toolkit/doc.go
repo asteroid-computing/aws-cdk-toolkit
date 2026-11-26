@@ -246,6 +246,7 @@
 // The change set is created as a deployment's would be, through the stack's deploy role, after its templates are published as its asset manifests publish them, and the change sets CloudFormation creates for its nested stacks are used for theirs; its preparation is shared with online validation's (M.10-D2).
 // The diffs are rendered by cfndiff's Format and FormatSecurity, without colour, as every toolkit message is; a host that wants colour renders the payload's diffs itself (J.6-D11).
 // The diffs in the result and the payloads are Go values: cfndiff's collections don't encode as JSON yet.
+// Each stack's entry lists the destructive changes of the diffs shown, its nested stacks' included: the resources they replace, may replace, destroy or orphan, without the AWS::CDK::Metadata resource, as upstream's do; the deploy approval's (CDK_TOOLKIT_I5060) arrive with J.7.
 // It departs from upstream where upstream is wrong, or where Go idiom differs (#76):
 //
 //   - the result, and the payloads, hold the diffs as a tree of each stack and its nested stacks, in selection order, where upstream's is one map by name, in which names collide (J.6-D2);
