@@ -67,9 +67,9 @@ func (e *entry) render(repo string, omitted map[string]bool) string {
 	}
 
 	p("[`%s`](%s), compared with %s ([changes](%s)).", e.set.Tag, e.set.HTMLURL, e.prevName, compareURL(e.prevRef, e.set.Tag))
-	p("The pin, [`%s`](https://github.com/%s/tree/%s) (toolkit-lib %s), is %s behind; [every change since the pin](%s).", upstream.Commit[:12], upstream.Repository, upstream.Commit, upstream.ToolkitLibVersion, plural(e.behind, "release"), compareURL(upstream.Commit[:12], e.set.Tag))
+	p("The pin, [`%s`](https://github.com/%s/tree/%s) (toolkit-lib %s), is %s behind; [every change since the pin](%s).", pinnedCommit[:12], upstream.Repository, pinnedCommit, pinnedVersion, plural(e.behind, "release"), compareURL(pinnedCommit[:12], e.set.Tag))
 	if e.set.cli != "" {
-		p("The CLI in this release is %s; `mise.toml` and `upstream.CLIVersion` pin %s.", e.set.cli, upstream.CLIVersion)
+		p("The CLI in this release is %s; `mise.toml` and `upstream.CLIVersion` pin %s.", e.set.cli, pinnedCLI)
 	}
 	p("")
 	if !c.watched() {

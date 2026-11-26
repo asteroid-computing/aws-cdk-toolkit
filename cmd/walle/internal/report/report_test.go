@@ -17,9 +17,13 @@ import (
 	"strings"
 	"sync"
 	"testing"
-
-	"github.com/asteroid-computing/aws-cdk-toolkit/cmd/walle/internal/upstream"
 )
+
+// TestMain fixes the pin the tests' made-up releases and goldens follow, toolkit-lib 1.42.0 at aws-cdk-cli@00fb6f6 with CLI 2.1143.0, whatever the real pin is.
+func TestMain(m *testing.M) {
+	pinnedCommit, pinnedVersion, pinnedCLI = "00fb6f633ebd6f4693afd4bc2e1519d6b53e0091", "1.42.0", "2.1143.0"
+	os.Exit(m.Run())
+}
 
 var update = flag.Bool("update", false, "rewrite the golden issue bodies in testdata")
 
@@ -363,7 +367,7 @@ func TestRunPrintsOnly(t *testing.T) {
 		t.Errorf("calls = %v", f.calls)
 	}
 	first := issueBody(t, out, 0)
-	if !strings.Contains(first, "compared with the pinned commit `"+upstream.Commit[:12]+"`") || !strings.Contains(first, "is 1 release behind") {
+	if !strings.Contains(first, "compared with the pinned commit `"+pinnedCommit[:12]+"`") || !strings.Contains(first, "is 1 release behind") {
 		t.Errorf("1.42.1's body doesn't compare with the pin:\n%s", first)
 	}
 	if got := strings.Count(log, "pass --open-issues to open it"); got != 3 {

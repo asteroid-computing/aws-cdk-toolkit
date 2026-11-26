@@ -407,7 +407,7 @@ func TestDeployRefusals(t *testing.T) {
 		if n := len(e.f.CallsTo("CreateChangeSet")); n != 0 {
 			t.Errorf("%d change sets created, want none", n)
 		}
-		if !e.hasMessage(iohost.LevelWarn, "Bootstrap stack already at version 999. Not downgrading it to version 32 (use --force if you intend to downgrade)") {
+		if !e.hasMessage(iohost.LevelWarn, "Bootstrap stack already at version 999. Not downgrading it to version 33 (use --force if you intend to downgrade)") {
 			t.Errorf("messages = %+v, want the downgrade warning", e.rec.Messages())
 		}
 	})
@@ -560,8 +560,8 @@ func TestDefaultTemplate(t *testing.T) {
 		t.Fatal(err)
 	}
 	// The embedded template is the pinned commit's; a pin bump that changes these is noticed (E.2-D1).
-	if v, variant := TemplateVersion(template), TemplateVariant(template); v != 32 || variant != DefaultVariant {
-		t.Errorf("default template is version %d, variant %q; want 32, %q", v, variant, DefaultVariant)
+	if v, variant := TemplateVersion(template), TemplateVariant(template); v != 33 || variant != DefaultVariant {
+		t.Errorf("default template is version %d, variant %q; want 33, %q", v, variant, DefaultVariant)
 	}
 	t.Run("bootstrap template has the right exports", func(t *testing.T) {
 		outputs := path(template, "Outputs").(*cfntemplate.Object)
@@ -578,7 +578,7 @@ func TestDefaultTemplate(t *testing.T) {
 		}
 	})
 	t.Run("has the same values for BootstrapVersion Parameter and Output", func(t *testing.T) {
-		if got := path(template, "Resources", resourceVersion, "Properties", "Value"); got != "32" {
+		if got := path(template, "Resources", resourceVersion, "Properties", "Value"); got != "33" {
 			t.Errorf("CdkBootstrapVersion value = %v, want \"32\"", got)
 		}
 	})

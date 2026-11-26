@@ -13,5 +13,5 @@ To refresh it after moving the pin, run the command below and review the diff:
 ## Licence
 
 `messages.ts` is part of the AWS Cloud Development Kit (AWS CDK), Copyright 2018-2025 Amazon.com, Inc. or its affiliates, and is licensed under the Apache License, Version 2.0.
-See toolkit-lib's [LICENSE](https://github.com/aws/aws-cdk-cli/blob/00fb6f633ebd6f4693afd4bc2e1519d6b53e0091/packages/%40aws-cdk/toolkit-lib/LICENSE) and [NOTICE](https://github.com/aws/aws-cdk-cli/blob/00fb6f633ebd6f4693afd4bc2e1519d6b53e0091/packages/%40aws-cdk/toolkit-lib/NOTICE) at the pinned commit, and this repository's [NOTICE](../../../../NOTICE).
+See toolkit-lib's [LICENSE](https://github.com/aws/aws-cdk-cli/blob/fcf5e3404c03ffed5c708ee0506a6f9a357de6bf/packages/%40aws-cdk/toolkit-lib/LICENSE) and [NOTICE](https://github.com/aws/aws-cdk-cli/blob/fcf5e3404c03ffed5c708ee0506a6f9a357de6bf/packages/%40aws-cdk/toolkit-lib/NOTICE) at the pinned commit, and this repository's [NOTICE](../../../../NOTICE).
 The files generated from it carry the licence header with the derivation line.
