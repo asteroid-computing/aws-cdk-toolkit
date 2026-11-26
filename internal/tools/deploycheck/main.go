@@ -408,9 +408,11 @@ func (h *recordingHost) Request(ctx context.Context, req iohost.Request) (any, e
 	return h.Host.Request(ctx, req)
 }
 
-// appToolkit returns a toolkit whose host records what it is sent.
+// appToolkit returns a toolkit whose host records what it is sent, and writes every message to standard error.
 func appToolkit(profile, region string, verbose bool) (*toolkit.Toolkit, *recordingHost, error) {
 	c := console.Default()
+	// The actions' results, such as CDK_TOOLKIT_I5900, would otherwise go to standard output ahead of the JSON the caller parses.
+	c.Stdout = os.Stderr
 	if verbose {
 		c.Level = iohost.LevelDebug
 	}

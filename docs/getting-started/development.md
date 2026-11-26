@@ -191,7 +191,7 @@ A test under `./walle check` fails when the files don't match the baseline, and 
   After each, the stack must be `CREATE_COMPLETE` or `UPDATE_COMPLETE`, with the resources its template declares.
   The toolkit must then find the stack unchanged and skip deploying it again, which checks its reading of the template CloudFormation holds (G.6-D6).
 - Then it checks direct deployment on a second stack, `walle-compare-direct-<random>` (G.2-D6):
-  - an empty `REVIEW_IN_PROGRESS` stack, which the CLI's `--method=direct` fails on, is replaced by the toolkit (G.2-D3);
+  - an empty `REVIEW_IN_PROGRESS` stack is replaced by the toolkit (G.2-D3); before that, it reports, without judging, whether the CLI's `--method=direct` succeeds on one, since that depends on whether CloudFormation accepts `CreateStack` for it, which it refused when G.2-D3 was decided and accepted in November 2026 (#48);
   - the stack is created, redeployed as a no-op, and updated;
   - an update that fails with rollback disabled leaves it `UPDATE_FAILED`, which the CLI's `--method=direct`, with rollback, fails on, and which the toolkit says needs a rollback first (G.2-D2);
   - an update with rollback disabled then deploys.

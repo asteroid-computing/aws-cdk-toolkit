@@ -43,7 +43,8 @@ func (c *compareDeployCmd) deployAssets(r *repo, work, suffix string, deploychec
 
 	fmt.Fprintln(os.Stderr, "==> Lambda code assets deploy")
 	lambda := "walle-compare-lambda-" + suffix
-	lambdaDir, err := writeAssetsAssembly(work, "deploy-lambda", lambda, suffix, "deploy")
+	// The stack's name, not the shorter suffix, makes the run, so that the data file is over 22 bytes, which the existence check would count as missing.
+	lambdaDir, err := writeAssetsAssembly(work, "deploy-lambda", lambda, lambda, "deploy")
 	if err != nil {
 		return err
 	}
@@ -131,6 +132,11 @@ func (c *compareDeployCmd) deployAssets(r *repo, work, suffix string, deploychec
 	}
 	if _, lerr := exec.LookPath(docker); lerr != nil {
 		fmt.Fprintf(os.Stderr, "walle: %s isn't on the PATH, so the image-asset stack's step is skipped\n", docker)
+		return nil
+	}
+	// A CLI on the PATH builds nothing without a daemon to talk to, which docker info asks for.
+	if ierr := exec.Command(docker, "info").Run(); ierr != nil {
+		fmt.Fprintf(os.Stderr, "walle: %s info failed, so no daemon answers and the image-asset stack's step is skipped: %v\n", docker, ierr)
 		return nil
 	}
 	fmt.Fprintln(os.Stderr, "==> an image-asset stack deploys")
