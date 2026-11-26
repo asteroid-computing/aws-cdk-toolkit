@@ -34,7 +34,7 @@ func bucketNameChange(recreation types.RequiresRecreation) types.Change {
 	})
 }
 
-// J.3-D3: removing a resource's Metadata with a change set present hides the metadata change, as any other metadata change is hidden, where upstream's diff throws "oldValue and newValue are both undefined!" in each of these cases.
+// J.3-D3: removing a resource's Metadata with a change set present hides the metadata change, as any other metadata change is hidden; upstream's diff threw "oldValue and newValue are both undefined!" in each of these cases until toolkit-lib 1.46.0 (aws-cdk-cli#1741).
 // The hidden difference keeps its values, with Different cleared.
 func TestRemovedMetadataWithChangeSet(t *testing.T) {
 	const path = `{"aws:cdk:path": "Stack/Bucket/Resource"}`
@@ -85,22 +85,27 @@ func TestRemovedMetadataWithChangeSet(t *testing.T) {
 	})
 }
 
-// hiddenMetadata compares the new value against itself, as upstream's overlay does; a null new value is a value.
-// When there is no new value, where upstream's Difference constructor throws, it keeps the removal, with Different cleared, and leaves the difference it was given as it was (J.3-D3).
+// The overlay hides a Metadata change by clearing Different on the difference the template diff found, keeping its old and new values, as upstream's has since toolkit-lib 1.46.0 (J.3-D3); a null value is a value.
+// Unlike the rest of this file, these rows weren't run through upstream's code: their wants follow its overlay at the pinned commit, which sets isDifferent to false on the existing difference.
 func TestHiddenMetadata(t *testing.T) {
-	changed := newDifference(parse(t, `{"a": 1}`), true, parse(t, `{"a": 2}`), true)
-	if got := describe(t, hiddenMetadata(changed)); got != `old={"a":2} new={"a":2} impact= different=false` {
-		t.Errorf("hidden = %s", got)
-	}
-	if got := describe(t, hiddenMetadata(newDifference(parse(t, `{"a": 1}`), true, nil, true))); got != `old=null new=null impact= different=false` {
-		t.Errorf("hiddenMetadata of a null new value = %s", got)
-	}
-	removed := newDifference(parse(t, `{"a": 1}`), true, nil, false)
-	if got := describe(t, hiddenMetadata(removed)); got != `old={"a":1} new=undefined impact= different=false` {
-		t.Errorf("hiddenMetadata of a removal = %s", got)
-	}
-	if !removed.Different {
-		t.Error("hiddenMetadata changed the difference it was given")
+	for _, tt := range []struct {
+		name, old, new, want string
+	}{
+		{"changed", `{"a": 1}`, `{"a": 2}`, `old={"a":1} new={"a":2} impact= different=false`},
+		{"set to null", `{"a": 1}`, `null`, `old={"a":1} new=null impact= different=false`},
+		{"added", ``, `{"a": 2}`, `old=undefined new={"a":2} impact= different=false`},
+		{"removed", `{"a": 1}`, ``, `old={"a":1} new=undefined impact= different=false`},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			d := diffWithChangeSet(t, bucketWithMetadata("b", tt.old), bucketWithMetadata("b", tt.new), &cloudformation.DescribeChangeSetOutput{})
+			m, ok := getResource(t, d, "Bucket").Other.Get("Metadata")
+			if !ok {
+				t.Fatal("no Metadata difference")
+			}
+			if got := describe(t, m); got != tt.want {
+				t.Errorf("Metadata = %s, want %s", got, tt.want)
+			}
+		})
 	}
 }
 
@@ -270,6 +275,34 @@ func TestSAMResourceChangedOnlyInChangeSet(t *testing.T) {
 	checkImpactIs(t, "changeImpact", r.ChangeImpact(), WillUpdate)
 	// The guard matches AWS::Serverless anywhere in the type.
 	checkCount(t, "resources.differenceCount, a type containing AWS::Serverless", diffWithChangeSet(t, tmpl, tmpl, change("Custom::AWS::Serverless")).Resources.DifferenceCount(), 0)
+}
+
+// withSARTemplateURLLocation cuts a TemplateURL into a SAR change-set bucket to its location, keeping the path's percent-encoding, and leaves any other resource as it is, without changing the resource it is given.
+// Unlike the rest of this file, these rows weren't run through upstream's code: their wants are what JavaScript's URL gives by its specification, the origin and the pathname up to its last "/", and upstream's tests never assert an encoded path.
+func TestWithSARTemplateURLLocation(t *testing.T) {
+	for _, tt := range []struct {
+		name, properties, want string
+	}{
+		{"an encoded ARN in the path", `{"TemplateURL": "https://awsserverlessrepo-changesets-abc.s3.us-east-1.amazonaws.com/1234/arn%3Aaws%3Aserverlessrepo-versions-1.0.0/a.yaml?X-Amz-Date=1"}`, `{"TemplateURL":"https://awsserverlessrepo-changesets-abc.s3.us-east-1.amazonaws.com/1234/arn%3Aaws%3Aserverlessrepo-versions-1.0.0/","Tags":[]}`},
+		{"another host", `{"TemplateURL": "https://bucket.s3.amazonaws.com/app/a.yaml?X-Amz-Signature=a"}`, `{"TemplateURL":"https://bucket.s3.amazonaws.com/app/a.yaml?X-Amz-Signature=a","Tags":[]}`},
+		{"a relative URL", `{"TemplateURL": "awsserverlessrepo-changesets-abc/app/a.yaml"}`, `{"TemplateURL":"awsserverlessrepo-changesets-abc/app/a.yaml","Tags":[]}`},
+		{"a scheme-relative URL", `{"TemplateURL": "//awsserverlessrepo-changesets-abc/app/a.yaml?s"}`, `{"TemplateURL":"//awsserverlessrepo-changesets-abc/app/a.yaml?s","Tags":[]}`},
+		{"an empty path", `{"TemplateURL": "https://awsserverlessrepo-changesets-abc.s3.amazonaws.com?X-Amz-Signature=a"}`, `{"TemplateURL":"https://awsserverlessrepo-changesets-abc.s3.amazonaws.com/","Tags":[]}`},
+		{"a TemplateURL that isn't a string", `{"TemplateURL": {"Ref": "Url"}}`, `{"TemplateURL":{"Ref":"Url"},"Tags":[]}`},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			resource := template(t, `{"Type": "AWS::CloudFormation::Stack", "Properties": `+strings.TrimSuffix(tt.properties, "}")+`, "Tags": []}}`)
+			before := format(t, resource)
+			got := withSARTemplateURLLocation(resource)
+			checkValue(t, "Properties", member(got, "Properties"), tt.want)
+			if after := format(t, resource); after != before {
+				t.Errorf("the resource given became %s", after)
+			}
+		})
+	}
+	if r := template(t, `{"Type": "AWS::CloudFormation::Stack"}`); withSARTemplateURLLocation(r) != r {
+		t.Error("a resource without Properties wasn't returned as it is")
+	}
 }
 
 // The guard on the template's type matches AWS::Serverless anywhere in it, and skips a resource whose type changed.

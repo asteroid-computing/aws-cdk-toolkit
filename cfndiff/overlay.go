@@ -7,6 +7,7 @@ package cfndiff
 
 import (
 	"cmp"
+	"net/url"
 	"slices"
 	"strings"
 
@@ -146,54 +147,49 @@ func changedNames(c *Collection[*Difference]) []string {
 	return names
 }
 
-// refineImpacts replaces the impacts the template diff gave a resource's changed properties with those the change set gives, and hides its Metadata change: upstream's overrideDiffResourceChangeImpactWithChangeSetChangeImpact.
+// refineImpacts replaces the impacts the template diff gave a resource's changed properties with those the change set gives, and hides its Metadata change, if it has one, by clearing its Different: upstream's overrideDiffResourceChangeImpactWithChangeSetChangeImpact.
 //
-// A property the change set names takes its mode's impact, or keeps the template's for a mode other than the three.
-// A property it doesn't name, or of a resource it doesn't have, is hidden when either value is resolved at deploy time, because CloudFormation knows how those resolve, and kept otherwise, because a static difference is a real change that a change set can fail to report.
-// Upstream tells those two cases apart and treats them alike; here a resource the change set doesn't have names no property.
+// A property the change set hides (see hides) has no impact and isn't different.
+// Any other property the change set names takes its mode's impact, or keeps the template's for a mode other than the three, and one it doesn't name is kept, because a static difference is a real change that a change set can fail to report.
 func (o *overlay) refineImpacts(id string, r *ResourceDifference) {
 	if skipsSAM(r) {
 		return
 	}
-	res := o.resources[id]
 	for _, name := range changedNames(r.Properties) {
 		p, _ := r.Properties.Get(name)
-		mode := res.mode(name)
-		if impact, ok := modeImpact(mode); ok {
+		if o.hides(id, name, p) {
+			p.Impact = NoChange
+			p.Different = false
+		} else if impact, ok := modeImpact(o.resources[id].mode(name)); ok {
 			p.Impact = impact
-		} else if mode == "" {
-			hideIfResolvedAtDeployTime(p)
 		}
 	}
-	for _, name := range changedNames(r.Other) {
-		if name != "Metadata" {
-			continue
-		}
-		m, _ := r.Other.Get(name)
-		r.Other.Set(name, hiddenMetadata(m))
+	// A Metadata change is hidden, keeping its old and new values, whether Metadata was added, changed or removed (J.3-D3).
+	if m, ok := r.Other.Get("Metadata"); ok {
+		m.Different = false
 	}
 }
 
-// hiddenMetadata returns the difference that hides a change to a resource's Metadata: the new value against itself, as upstream's overlay builds it, or, when the new resource has no Metadata, the existing difference, values included, with Different cleared.
+// hides reports whether the change set hides a resource's changed property: when it doesn't name the property, because it doesn't have the resource or lists it without the property, and either value is resolved at deploy time, since such a textual difference may resolve to what is already deployed: upstream's hidesPropertyDifference.
+// Upstream tells a resource the change set doesn't have from one it lists without the property, and treats them alike; here a resource the change set doesn't have names no property.
 //
-// J.3-D3 fixes an upstream defect (#73): upstream always builds the new value against itself, and when the new resource has no Metadata, its Difference constructor throws, since both values are undefined, so the whole diff fails.
-// That happens whenever a resource that stays loses its Metadata with a change set present, even an empty one: removing AWS::CloudFormation::Init from an instance, or turning off path metadata, which removes aws:cdk:path from every resource; and it fails cdk diff and the approval of a change-set deploy.
-// Either way the metadata change isn't shown, which is what upstream's overlay means to do.
-func hiddenMetadata(d *Difference) *Difference {
-	if !d.HasNew {
-		hidden := *d
-		hidden.Different = false
-		return &hidden
-	}
-	return newDifference(d.New, true, d.New, true)
+// This relies on the change set listing every change, which a description with property values doesn't always do (see [PropertiesHiddenByChangeSet]).
+func (o *overlay) hides(id, name string, p *Difference) bool {
+	return o.resources[id].mode(name) == "" && (containsDeployTimeValue(p.Old) || containsDeployTimeValue(p.New))
 }
 
-// hideIfResolvedAtDeployTime gives a property's difference no impact, and makes it not different, when either of its values is resolved at deploy time.
-func hideIfResolvedAtDeployTime(p *Difference) {
-	if containsDeployTimeValue(p.Old) || containsDeployTimeValue(p.New) {
-		p.Impact = NoChange
-		p.Different = false
+// hiddenPropertyNames returns the names of a resource's changed properties that refineImpacts would hide, in JavaScript's key order, and none for a resource it leaves as the template diff found it: upstream's hiddenPropertyNames.
+func (o *overlay) hiddenPropertyNames(id string, r *ResourceDifference) []string {
+	if skipsSAM(r) {
+		return nil
 	}
+	var names []string
+	for name, p := range r.Properties.Changes() {
+		if o.hides(id, name, p) {
+			names = append(names, name)
+		}
+	}
+	return names
 }
 
 // containsDeployTimeValue reports whether v holds a value CloudFormation resolves at deploy time, at any depth: a string containing a dynamic reference, "{{resolve:", or an object with a member named Ref or starting with "Fn::".
@@ -356,6 +352,7 @@ func (o *overlay) addResources(c *Collection[*ResourceDifference], changed map[s
 
 // resourceFromChange builds a resource's difference from its change alone, and refines it, or returns nil when the change has nothing to compare: upstream's resourceDifferenceFromChangeSetResource.
 // The two sides are the before and after contexts with the change's type spliced in, or, without both, the details' values.
+// For an AWS::CloudFormation::Stack, each side's TemplateURL into the Serverless Application Repository is cut to its location first (see withSARTemplateURLLocation).
 func (o *overlay) resourceFromChange(rc *types.ResourceChange) *ResourceDifference {
 	id := *rc.LogicalResourceId
 	old, new := resourceFromContext(rc.BeforeContext, rc), resourceFromContext(rc.AfterContext, rc)
@@ -366,9 +363,40 @@ func (o *overlay) resourceFromChange(rc *types.ResourceChange) *ResourceDifferen
 			return nil
 		}
 	}
+	if aws.ToString(rc.ResourceType) == "AWS::CloudFormation::Stack" {
+		old, new = withSARTemplateURLLocation(old), withSARTemplateURLLocation(new)
+	}
 	r := diffResource(id, old, true, new, true)
 	forceDifferent(r, forced)
 	o.refineImpacts(id, r)
+	return r
+}
+
+// withSARTemplateURLLocation returns a resource whose TemplateURL points into a Serverless Application Repository change-set bucket with that URL replaced by the location it points into, and the resource as it is otherwise: upstream's withSarTemplateUrlLocation.
+// The resource is copied, not changed.
+//
+// The SAM transform resolves an AWS::Serverless::Application into an AWS::CloudFormation::Stack whose template it asks the repository for, which returns a pre-signed TemplateURL with a new file name and signature on every change set, even when nothing has changed.
+// Such a URL looks like https://awsserverlessrepo-changesets-<id>.s3.<region>.<suffix>/<account>/<application>-versions-<version>/<uuid>.yaml?<signature>, so its location, the scheme, host and path up to and including the path's last "/", still holds the application and version.
+// The path keeps its percent-encoding, as JavaScript's URL.pathname does, since the repository's paths hold an encoded ARN, and an empty path is "/", as pathname has it.
+// A URL that isn't absolute, a scheme-relative one included, is left as it is, as upstream's URL constructor throws on it.
+// Go's url.Parse is laxer than JavaScript's URL: it doesn't lower-case the host or drop a default port, and gives a non-HTTP scheme an origin; none of these arise from a URL the repository sends.
+func withSARTemplateURLLocation(resource *Object) *Object {
+	props, ok := member(resource, "Properties").(*Object)
+	if !ok {
+		return resource
+	}
+	s, ok := member(props, "TemplateURL").(string)
+	if !ok {
+		return resource
+	}
+	u, err := url.Parse(s)
+	if err != nil || !u.IsAbs() || !strings.HasPrefix(u.Hostname(), "awsserverlessrepo-changesets") {
+		return resource
+	}
+	p := cmp.Or(u.EscapedPath(), "/")
+	location := u.Scheme + "://" + u.Host + p[:strings.LastIndex(p, "/")+1]
+	r := cfntemplate.Clone(resource).(*Object)
+	member(r, "Properties").(*Object).Set("TemplateURL", location)
 	return r
 }
 
