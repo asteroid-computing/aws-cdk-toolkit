@@ -178,7 +178,11 @@ func (e *env) deploy(t *testing.T, o options) (Result, error) {
 		if err != nil {
 			return nil, err
 		}
-		if cs, err = DescribeExisting(ctx, target, o.execute); err != nil {
+		templates, err := target.changeSetTemplates(ctx)
+		if err != nil {
+			return nil, err
+		}
+		if cs, err = DescribeExisting(ctx, target, o.execute, templates); err != nil {
 			return nil, err
 		}
 	} else {

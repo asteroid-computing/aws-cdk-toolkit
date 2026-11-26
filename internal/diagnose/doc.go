@@ -12,8 +12,8 @@
 // As upstream, diagnosing never fails: an error while diagnosing gives a [Diagnosis] of kind [ErrorDiagnosing], which keeps the error, so that [Diagnosis.Err] wraps it and a cancelled context still satisfies errors.Is (G.9-D1).
 // [Diagnosis.Err] gives the error upstream's throwOnError throws, a [cdkerr.Error] of Kind [cdkerr.KindDeployment] whose message is the diagnosis formatted by [Format], byte for byte upstream's, and which carries the diagnosis itself as [cdkerr.Error.Diagnosis], where upstream's carries only the text (G.9-D2).
 //
-// A [Describer] waits for a change set to settle and describes it, with IncludePropertyValues and every page of its changes; when CloudFormation says it left data out of that description, it describes the change set again without property values and puts back what was dropped.
-// The describer and the diagnoser use each other, which is why they share this package: the describer asks the diagnoser whether a change set can be executed, and the diagnoser describes nested change sets.
+// A [Describer] waits for a change set to settle and describes it, with IncludePropertyValues and every page of its changes; when CloudFormation says it left data out of that description, or the description would hide a difference between the templates the change set goes from and to, which the describer requires, it describes the change set again without property values and puts back what was dropped.
+// The describer and the diagnoser use each other, which is why they share this package: the describer asks the diagnoser whether a change set can be executed, and the diagnoser describes nested change sets, without property values, since it needs only which resources change.
 //
 // The CloudTrail sweep and the resource investigations are G.12's, and the diagnose action and its messages M.9's (G.9-D3).
 //
