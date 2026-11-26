@@ -224,7 +224,7 @@ func TestDetectUpstream(t *testing.T) {
 
 // Tests of K.5's decisions and of what upstream's tests leave out.
 func TestDetectDecisions(t *testing.T) {
-	t.Run("every page of records is read, where upstream reads the first only (K.5-D1)", func(t *testing.T) {
+	t.Run("every page of records is read, as upstream's are since toolkit-lib 1.44.0 (K.5-D1)", func(t *testing.T) {
 		e := newDetectEnv(t, awsfake.CloudFormationOptions{})
 		ids := []string{"A", "B", "C", "D", "E", "F", "G", "H", "I", "J", "K"}
 		e.m.EditStack("test-stack", func(st *awsfake.FakeStack) {
@@ -264,14 +264,76 @@ func TestDetectDecisions(t *testing.T) {
 		if d, err := e.detect(t); err != nil || !d.Available {
 			t.Errorf("Detect() with an empty member = %+v, %v; want results available", d, err)
 		}
-		// Only the first page decides, as upstream's one page does (K.5-D1).
+		// A later page makes the results available, as upstream's merging of the pages into a list does (K.5-D1).
 		e = newDetectEnv(t, awsfake.CloudFormationOptions{})
 		e.f.On("DescribeStackResourceDrifts",
 			awsfake.QueryResponse("DescribeStackResourceDrifts", &cloudformation.DescribeStackResourceDriftsOutput{NextToken: aws.String("next")}),
 			awsfake.QueryResponse("DescribeStackResourceDrifts", &cloudformation.DescribeStackResourceDriftsOutput{StackResourceDrifts: []types.StackResourceDrift{{LogicalResourceId: aws.String("R")}}}),
 		)
-		if d, err := e.detect(t); err != nil || d.Available || len(d.ResourceDrifts) != 1 {
-			t.Errorf("Detect() with no member on the first page = %+v, %v; want results unavailable, with the later page's record", d, err)
+		if d, err := e.detect(t); err != nil || !d.Available || len(d.ResourceDrifts) != 1 {
+			t.Errorf("Detect() with no member on the first page = %+v, %v; want results available, with the later page's record", d, err)
+		}
+		// So does a later page without the member, as upstream's list is empty then, but there.
+		e = newDetectEnv(t, awsfake.CloudFormationOptions{})
+		e.f.On("DescribeStackResourceDrifts",
+			awsfake.QueryResponse("DescribeStackResourceDrifts", &cloudformation.DescribeStackResourceDriftsOutput{NextToken: aws.String("next")}),
+			awsfake.QueryResponse("DescribeStackResourceDrifts", &cloudformation.DescribeStackResourceDriftsOutput{}),
+		)
+		if d, err := e.detect(t); err != nil || !d.Available || len(d.ResourceDrifts) != 0 {
+			t.Errorf("Detect() with no member on either page = %+v, %v; want results available, with no records", d, err)
+		}
+	})
+	// From upstream's "follows continuation tokens through empty pages", with an empty member and with none.
+	for _, empty := range []struct {
+		name   string
+		drifts []types.StackResourceDrift
+	}{{"empty", []types.StackResourceDrift{}}, {"absent", nil}} {
+		t.Run("follows continuation tokens through a page whose member is "+empty.name, func(t *testing.T) {
+			e := newDetectEnv(t, awsfake.CloudFormationOptions{})
+			inSync := types.StackResourceDrift{StackId: aws.String("stack-id"), LogicalResourceId: aws.String("InSync"), ResourceType: aws.String("AWS::SSM::Parameter"), StackResourceDriftStatus: types.StackResourceDriftStatusInSync}
+			deleted, unknown := inSync, inSync
+			deleted.LogicalResourceId, deleted.StackResourceDriftStatus = aws.String("Deleted"), types.StackResourceDriftStatusDeleted
+			unknown.LogicalResourceId, unknown.StackResourceDriftStatus, unknown.DriftStatusReason = aws.String("Unknown"), types.StackResourceDriftStatusUnknown, aws.String("access denied")
+			e.f.On("DescribeStackResourceDrifts",
+				awsfake.QueryResponse("DescribeStackResourceDrifts", &cloudformation.DescribeStackResourceDriftsOutput{StackResourceDrifts: slices.Repeat([]types.StackResourceDrift{inSync}, 100), NextToken: aws.String("page-2")}),
+				awsfake.QueryResponse("DescribeStackResourceDrifts", &cloudformation.DescribeStackResourceDriftsOutput{StackResourceDrifts: empty.drifts, NextToken: aws.String("page-3")}),
+				awsfake.QueryResponse("DescribeStackResourceDrifts", &cloudformation.DescribeStackResourceDriftsOutput{StackResourceDrifts: []types.StackResourceDrift{deleted, unknown}}),
+			)
+			d, err := e.detect(t)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var got []string
+			for _, r := range d.ResourceDrifts {
+				got = append(got, aws.ToString(r.LogicalResourceId)+" "+string(r.StackResourceDriftStatus))
+			}
+			want := append(slices.Repeat([]string{"InSync IN_SYNC"}, 100), "Deleted DELETED", "Unknown UNKNOWN")
+			if !slices.Equal(got, want) || !d.Available {
+				t.Errorf("records %q, available %v; want %q", got, d.Available, want)
+			}
+			calls := e.f.CallsTo("DescribeStackResourceDrifts")
+			var tokens []string
+			for _, c := range calls {
+				if c.Params.Get("StackName") != "test-stack" {
+					t.Errorf("call %+v, want one for test-stack", c)
+				}
+				tokens = append(tokens, c.Params.Get("NextToken"))
+			}
+			if !slices.Equal(tokens, []string{"", "page-2", "page-3"}) {
+				t.Errorf("tokens %q, want none, page-2 and page-3", tokens)
+			}
+			if !e.traced("Unknown: access denied") {
+				t.Errorf("traces %q, want the UNKNOWN resource's", e.traces())
+			}
+		})
+	}
+	t.Run("errors from later pages are returned", func(t *testing.T) {
+		e := newDetectEnv(t, awsfake.CloudFormationOptions{})
+		e.f.On("DescribeStackResourceDrifts", awsfake.QueryResponse("DescribeStackResourceDrifts", &cloudformation.DescribeStackResourceDriftsOutput{StackResourceDrifts: []types.StackResourceDrift{}, NextToken: aws.String("page-2")}))
+		e.f.Then("DescribeStackResourceDrifts", http.StatusBadRequest, `<ErrorResponse><Error><Type>Sender</Type><Code>ValidationError</Code><Message>pagination failed</Message></Error></ErrorResponse>`)
+		d, err := e.detect(t)
+		if _, ok := errors.AsType[*cdkerr.Error](err); err == nil || ok || d != nil || !strings.Contains(err.Error(), "pagination failed") {
+			t.Errorf("Detect() = %+v, %v; want the later page's AWS error as it is", d, err)
 		}
 	})
 	t.Run("AWS errors are returned as they are", func(t *testing.T) {
