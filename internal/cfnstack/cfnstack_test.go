@@ -17,6 +17,7 @@ import (
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/cloudformation"
+	"github.com/aws/aws-sdk-go-v2/service/cloudformation/types"
 
 	"github.com/asteroid-computing/aws-cdk-toolkit/cdkerr"
 	"github.com/asteroid-computing/aws-cdk-toolkit/cloudassembly"
@@ -81,7 +82,7 @@ func TestLookup(t *testing.T) {
 	f := awsfake.New(t)
 	f.On("DescribeStacks", describeStacks(stackMember("S", `<Outputs><member><OutputKey>Url</OutputKey><OutputValue>https://x</OutputValue></member></Outputs>`+
 		`<Parameters><member><ParameterKey>B</ParameterKey><ParameterValue>/ssm/name</ParameterValue><ResolvedValue>resolved</ResolvedValue></member><member><ParameterKey>A</ParameterKey><ParameterValue>a</ParameterValue></member></Parameters>`+
-		`<Tags><member><Key>team</Key><Value>x</Value></member></Tags><NotificationARNs><member>arn:aws:sns:us-east-1:123456789012:t</member></NotificationARNs><EnableTerminationProtection>true</EnableTerminationProtection>`)))
+		`<Tags><member><Key>team</Key><Value>x</Value></member></Tags><NotificationARNs><member>arn:aws:sns:us-east-1:123456789012:t</member></NotificationARNs><EnableTerminationProtection>true</EnableTerminationProtection><DeploymentConfig><Mode>EXPRESS</Mode><DisableRollback>true</DisableRollback></DeploymentConfig>`)))
 	f.On("GetTemplate", getTemplate("Resources:\n  Topic:\n    Type: AWS::SNS::Topic\n    Properties:\n      TopicName: !Sub '${AWS::StackName}-t'\n"))
 	s, err := Lookup(t.Context(), client(f), "S", false)
 	if err != nil {
@@ -111,6 +112,9 @@ func TestLookup(t *testing.T) {
 	}
 	if got := s.TerminationProtection(); got == nil || !*got {
 		t.Errorf("TerminationProtection = %v", got)
+	}
+	if got := s.DeploymentMode(); got != types.DeploymentConfigModeExpress {
+		t.Errorf("DeploymentMode = %q, want EXPRESS", got)
 	}
 	for range 2 {
 		tmpl, err := s.Template(t.Context())
@@ -144,6 +148,9 @@ func TestLookupProcessedTemplate(t *testing.T) {
 	if got := s.TerminationProtection(); got != nil {
 		t.Errorf("TerminationProtection = %v; want nil when CloudFormation doesn't say", *got)
 	}
+	if got := s.DeploymentMode(); got != "" {
+		t.Errorf("DeploymentMode = %q; want none when CloudFormation doesn't say", got)
+	}
 }
 
 func TestLookupMissingStack(t *testing.T) {
@@ -160,8 +167,8 @@ func TestLookupMissingStack(t *testing.T) {
 	if err != nil || tmpl.Len() != 0 {
 		t.Errorf("Template = %v, %v; want an empty template", tmpl, err)
 	}
-	if len(s.Outputs()) != 0 || len(s.Parameters()) != 0 || s.ParameterNames() != nil || s.Tags() != nil || s.NotificationARNs() != nil || s.TerminationProtection() != nil {
-		t.Error("a missing stack has outputs, parameters, tags, notification ARNs or termination protection")
+	if len(s.Outputs()) != 0 || len(s.Parameters()) != 0 || s.ParameterNames() != nil || s.Tags() != nil || s.NotificationARNs() != nil || s.TerminationProtection() != nil || s.DeploymentMode() != "" {
+		t.Error("a missing stack has outputs, parameters, tags, notification ARNs, termination protection or a deployment mode")
 	}
 	_, err = s.StackID()
 	if e, ok := errors.AsType[*cdkerr.Error](err); !ok || e.Code != "StackNotFound" || e.Msg != "No stack named 'S'" {

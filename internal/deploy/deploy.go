@@ -81,11 +81,12 @@
 // # Rollback
 //
 // [RollbackStack] rolls back a stack a failed deployment left paused, or whose rollback failed, as upstream's rollbackStack does (G.7); it is a step of its own, since Lookup would delete a stack that failed creation and Target's wait counts a rolled-back creation as a failure (G.7-D1).
+// A forced rollback sends ContinueUpdateRollback's ForceRollback, as upstream does, so that CloudFormation picks the resources to skip, nested stacks' included, and reports what it skipped from the rollback's events.
 // Upstream's defects there that are fixed:
 //
 //   - a rollback succeeds only when the stack ends rolled back, where upstream counts one the event monitor saw no failure of as a success, whatever status the stack ends in, so that a missed event turns a failed rollback into a success (G.7-D2);
 //   - the events are read from before the request, where upstream reads them from after it returns, losing the first (G.7-D3);
-//   - a forced rollback that would skip the same resources as the last pass stops, where upstream repeats it nine more times, and a nested stack's failed resources are skipped too, where upstream skips only the stack's own (G.7-D4);
+//   - a forced rollback that skipped nothing and still failed stops with its error, where upstream repeats it nine more times (G.7-D4, as revised);
 //   - resources named to orphan on a stack that must be rolled back first are skipped when that rollback fails, where upstream ignores them (G.7-D5);
 //   - a stack that doesn't exist is reported as not rollbackable, where upstream fails (G.7-D6).
 //

@@ -232,9 +232,15 @@ func (c *ChangeSet) HasNoChanges() bool {
 }
 
 // EnableRollback has the next [ChangeSet.Execute] roll back on failure, for the change set Execute returned as [*ReplacementRequiresRollback], so that the change set approved is the one executed (K.3-D5).
-// Outside express mode, rollback is a parameter of ExecuteChangeSet, not of the change set, so the change set needs nothing else.
+// For a standard change set, rollback is a parameter of ExecuteChangeSet, not of the change set, so the change set needs nothing else; an express one's can't be changed, as [ChangeSet.RollbackFixed] reports, and EnableRollback doesn't change whether it rolls back.
 func (c *ChangeSet) EnableRollback() {
 	c.t.Rollback = RollbackEnabled
+}
+
+// RollbackFixed reports whether the change set's rollback setting was fixed when it was created, as an express-mode change set's is, which ExecuteChangeSet can't change: rolling back then needs a new change set, created with rollback enabled.
+func (c *ChangeSet) RollbackFixed() bool {
+	dc := c.description.DeploymentConfig
+	return dc != nil && dc.Mode == types.DeploymentConfigModeExpress
 }
 
 // Unexecuted returns the result of a deployment that leaves the change set unexecuted, as with NoExecute: no change, with the stack as it was, and the change set unless it has no changes.
@@ -497,7 +503,13 @@ func (*ReplacementRequiresRollback) isResult() {}
 
 // Execute executes the change set, and monitors and waits for the deployment: upstream's checkAndExecuteChangeSet and monitorDeployment.
 //
-// Outside express mode, it executes nothing and returns [*NeedsRollbackFirst] for a stack paused in a failed state (CREATE_FAILED, UPDATE_FAILED or UPDATE_ROLLBACK_FAILED) unless the deployment doesn't roll back and replaces nothing, and [*ReplacementRequiresRollback] for a change set that replaces a resource in a deployment that doesn't roll back.
+// Whether it rolls back is the change set's own setting for an express change set, which is fixed when it is created, and otherwise the deployment's Rollback, where only RollbackDisabled turns it off, as upstream reads it.
+// It executes nothing, and:
+//
+//   - fails with a [cdkerr.KindToolkit] error with Code "ExpressStackFailPaused", upstream's, when the stack is UPDATE_FAILED after an express deployment and the change set would roll back or replaces a resource, which CloudFormation refuses on such a stack, whatever mode the deployment asks for;
+//   - outside express mode, returns [*NeedsRollbackFirst] for a stack paused in a failed state (CREATE_FAILED, UPDATE_FAILED or UPDATE_ROLLBACK_FAILED) unless the change set doesn't roll back and replaces nothing;
+//   - in either mode, returns [*ReplacementRequiresRollback] for a change set that replaces a resource and doesn't roll back.
+//
 // Replacements are those of the stack's own resources; one inside a nested stack isn't seen (G.1-D9).
 //
 // It sets the stack's termination protection just before executing (G.1-D7).
@@ -526,19 +538,26 @@ func (c *ChangeSet) Execute(ctx context.Context) (Result, error) {
 		return nil, errors.New("change set " + c.ARN() + " was deleted")
 	}
 
+	replacement := c.hasReplacement()
+	status := t.Deployed.Status()
+	rollback := c.rollbackEnabled()
+	// No option or retry gets this change set through, so it is an error rather than a result.
+	if status.Name == "UPDATE_FAILED" && t.Deployed.DeploymentMode() == types.DeploymentConfigModeExpress && (rollback || replacement) {
+		return nil, expressStackFailPaused(name, replacement)
+	}
+	// A stack last deployed in express mode can't be rolled back with RollbackStack, so an express deployment never asks for a rollback first.
 	if !t.Express {
-		replacement := c.hasReplacement()
-		status := t.Deployed.Status()
 		paused := status.IsRollbackable()
-		rollback := t.Rollback.enabled(false)
 		switch {
 		case paused && replacement:
 			return &NeedsRollbackFirst{Reason: NeedsRollbackForReplacement, Status: status.Name}, nil
 		case paused && rollback:
 			return &NeedsRollbackFirst{Reason: NeedsRollbackForRollback, Status: status.Name}, nil
-		case !rollback && replacement:
-			return &ReplacementRequiresRollback{}, nil
 		}
+	}
+	// Express mode too: CloudFormation refuses a replacement while rollback is disabled, and nothing says when it lifts that for express mode.
+	if !rollback && replacement {
+		return &ReplacementRequiresRollback{}, nil
 	}
 
 	// The termination protection and the execution are sent as one unit, so that a cancellation can't protect a new stack's empty shell, which Cleanup then couldn't delete (G.10-D4).
@@ -632,6 +651,25 @@ func (t Target) diagnose(ctx context.Context, stackARN string, res stackevents.R
 	}
 	diag := t.Diagnoser.FromErrors(ctx, errs, out.Stacks[0], diagnose.ErrorsOptions{AllowFallback: true, RollbackEnabled: t.Rollback.enabled(t.Express)})
 	return diag.Err()
+}
+
+// rollbackEnabled reports whether executing the change set rolls back on failure.
+// An express change set's setting is fixed when it is created, and ExecuteChangeSet refuses another, so it is the change set's; a standard change set always records rollback enabled, and its setting is ExecuteChangeSet's DisableRollback, sent only when rollback is disabled, as upstream's is.
+func (c *ChangeSet) rollbackEnabled() bool {
+	if c.RollbackFixed() {
+		dc := c.description.DeploymentConfig
+		return dc.DisableRollback != nil && !*dc.DisableRollback
+	}
+	return c.t.Rollback != RollbackDisabled
+}
+
+// expressStackFailPaused is the error for a change set that can't be executed on a stack an express deployment left UPDATE_FAILED, with upstream's advice.
+func expressStackFailPaused(name string, replacement bool) error {
+	msg := "Stack " + name + " is in UPDATE_FAILED after an express deployment, and CloudFormation will not execute a change set with rollback enabled on it. Run `cdk deploy --express --no-rollback` to deploy this change without rollback."
+	if replacement {
+		msg = "Stack " + name + " is in UPDATE_FAILED after an express deployment, and CloudFormation cannot replace a resource on it or roll it back until it is recovered. To recover: (1) revert your app to the last configuration that deployed successfully; (2) run `cdk deploy --express --method=direct --no-rollback`; (3) re-apply your changes and run `cdk deploy --express --rollback`."
+	}
+	return &cdkerr.Error{Kind: cdkerr.KindToolkit, Code: "ExpressStackFailPaused", Msg: msg}
 }
 
 // hasReplacement reports whether the change set replaces one of the stack's own resources.

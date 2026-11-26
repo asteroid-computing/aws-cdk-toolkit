@@ -248,7 +248,9 @@ type DeployedStack struct {
 // A failed hotswap fails the stack, and isn't deployed by the fallback.
 //
 // The deployment is a span, CDK_TOOLKIT_I5100 to CDK_TOOLKIT_I5001.
-// A stack paused in a failed state is rolled back first, as [Toolkit.Rollback] rolls it back, with opts.RoleARN and the polling interval, once CDK_TOOLKIT_I5050 confirms it, and deployed again with rollback enabled, without asking CDK_TOOLKIT_I5060 again (K.3-D6); a deployment with rollback disabled whose change set replaces a resource asks CDK_TOOLKIT_I5050 too, then executes the change set approved, with rollback enabled, where upstream prepares a new one and executes it (K.3-D5).
+// A stack paused in a failed state is rolled back first, as [Toolkit.Rollback] rolls it back, with opts.RoleARN and the polling interval, once CDK_TOOLKIT_I5050 confirms it, and deployed again with rollback enabled, without asking CDK_TOOLKIT_I5060 again (K.3-D6); a change set that replaces a resource with rollback disabled, in express mode too, asks CDK_TOOLKIT_I5050 too, and a standard one is then executed again, the change set approved, with rollback enabled, where upstream prepares a new one and executes it (K.3-D5).
+// An express change set's rollback is fixed when it is created, so for one a new change set is prepared with rollback enabled, as upstream's is, and CDK_TOOLKIT_I5060 asks again before it is executed; an existing express change set, for [ExecuteChangeSetDeployment], can't be prepared again, so it fails at once, before CDK_TOOLKIT_I5050, with a [cdkerr.KindToolkit] error with Code "ExpressReplacementRequiresRollback" (K.3-D5, as amended).
+// A stack an express deployment left UPDATE_FAILED refuses a change set that would roll back or replaces a resource, whatever mode is asked for, with upstream's [cdkerr.KindToolkit] error with Code "ExpressStackFailPaused", before anything is executed or rolled back.
 // Declining CDK_TOOLKIT_I5050 fails the stack with Code "RollbackAborted", or "ReplacementRollbackAborted".
 // Every message of the rollback carries the deploy action, its work's included, the event monitor's among them, where upstream's work sends its own with the rollback action (K.3-D8).
 // A deployed stack gets CDK_TOOLKIT_I5900, with "(no changes)" when nothing changed, CDK_TOOLKIT_I5000, CDK_TOOLKIT_W5902 for the resources express mode left stabilizing, and CDK_TOOLKIT_I5901 with its outputs and its ARN.
@@ -267,7 +269,7 @@ type DeployedStack struct {
 //   - the outputs file is written once, when Deploy returns, however it returns, where upstream writes it after each stack that gets far enough; a file that can't be written is joined with the deployment's error, or returned beside the result of a deployment that succeeded, where upstream's write error replaces the deployment's; and two selected stacks with one name fail the action before anything is deployed, where upstream writes the outputs of whichever finished last (G.11-D3, G.11-D4, G.11-D6);
 //   - every message of a rollback the deployment performs first carries the deploy action, where upstream's work sends its own with the rollback action (K.3-D8);
 //   - a stack's span ends when the stack fails, with its usual "Total time" text, where upstream leaves it open (K.3-D10), and so does an asset's when its build or publish fails;
-//   - a change set that replaces a resource, in a deployment with rollback disabled, is executed again with rollback enabled once CDK_TOOLKIT_I5050 confirms it, so that the change set executed is the one approved, where upstream removes it and executes a new one nobody approved (K.3-D5);
+//   - a standard change set that replaces a resource, in a deployment with rollback disabled, is executed again with rollback enabled once CDK_TOOLKIT_I5050 confirms it, so that the change set executed is the one approved, where upstream removes it and executes a new one nobody approved; an express one, whose rollback can't change, is replaced by a new one that CDK_TOOLKIT_I5060 asks about again, and an existing express one fails at once, where upstream describes it again and fails with DeployLoopUnstable (K.3-D5, as amended);
 //   - a stack with no resources is deleted polling at StackEventPollingInterval, where upstream polls at the defaults whatever the option says (K.3-D9);
 //   - leaving out the destinations that have their assets already follows the cross-account rule, as publishing does, where upstream's check doesn't (H.2-D5);
 //   - each asset event's payload carries its asset, the entry's own progress and the stack name of the call's own entry, where upstream's carries no asset, a percentage that passes 100, and the first caller's stack name (H.2-D8).
@@ -583,17 +585,7 @@ func (st *stackDeployment) run(ctx context.Context, resources int) (_ *DeployedS
 	}
 	unchanged := first.final != nil || (first.cs != nil && first.cs.HasNoChanges())
 	if !unchanged {
-		concurrency := cmp.Or(d.opts.Concurrency, 1)
-		const motivation = "Stack includes updates"
-		answer, err := d.sv.io.Request(ctx, iohost.ToolkitI5060.Req(motivation+". Do you wish to deploy these changes?", iohost.DeployConfirmationRequest{ConfirmationRequest: iohost.ConfirmationRequest{Motivation: motivation, Concurrency: concurrency}, ChangeSet: cs}))
-		if err != nil {
-			return nil, err
-		}
-		if confirmed, _ := answer.(bool); !confirmed {
-			return nil, &cdkerr.Error{Kind: cdkerr.KindAborted, Code: "DeployAborted", Msg: "Deployment cancelled"}
-		}
-		// A cancellation while the host was asked executes nothing (G.10).
-		if err := ctx.Err(); err != nil {
+		if err := st.approve(ctx, d.sv.io, cs); err != nil {
 			return nil, err
 		}
 	}
@@ -636,6 +628,7 @@ func (st *stackDeployment) deploy(ctx context.Context, sio *iohelper.Helper, fir
 	d := st.d
 	p := first
 	reexecute := false // the pass's change set is executed again, with rollback enabled (K.3-D5)
+	reapprove := false // the pass's new change set is approved before it is executed (K.3-D5 in express mode)
 	for iteration := 1; ; iteration++ {
 		if iteration > 2 {
 			return nil, &cdkerr.Error{Kind: cdkerr.KindToolkit, Code: "DeployLoopUnstable", Msg: "This loop should have stabilized in 2 iterations, but didn't. If you are seeing this error, please report it at https://github.com/aws/aws-cdk/issues/new/choose"}
@@ -644,6 +637,11 @@ func (st *stackDeployment) deploy(ctx context.Context, sio *iohelper.Helper, fir
 		if !reexecute && (iteration > 1 || p == (pass{})) {
 			var err error
 			if p, err = st.prepare(ctx, rollback); err != nil {
+				return nil, err
+			}
+		}
+		if reapprove && p.cs != nil && p.final == nil && !p.noExecute && !p.cs.HasNoChanges() {
+			if err := st.approve(ctx, sio, p.cs.Description()); err != nil {
 				return nil, err
 			}
 		}
@@ -686,16 +684,44 @@ func (st *stackDeployment) deploy(ctx context.Context, sio *iohelper.Helper, fir
 			}
 			rollback = deploy.RollbackEnabled
 		case *deploy.ReplacementRequiresRollback:
-			if err := confirmRollback(ctx, sio, `Change includes a replacement which cannot be deployed with "--no-rollback"`, concurrency, "ReplacementRollbackAborted"); err != nil {
+			// Only a change set can need this, since a direct deployment can't see a replacement.
+			_, existing := d.method.(*ExecuteChangeSetDeployment)
+			if existing && p.cs.RollbackFixed() {
+				// An express change set's rollback can't be changed, and this deployment can't create another, so no retry can deploy it, where upstream asks CDK_TOOLKIT_I5050, describes the change set again and fails with DeployLoopUnstable (K.3-D5, as amended).
+				return nil, &cdkerr.Error{Kind: cdkerr.KindToolkit, Code: "ExpressReplacementRequiresRollback", Msg: fmt.Sprintf("Change set %s includes a replacement, which cannot be deployed while rollback is disabled, and it was created in express mode with rollback disabled, which can't be changed when it is executed. Create a change set with rollback enabled, as `cdk deploy --express --rollback` does, and deploy that", p.cs.ARN())}
+			}
+			if err := confirmRollback(ctx, sio, "Change includes a replacement which cannot be deployed while rollback is disabled", concurrency, "ReplacementRollbackAborted"); err != nil {
 				return nil, err
 			}
-			// The approved change set is executed again, with rollback enabled, which fixes an upstream defect (K.3-D5, #82): upstream removes it and executes a new one with rollback enabled, which nobody approved, though rollback is a parameter of the execution, not of the change set, and nothing on the stack has changed.
-			// Only a change set can need this, since a direct deployment can't see a replacement.
-			p.cs.EnableRollback()
 			rollback = deploy.RollbackEnabled
+			if p.cs.RollbackFixed() {
+				// An express change set's rollback is fixed when it is created, so a new change set is created with rollback enabled, as upstream's is, and approved again, since it isn't the one approved, as after the loop's rollback (K.3-D5, as amended; J.7-D5).
+				if err := p.cs.Cleanup(ctx); err != nil {
+					return nil, err
+				}
+				reapprove = true
+				break
+			}
+			// The approved change set is executed again, with rollback enabled, which fixes an upstream defect (K.3-D5, #82): upstream removes it and executes a new one with rollback enabled, which nobody approved, though rollback is a parameter of a standard change set's execution, not of the change set, and nothing on the stack has changed.
+			p.cs.EnableRollback()
 			reexecute = true
 		}
 	}
+}
+
+// approve asks CDK_TOOLKIT_I5060 whether to deploy the stack, with the change set cs, if any, and fails with a [cdkerr.KindAborted] error with Code "DeployAborted" when it is declined.
+func (st *stackDeployment) approve(ctx context.Context, io *iohelper.Helper, cs *cloudformation.DescribeChangeSetOutput) error {
+	concurrency := cmp.Or(st.d.opts.Concurrency, 1)
+	const motivation = "Stack includes updates"
+	answer, err := io.Request(ctx, iohost.ToolkitI5060.Req(motivation+". Do you wish to deploy these changes?", iohost.DeployConfirmationRequest{ConfirmationRequest: iohost.ConfirmationRequest{Motivation: motivation, Concurrency: concurrency}, ChangeSet: cs}))
+	if err != nil {
+		return err
+	}
+	if confirmed, _ := answer.(bool); !confirmed {
+		return &cdkerr.Error{Kind: cdkerr.KindAborted, Code: "DeployAborted", Msg: "Deployment cancelled"}
+	}
+	// A cancellation while the host was asked executes nothing (G.10).
+	return ctx.Err()
 }
 
 // confirmRollback asks CDK_TOOLKIT_I5050 whether to deploy with rollback enabled, and fails with a [cdkerr.KindAborted] error with code when it is declined.

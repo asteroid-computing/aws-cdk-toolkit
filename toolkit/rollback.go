@@ -31,7 +31,7 @@ type RollbackOptions struct {
 	// RoleARN is the role CloudFormation rolls the stacks back with, in place of each stack's execution role; placeholders such as ${AWS::AccountId} are replaced.
 	RoleARN string
 
-	// OrphanFailedResources skips the resources that fail a continued rollback, the CLI's --force.
+	// OrphanFailedResources skips the resources that fail a continued rollback, the CLI's --force: CloudFormation picks them, nested stacks' included, and a warning names those it skipped.
 	// It can't be combined with OrphanLogicalIDs.
 	OrphanFailedResources bool
 

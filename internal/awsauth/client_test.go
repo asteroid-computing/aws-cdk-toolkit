@@ -21,8 +21,10 @@ import (
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/cloudformation"
 	"github.com/aws/aws-sdk-go-v2/service/ssm"
+	"github.com/aws/smithy-go"
 	"github.com/aws/smithy-go/logging"
 	"github.com/aws/smithy-go/middleware"
+	smithyhttp "github.com/aws/smithy-go/transport/http"
 )
 
 // The backoff tests port upstream's sdk-retry tests.
@@ -53,6 +55,44 @@ func TestBackoffGrows(t *testing.T) {
 			t.Errorf("delay(%d) = %v, want %v", attempt, got, want)
 		}
 	}
+}
+
+func TestRetryQuota(t *testing.T) {
+	// The JavaScript SDK's quota: 500 tokens, 5 for a retry after throttling and 10 after any other error.
+	for _, tc := range []struct {
+		name    string
+		err     error
+		retries int
+	}{
+		{"throttling", &smithy.GenericAPIError{Code: "Throttling"}, 100},
+		{"a timeout", &smithy.GenericAPIError{Code: "RequestTimeout"}, 50},
+		{"a 5xx", &smithyhttp.ResponseError{Response: &smithyhttp.Response{Response: &http.Response{StatusCode: http.StatusServiceUnavailable}}, Err: errors.New("service unavailable")}, 50},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := newRetryer(7, cappedBackoff{base: time.Second, cap: 15 * time.Second})
+			for i := range tc.retries {
+				if _, err := r.GetRetryToken(t.Context(), tc.err); err != nil {
+					t.Fatalf("retry %d refused: %v", i+1, err)
+				}
+			}
+			if _, err := r.GetRetryToken(t.Context(), tc.err); err == nil {
+				t.Errorf("retry %d allowed, want the quota spent after %d", tc.retries+1, tc.retries)
+			}
+		})
+	}
+	t.Run("a retry that succeeds refunds its cost", func(t *testing.T) {
+		r := newRetryer(7, cappedBackoff{base: time.Second, cap: 15 * time.Second})
+		throttled := &smithy.GenericAPIError{Code: "Throttling"}
+		for range 200 {
+			release, err := r.GetRetryToken(t.Context(), throttled)
+			if err != nil {
+				t.Fatalf("retry refused: %v", err)
+			}
+			if err := release(nil); err != nil {
+				t.Fatal(err)
+			}
+		}
+	})
 }
 
 func TestBackoffCapped(t *testing.T) {

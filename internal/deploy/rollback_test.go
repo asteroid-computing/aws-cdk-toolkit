@@ -19,6 +19,7 @@ import (
 
 	"github.com/asteroid-computing/aws-cdk-toolkit/cdkerr"
 	"github.com/asteroid-computing/aws-cdk-toolkit/internal/awsfake"
+	"github.com/asteroid-computing/aws-cdk-toolkit/internal/cfntemplate"
 	"github.com/asteroid-computing/aws-cdk-toolkit/iohost"
 )
 
@@ -95,13 +96,30 @@ func TestRollbackStack(t *testing.T) {
 		}
 		e.wantCalls(t, "RollbackStack", 0)
 	})
-	run(t, "continue rollback stack with orphanFailedResources ignores any failed resources", func(t *testing.T, e *env) {
-		// The model reaches UPDATE_ROLLBACK_FAILED by a rollback that fails, where upstream scripts the failed resource's event.
+	run(t, "continue rollback stack with orphanFailedResources forces the rollback", func(t *testing.T, e *env) {
+		e.givenBoop("UPDATE_ROLLBACK_FAILED", "")
+		r, err := e.rollback(t, RollbackStackOptions{OrphanFailedResources: true})
+		wantRolledBack(t, r, err)
+		calls := e.calls("ContinueUpdateRollback")
+		if len(calls) != 1 {
+			t.Fatalf("ContinueUpdateRollback called %d times, want once", len(calls))
+		}
+		// CloudFormation picks the resources to skip; they aren't listed here.
+		awsfake.WantParams(t, calls[0], map[string]string{"ForceRollback": "true", "StackName": r.StackARN})
+		if calls[0].Params.Get("ClientRequestToken") == "" {
+			t.Error("no ClientRequestToken sent")
+		}
+		if calls[0].Params.Has("ResourcesToSkip.member.1") {
+			t.Errorf("ContinueUpdateRollback params %v, want no ResourcesToSkip", calls[0].Params)
+		}
+	})
+	run(t, "continue rollback stack with orphanLogicalIds skips exactly those resources", func(t *testing.T, e *env) {
+		// The model accepts only resources that failed the last rollback, so a rollback fails first, where upstream's fake takes any ID.
 		e.givenBoop("UPDATE_FAILED", rollbackFailsTemplate)
 		if _, err := e.rollback(t, RollbackStackOptions{}); err == nil {
 			t.Fatal("first rollback succeeded, want it to fail")
 		}
-		r, err := e.rollback(t, RollbackStackOptions{OrphanFailedResources: true})
+		r, err := e.rollback(t, RollbackStackOptions{OrphanLogicalIDs: []string{"Xyz"}})
 		wantRolledBack(t, r, err)
 		calls := e.calls("ContinueUpdateRollback")
 		if len(calls) != 1 {
@@ -111,7 +129,56 @@ func TestRollbackStack(t *testing.T) {
 		if calls[0].Params.Get("ClientRequestToken") == "" {
 			t.Error("no ClientRequestToken sent")
 		}
+		// The rollback isn't forced, and the resources are announced up front.
+		if calls[0].Params.Has("ForceRollback") {
+			t.Errorf("ContinueUpdateRollback params %v, want no ForceRollback", calls[0].Params)
+		}
 		if !e.hasMessage(iohost.LevelWarn, "Continuing rollback of stack boop (orphaning: Xyz)") {
+			t.Errorf("messages = %+v, want the warning", e.rec.Messages())
+		}
+	})
+	run(t, "rollback reports the resources CloudFormation skipped", func(t *testing.T, e *env) {
+		// The model reaches UPDATE_ROLLBACK_FAILED by a rollback that fails, and reports the skipped resource's event itself, where upstream scripts it.
+		e.givenBoop("UPDATE_FAILED", rollbackFailsTemplate)
+		if _, err := e.rollback(t, RollbackStackOptions{}); err == nil {
+			t.Fatal("first rollback succeeded, want it to fail")
+		}
+		r, err := e.rollback(t, RollbackStackOptions{OrphanFailedResources: true})
+		wantRolledBack(t, r, err)
+		if !e.hasMessage(iohost.LevelWarn, "Resources orphaned while rolling back stack boop: Xyz") {
+			t.Errorf("messages = %+v, want the warning", e.rec.Messages())
+		}
+		// Only resources named to skip are announced before the request, and a forced pass names none.
+		if !e.hasMessage(iohost.LevelWarn, "Continuing rollback of stack boop") || e.hasMessage(iohost.LevelWarn, "orphaning:") {
+			t.Errorf("messages = %+v, want the warning without a list", e.rec.Messages())
+		}
+	})
+	run(t, "rollback reports skipped resources in nested stacks qualified by their parent stacks", func(t *testing.T, e *env) {
+		e.givenBoop("UPDATE_ROLLBACK_FAILED", "")
+		s, _ := e.m.Stack("boop")
+		nested := "arn:aws:cloudformation:us-east-1:123456789012:stack/boopNested/guid"
+		// After the monitor starts reading, which is just before the request.
+		at := time.Now().Add(time.Minute)
+		event := func(stackID, id, logicalID, physicalID, resourceType, status, reason string, after time.Duration) types.StackEvent {
+			return types.StackEvent{StackId: aws.String(stackID), EventId: aws.String(id), LogicalResourceId: aws.String(logicalID), PhysicalResourceId: optional(physicalID), ResourceType: aws.String(resourceType), ResourceStatus: types.ResourceStatus(status), ResourceStatusReason: optional(reason), Timestamp: aws.Time(at.Add(after))}
+		}
+		rootEvents := []types.StackEvent{
+			event(s.ID, "toplevel-skipped", "TopLevel", "", "AWS::S3::Bucket", "UPDATE_COMPLETE", "Resource skipped during UpdateRollback", time.Second),
+			// Makes the poller read the nested stack.
+			event(s.ID, "nested-stack-rolling-back", "Parent", nested, "AWS::CloudFormation::Stack", "UPDATE_ROLLBACK_IN_PROGRESS", "", 0),
+		}
+		nestedEvents := []types.StackEvent{event(nested, "nested-skipped", "Child", "", "AWS::S3::Bucket", "UPDATE_COMPLETE", "Resource skipped during UpdateRollback", 2*time.Second)}
+		e.f.Handle("DescribeStackEvents", func(c awsfake.Call) awsfake.Response {
+			events := rootEvents
+			if c.Params.Get("StackName") == nested {
+				events = nestedEvents
+			}
+			return awsfake.Response{Status: http.StatusOK, Body: awsfake.QueryResponse("DescribeStackEvents", &cloudformation.DescribeStackEventsOutput{StackEvents: events})}
+		})
+		r, err := e.rollback(t, RollbackStackOptions{OrphanFailedResources: true})
+		wantRolledBack(t, r, err)
+		// Resources in nested stacks are reported as Parent.Child, top-level ones unqualified.
+		if !e.hasMessage(iohost.LevelWarn, "Resources orphaned while rolling back stack boop: TopLevel, Parent.Child") {
 			t.Errorf("messages = %+v, want the warning", e.rec.Messages())
 		}
 	})
@@ -256,46 +323,35 @@ func TestRollbackStackFixes(t *testing.T) {
 			t.Errorf("messages = %+v, want UPDATE_ROLLBACK_IN_PROGRESS reported", e.rec.Messages())
 		}
 	})
-	run(t, "a forced rollback that would skip the same resources again stops", func(t *testing.T, e *env) {
-		// G.7-D4(a): the nested stack's own failure isn't a resource error, so there is nothing to skip; upstream sends the same empty list nine more times.
-		e.givenBoop("UPDATE_FAILED", `{"Resources": {"Child": {"Type": "AWS::CloudFormation::Stack", "Properties": {"FailRollback": true}}}}`)
+	run(t, "a forced rollback that skipped nothing and still failed stops", func(t *testing.T, e *env) {
+		// G.7-D4, as revised: set up directly, the stack has no resource whose last rollback failed, so ForceRollback skips nothing and the rollback fails again; upstream sends the same request nine more times.
+		e.givenBoop("UPDATE_ROLLBACK_FAILED", rollbackFailsTemplate)
 		_, err := e.rollback(t, RollbackStackOptions{OrphanFailedResources: true})
 		if !errors.Is(err, cdkerr.ErrDeployment) {
 			t.Errorf("RollbackStack() = %v, want the rollback's failure", err)
 		}
 		e.wantCalls(t, "ContinueUpdateRollback", 1)
+		if e.hasMessage(iohost.LevelWarn, "Resources orphaned") {
+			t.Errorf("messages = %+v, want no resources reported skipped", e.rec.Messages())
+		}
 	})
-	run(t, "a nested stack's failed resource is skipped as <nested stack name>.<logical ID>", func(t *testing.T, e *env) {
-		// G.7-D4(b), with the nested stack's events scripted, since the model has no nested stacks.
-		e.givenBoop("UPDATE_FAILED", `{"Resources": {"Child": {"Type": "AWS::CloudFormation::Stack", "Properties": {"FailRollback": true}}}}`)
+	run(t, "a forced rollback that skipped something is continued while it fails", func(t *testing.T, e *env) {
+		// The first forced pass skips Xyz, whose last rollback failed, and Other, which the model fails only from now on, as a resource rolled back later can fail, fails in its place; the second skips Other and leaves Xyz alone.
+		e.givenBoop("UPDATE_FAILED", rollbackFailsTemplate)
 		if _, err := e.rollback(t, RollbackStackOptions{}); err == nil {
 			t.Fatal("first rollback succeeded, want it to fail")
 		}
-		s, _ := e.m.Stack("boop")
-		nested := "arn:aws:cloudformation:us-east-1:123456789012:stack/boop-Child-ABC/guid"
-		at := time.Now()
-		event := func(stackID, logicalID, physicalID, resourceType, status string) types.StackEvent {
-			return types.StackEvent{StackId: aws.String(stackID), StackName: aws.String(stackNameOf(stackID)), EventId: aws.String(stackID + logicalID + status), LogicalResourceId: aws.String(logicalID), PhysicalResourceId: aws.String(physicalID), ResourceType: aws.String(resourceType), ResourceStatus: types.ResourceStatus(status), Timestamp: aws.Time(at), ResourceStatusReason: aws.String("failed")}
+		v, err := cfntemplate.ParseJSON([]byte(`{"Resources": {"Xyz": {"Type": "Test::Resource::Type", "Properties": {"FailRollback": true}}, "Other": {"Type": "Test::Resource::Type", "Properties": {"FailRollback": true}}}}`))
+		if err != nil {
+			t.Fatal(err)
 		}
-		rootEvents := []types.StackEvent{
-			event(s.ID, "Child", nested, "AWS::CloudFormation::Stack", "UPDATE_FAILED"),
-			event(s.ID, "Child", nested, "AWS::CloudFormation::Stack", "UPDATE_ROLLBACK_IN_PROGRESS"),
-			event(s.ID, "boop", s.ID, "AWS::CloudFormation::Stack", "UPDATE_ROLLBACK_IN_PROGRESS"),
+		e.m.EditStack("boop", func(s *awsfake.FakeStack) { s.Template = v.(*cfntemplate.Object) })
+		r, err := e.rollback(t, RollbackStackOptions{OrphanFailedResources: true})
+		wantRolledBack(t, r, err)
+		e.wantCalls(t, "ContinueUpdateRollback", 2)
+		if !e.hasMessage(iohost.LevelWarn, "Resources orphaned while rolling back stack boop: Xyz") || !e.hasMessage(iohost.LevelWarn, "Resources orphaned while rolling back stack boop: Other") {
+			t.Errorf("messages = %+v, want each pass's skipped resources", e.rec.Messages())
 		}
-		nestedEvents := []types.StackEvent{event(nested, "Inner", "inner-1", "Test::Resource::Type", "UPDATE_FAILED")}
-		e.f.Handle("DescribeStackEvents", func(c awsfake.Call) awsfake.Response {
-			events := rootEvents
-			if c.Params.Get("StackName") == nested {
-				events = nestedEvents
-			}
-			return awsfake.Response{Status: http.StatusOK, Body: awsfake.QueryResponse("DescribeStackEvents", &cloudformation.DescribeStackEventsOutput{StackEvents: events})}
-		})
-		e.rollback(t, RollbackStackOptions{OrphanFailedResources: true})
-		calls := e.calls("ContinueUpdateRollback")
-		if len(calls) == 0 {
-			t.Fatal("ContinueUpdateRollback wasn't called")
-		}
-		awsfake.WantParams(t, calls[0], map[string]string{"ResourcesToSkip.member.1": "boop-Child-ABC.Inner"})
 	})
 	run(t, "--orphan on a stack that must be rolled back first is used when the rollback fails", func(t *testing.T, e *env) {
 		// G.7-D5: upstream ignores the IDs on this path.

@@ -218,6 +218,38 @@ func TestPollStabilizingResources(t *testing.T) {
 	}
 }
 
+func TestPollSkippedResources(t *testing.T) {
+	t.Run("collects resources skipped during an update rollback", func(t *testing.T) {
+		f, cfn := newFake(t)
+		f.On("DescribeStackEvents", page("",
+			ev{EventId: "event-2", StackId: "stack-id", StackName: "stack", LogicalResourceId: "MyBucket", ResourceType: "AWS::S3::Bucket", ResourceStatus: "UPDATE_COMPLETE", ResourceStatusReason: "Resource skipped during UpdateRollback", Timestamp: at(t100.Add(2 * time.Second))},
+			ev{EventId: "event-1", StackId: "stack-id", StackName: "stack", LogicalResourceId: "MyTable", ResourceType: "AWS::DynamoDB::Table", ResourceStatus: "UPDATE_COMPLETE", Timestamp: at(t100.Add(time.Second))},
+		))
+		p := NewPoller(cfn, "stack-id", SinceTime(t100))
+		if _, err := p.Poll(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		// Only the resource that carries the skip reason, not every UPDATE_COMPLETE.
+		want := []SkippedResource{{LogicalResourceID: "MyBucket", ResourceType: "AWS::S3::Bucket"}}
+		if got := p.SkippedResources(); !reflect.DeepEqual(got, want) {
+			t.Errorf("SkippedResources() = %+v, want %+v", got, want)
+		}
+	})
+	t.Run("does not collect skipped resources for unrelated status reasons", func(t *testing.T) {
+		f, cfn := newFake(t)
+		f.On("DescribeStackEvents", page("",
+			ev{EventId: "event-1", StackId: "stack-id", StackName: "stack", LogicalResourceId: "MyBucket", ResourceType: "AWS::S3::Bucket", ResourceStatus: "UPDATE_FAILED", ResourceStatusReason: "Resource skipped during UpdateRollback", Timestamp: at(t100.Add(time.Second))},
+		))
+		p := NewPoller(cfn, "stack-id", SinceTime(t100))
+		if _, err := p.Poll(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		if got := p.SkippedResources(); len(got) != 0 {
+			t.Errorf("SkippedResources() = %+v, want none", got)
+		}
+	})
+}
+
 func TestPollLaterPollsReadBackToSeenEvents(t *testing.T) {
 	f, cfn := newFake(t)
 	f.On("DescribeStackEvents", page("", event(101)), page("token", event(103), event(102), event(101)))

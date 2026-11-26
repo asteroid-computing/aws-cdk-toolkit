@@ -123,6 +123,7 @@ type Poller struct {
 	errors         ResourceErrors
 	deleteFailures []DeleteFailure
 	stabilizing    []StabilizingResource
+	skipped        []SkippedResource
 }
 
 type nestedPoller struct {
@@ -137,6 +138,19 @@ type DeleteFailure = iohost.ResourceDeleteFailure
 // StabilizingResource is a resource that Express Mode reports complete while it is still settling, with the reason CloudFormation gives.
 // It is iohost's type, for the same reason as DeleteFailure.
 type StabilizingResource = iohost.StabilizingResource
+
+// SkippedResource is a resource CloudFormation skipped while continuing an update rollback: upstream's SkippedResource.
+type SkippedResource struct {
+	LogicalResourceID string
+	ResourceType      string
+
+	// ParentStackLogicalIDs are the logical IDs of the nested stacks the resource is in, outermost first, or none for the stack's own resource.
+	ParentStackLogicalIDs []string
+}
+
+// skippedDuringUpdateRollback is the reason CloudFormation gives in the event of a resource it skipped during an update rollback.
+// ContinueUpdateRollback's response says nothing of what it skipped, so the events are the only record.
+const skippedDuringUpdateRollback = "Resource skipped during UpdateRollback"
 
 // NewPoller returns a poller of the stack named by stackARN, a name or an ARN, whose first poll reads as far back as initial says.
 func NewPoller(cfn CloudFormation, stackARN string, initial PollRange) *Poller {
@@ -160,6 +174,11 @@ func (p *Poller) DeleteFailures() []DeleteFailure {
 // StabilizingResources returns the resources reported complete while still settling in the events read so far, oldest first.
 func (p *Poller) StabilizingResources() []StabilizingResource {
 	return p.stabilizing
+}
+
+// SkippedResources returns the resources CloudFormation skipped while continuing an update rollback in the events read so far, the nested stacks' included, oldest first: those named to skip and those a forced rollback picked alike.
+func (p *Poller) SkippedResources() []SkippedResource {
+	return p.skipped
 }
 
 // Poll reads the events that arrived since the last poll, the nested stacks' included, and returns them oldest first.
@@ -202,6 +221,9 @@ func (p *Poller) Poll(ctx context.Context) ([]ResourceEvent, error) {
 				ResourceType:      aws.ToString(ev.ResourceType),
 				Reason:            aws.ToString(ev.ResourceStatusReason),
 			})
+		}
+		if ev.ResourceStatus == types.ResourceStatusUpdateComplete && aws.ToString(ev.ResourceStatusReason) == skippedDuringUpdateRollback {
+			p.skipped = append(p.skipped, SkippedResource{LogicalResourceID: aws.ToString(ev.LogicalResourceId), ResourceType: aws.ToString(ev.ResourceType), ParentStackLogicalIDs: e.ParentStackLogicalIDs})
 		}
 	}
 	return events, err

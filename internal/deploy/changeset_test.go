@@ -613,26 +613,109 @@ func TestDeployStackRollbackAndReplacement(t *testing.T) {
 		})
 	}
 
-	// CloudFormation's RollbackStack isn't supported for stacks last deployed in express mode, so an express deployment never asks for a rollback first: it fixes forward.
+	// CloudFormation's RollbackStack isn't supported for stacks last deployed in express mode, so an express deployment never asks for a rollback first.
+	// A replacement is refused before anything is executed, because CloudFormation rejects it on a stack with rollback disabled; express with rollback enabled opts back in.
 	for _, tc := range []struct {
 		name        string
 		status      string
 		rollback    Rollback
 		replacement bool
+		want        string
 	}{
-		{"express mode and replacement from a stable state: express, no explicit rollback", "UPDATE_COMPLETE", RollbackDefault, true},
-		{"express mode and replacement from a stable state: express with rollback=true", "UPDATE_COMPLETE", RollbackEnabled, true},
-		{"failed express stack does not route to rollback: express, no explicit rollback, no-replacement", "UPDATE_FAILED", RollbackDefault, false},
-		{"failed express stack does not route to rollback: express, no explicit rollback, replacement", "UPDATE_FAILED", RollbackDefault, true},
-		{"failed express stack does not route to rollback: express with rollback=true, no-replacement", "UPDATE_FAILED", RollbackEnabled, false},
-		{"failed express stack does not route to rollback: express with rollback=true, replacement", "UPDATE_FAILED", RollbackEnabled, true},
+		{"express mode and replacement from a stable state: express, no explicit rollback", "UPDATE_COMPLETE", RollbackDefault, true, "*deploy.ReplacementRequiresRollback"},
+		{"express mode and replacement from a stable state: express with rollback=true", "UPDATE_COMPLETE", RollbackEnabled, true, "*deploy.Deployed"},
+		{"failed express stack does not route to rollback: express, no explicit rollback, no-replacement", "UPDATE_FAILED", RollbackDefault, false, "*deploy.Deployed"},
+		{"failed express stack does not route to rollback: express, no explicit rollback, replacement", "UPDATE_FAILED", RollbackDefault, true, "*deploy.ReplacementRequiresRollback"},
+		{"failed express stack does not route to rollback: express with rollback=true, no-replacement", "UPDATE_FAILED", RollbackEnabled, false, "*deploy.Deployed"},
+		{"failed express stack does not route to rollback: express with rollback=true, replacement", "UPDATE_FAILED", RollbackEnabled, true, "*deploy.Deployed"},
 	} {
 		run(t, tc.name, func(t *testing.T, e *env) {
 			e.givenStackExists(func(s *awsfake.StackSetup) { s.Status = tc.status })
 			e.givenTemplateIs(defaultTargetTemplate)
 			e.givenChangeSetContainsReplacement(tc.replacement)
-			e.mustDeploy(t, options{express: true, rollback: tc.rollback, force: true})
+			res, err := e.deploy(t, options{express: true, rollback: tc.rollback, force: true})
+			if got := typeName(res); err != nil || got != tc.want {
+				t.Errorf("deploy() = %s, %v; want %s", got, err, tc.want)
+			}
 		})
+	}
+	run(t, "express mode with a replacement submits nothing for execution", func(t *testing.T, e *env) {
+		e.givenStackExists(func(s *awsfake.StackSetup) { s.Status = "UPDATE_COMPLETE" })
+		e.givenTemplateIs(defaultTargetTemplate)
+		e.givenChangeSetContainsReplacement(true)
+		res, err := e.deploy(t, options{express: true, force: true})
+		if _, ok := res.(*ReplacementRequiresRollback); !ok || err != nil {
+			t.Errorf("deploy() = %#v, %v; want *ReplacementRequiresRollback", res, err)
+		}
+		e.wantCalls(t, "ExecuteChangeSet", 0)
+	})
+
+	// A stack an express deployment left UPDATE_FAILED refuses a change set that would roll back or replaces a resource, whatever mode is asked for.
+	for _, tc := range []struct {
+		name        string
+		status      string
+		mode        types.DeploymentConfigMode // the stack's last deployment's
+		express     bool
+		rollback    Rollback
+		replacement bool
+		want        string // "refused", "deploys", "not-refused", or the result's type
+	}{
+		{"1: UF, stack E, req E, rollback unset, replacement -> ExpressStackFailPaused", "UPDATE_FAILED", "EXPRESS", true, RollbackDefault, true, "refused"},
+		{"2: UF, stack E, req E, rollback on -> ExpressStackFailPaused", "UPDATE_FAILED", "EXPRESS", true, RollbackEnabled, false, "refused"},
+		{"3: UF, stack E, req E, rollback off -> deploys", "UPDATE_FAILED", "EXPRESS", true, RollbackDisabled, false, "deploys"},
+		{"4: UF, stack E, req E, rollback unset -> deploys", "UPDATE_FAILED", "EXPRESS", true, RollbackDefault, false, "deploys"},
+		// Upstream's row 5 is rollback null, which is unset here too.
+		{"6: UF, stack E, req S, rollback unset -> ExpressStackFailPaused", "UPDATE_FAILED", "EXPRESS", false, RollbackDefault, false, "refused"},
+		{"7: UC, stack E, req E, rollback on, replacement -> deploys", "UPDATE_COMPLETE", "EXPRESS", true, RollbackEnabled, true, "deploys"},
+		{"8: URF, stack E, req E, rollback on -> not ExpressStackFailPaused", "UPDATE_ROLLBACK_FAILED", "EXPRESS", true, RollbackEnabled, false, "not-refused"},
+		{"9: CF, stack E, req E, rollback on -> not ExpressStackFailPaused", "CREATE_FAILED", "EXPRESS", true, RollbackEnabled, false, "not-refused"},
+		{"10: UF, stack -, req S, rollback unset -> previous result failpaused-need-rollback-first", "UPDATE_FAILED", "", false, RollbackDefault, false, "*deploy.NeedsRollbackFirst"},
+		{"11: UF, stack S, req E, rollback on -> not ExpressStackFailPaused", "UPDATE_FAILED", "STANDARD", true, RollbackEnabled, false, "not-refused"},
+		{"12: UC, stack S, req S, rollback unset, replacement -> deploys", "UPDATE_COMPLETE", "STANDARD", false, RollbackDefault, true, "deploys"},
+	} {
+		run(t, tc.name, func(t *testing.T, e *env) {
+			e.givenStackExists(func(s *awsfake.StackSetup) {
+				s.Status = tc.status
+				if tc.mode != "" {
+					s.DeploymentConfig = &types.DeploymentConfig{Mode: tc.mode}
+				}
+			})
+			e.givenTemplateIs(defaultTargetTemplate)
+			e.givenChangeSetContainsReplacement(tc.replacement)
+			res, err := e.deploy(t, options{express: tc.express, rollback: tc.rollback, force: true})
+			wantExpressStackFailPaused(t, e, tc.want, tc.replacement, res, err)
+		})
+	}
+}
+
+// wantExpressStackFailPaused checks a deployment's outcome against want, as upstream's ExpressStackFailPaused tables do: "refused" is ExpressStackFailPaused, with the advice for a replacement or not, and nothing executed; "deploys" is the stack deployed; "not-refused" is anything else; and otherwise want is the result's type.
+func wantExpressStackFailPaused(t *testing.T, e *env, want string, replacement bool, res Result, err error) {
+	t.Helper()
+	ce, _ := errors.AsType[*cdkerr.Error](err)
+	refused := ce != nil && ce.Code == "ExpressStackFailPaused"
+	switch want {
+	case "refused":
+		advice := "cdk deploy --express --no-rollback"
+		if replacement {
+			advice = "--method=direct --no-rollback"
+		}
+		if !refused || ce.Kind != cdkerr.KindToolkit || !strings.Contains(ce.Msg, advice) {
+			t.Errorf("deploy() = %s, %v; want ExpressStackFailPaused advising %s", typeName(res), err, advice)
+		}
+		e.wantCalls(t, "ExecuteChangeSet", 0)
+	case "deploys":
+		if _, ok := res.(*Deployed); !ok || err != nil {
+			t.Errorf("deploy() = %s, %v; want *Deployed", typeName(res), err)
+		}
+		e.wantCalls(t, "ExecuteChangeSet", 1)
+	case "not-refused":
+		if refused {
+			t.Errorf("deploy() = %v, want no ExpressStackFailPaused", err)
+		}
+	default:
+		if got := typeName(res); err != nil || got != want {
+			t.Errorf("deploy() = %s, %v; want %s", got, err, want)
+		}
 	}
 }
 
@@ -737,6 +820,40 @@ func TestDeployStackExecuteExisting(t *testing.T) {
 		e.wantCalls(t, "ExecuteChangeSet", 0)
 		// The change set isn't this deployment's, so it stays.
 		e.wantCalls(t, "DeleteChangeSet", 0)
+	})
+	for _, tc := range []struct {
+		name        string
+		disable     bool // the change set's recorded DisableRollback
+		rollback    Rollback
+		replacement bool
+		want        string
+	}{
+		{"13: recorded DisableRollback false, caller rollback off -> ExpressStackFailPaused", false, RollbackDisabled, false, "refused"},
+		{"14: recorded DisableRollback true, caller rollback on, no replacement -> deploys", true, RollbackEnabled, false, "deploys"},
+		{"15: recorded DisableRollback true, replacement -> ExpressStackFailPaused", true, RollbackDefault, true, "refused"},
+	} {
+		run(t, "existing express change set on a stuck express stack: "+tc.name, func(t *testing.T, e *env) {
+			e.givenStackExists(func(s *awsfake.StackSetup) {
+				s.Status = "UPDATE_FAILED"
+				s.DeploymentConfig = &types.DeploymentConfig{Mode: types.DeploymentConfigModeExpress}
+			})
+			change := updateChange()
+			if tc.replacement {
+				change = replacementChange()
+			}
+			e.givenChangeSetExists(awsfake.ChangeSetSetup{Name: "my-change-set", Status: "CREATE_COMPLETE", Changes: []types.Change{change}, DeploymentConfig: &types.DeploymentConfig{Mode: types.DeploymentConfigModeExpress, DisableRollback: aws.Bool(tc.disable)}})
+			res, err := e.deploy(t, options{execute: "my-change-set", rollback: tc.rollback})
+			wantExpressStackFailPaused(t, e, tc.want, tc.replacement, res, err)
+		})
+	}
+	run(t, "17: UC, stack S, existing standard change set with a replacement, req E, rollback unset -> deploys", func(t *testing.T, e *env) {
+		// CloudFormation rolls this back, so the replacement guard must not fire.
+		e.givenStackExists(func(s *awsfake.StackSetup) {
+			s.DeploymentConfig = &types.DeploymentConfig{Mode: types.DeploymentConfigModeStandard}
+		})
+		e.givenChangeSetExists(awsfake.ChangeSetSetup{Name: "my-change-set", Status: "CREATE_COMPLETE", Changes: []types.Change{replacementChange()}, DeploymentConfig: &types.DeploymentConfig{Mode: types.DeploymentConfigModeStandard, DisableRollback: aws.Bool(false)}})
+		e.mustDeploy(t, options{execute: "my-change-set", express: true})
+		e.wantCalls(t, "ExecuteChangeSet", 1)
 	})
 	run(t, "is never skipped by canSkipDeploy", func(t *testing.T, e *env) {
 		e.givenStackExists(nil)

@@ -839,7 +839,7 @@ func TestDeployDecisions(t *testing.T) {
 		if n := len(e.rec.WithCode(iohost.ToolkitI5050.ID)); n != 1 {
 			t.Errorf("%d CDK_TOOLKIT_I5050 requests, want 1", n)
 		}
-		if reqs := e.rec.WithCode(iohost.ToolkitI5050.ID); len(reqs) == 1 && !strings.HasPrefix(reqs[0].Text, `Change includes a replacement which cannot be deployed with "--no-rollback". Perform a deployment with rollback enabled`) {
+		if reqs := e.rec.WithCode(iohost.ToolkitI5050.ID); len(reqs) == 1 && !strings.HasPrefix(reqs[0].Text, "Change includes a replacement which cannot be deployed while rollback is disabled. Perform a deployment with rollback enabled") {
 			t.Errorf("CDK_TOOLKIT_I5050 = %q, want upstream's question", reqs[0].Text)
 		}
 	})
@@ -854,6 +854,85 @@ func TestDeployDecisions(t *testing.T) {
 		}
 		if st, _ := e.m.Stack("Stack1"); len(st.ChangeSets) != 0 || len(e.f.CallsTo("ExecuteChangeSet")) != 0 {
 			t.Errorf("change sets %+v, want none left and none executed", st.ChangeSets)
+		}
+	})
+	t.Run("an express replacement with rollback disabled is deployed by a new change set with rollback enabled, approved again (K.3-D5 in express mode)", func(t *testing.T) {
+		e := newDeployEnv(t)
+		e.m.CreateStackSync(awsfake.StackSetup{Name: "Stack1", TemplateBody: `{"Resources": {"Role1ABCC5F0": {"Type": "AWS::IAM::Role"}}}`})
+		e.m.OverrideNextChangeSetChanges([]types.Change{replacement("Role1ABCC5F0")})
+		if _, err := e.deploy(t, stripped("stack-with-role"), DeployOptions{Express: true}); err != nil {
+			t.Fatal(err)
+		}
+		if got := e.calls("CreateChangeSet", "DeleteChangeSet", "ExecuteChangeSet"); !slices.Equal(got, []string{"DeleteChangeSet", "CreateChangeSet", "DeleteChangeSet", "DeleteChangeSet", "CreateChangeSet", "ExecuteChangeSet"}) {
+			t.Errorf("calls %v, want the first change set deleted, and a second created and executed", got)
+		}
+		created := e.f.CallsTo("CreateChangeSet")
+		if len(created) == 2 {
+			if created[0].Params.Has("DeploymentConfig.DisableRollback") {
+				t.Errorf("first CreateChangeSet params %v, want express mode's default", created[0].Params)
+			}
+			awsfake.WantParams(t, created[1], map[string]string{"DeploymentConfig.Mode": "EXPRESS", "DeploymentConfig.DisableRollback": "false"})
+		}
+		if n := len(e.rec.WithCode(iohost.ToolkitI5050.ID)); n != 1 {
+			t.Errorf("%d CDK_TOOLKIT_I5050 requests, want 1", n)
+		}
+		reqs := e.rec.WithCode(iohost.ToolkitI5060.ID)
+		executed := e.f.CallsTo("ExecuteChangeSet")
+		if len(reqs) != 2 || len(executed) != 1 {
+			t.Fatalf("%d CDK_TOOLKIT_I5060 requests and %d executions, want two and one", len(reqs), len(executed))
+		}
+		second, ok := reqs[1].Data.(iohost.DeployConfirmationRequest)
+		if !ok || second.ChangeSet == nil {
+			t.Fatalf("second CDK_TOOLKIT_I5060 data %#v, want the new change set", reqs[1].Data)
+		}
+		awsfake.WantParams(t, executed[0], map[string]string{"ChangeSetName": aws.ToString(second.ChangeSet.ChangeSetId)})
+		if st, _ := e.m.Stack("Stack1"); st.Status != "UPDATE_COMPLETE" {
+			t.Errorf("stack is %s, want UPDATE_COMPLETE", st.Status)
+		}
+	})
+	t.Run("declining the new express change set aborts, leaving no change set", func(t *testing.T) {
+		e := newDeployEnv(t)
+		e.m.CreateStackSync(awsfake.StackSetup{Name: "Stack1", TemplateBody: `{"Resources": {"Role1ABCC5F0": {"Type": "AWS::IAM::Role"}}}`})
+		e.m.OverrideNextChangeSetChanges([]types.Change{replacement("Role1ABCC5F0")})
+		tk := e.toolkitWith(t, &secondDeclined{Recorder: e.rec, code: iohost.ToolkitI5060.ID})
+		var err error
+		synctest.Test(t, func(t *testing.T) {
+			_, err = tk.Deploy(t.Context(), stripped("stack-with-role")(t), DeployOptions{Express: true})
+		})
+		if ce, ok := errors.AsType[*cdkerr.Error](err); !ok || ce.Kind != cdkerr.KindAborted || ce.Code != "DeployAborted" {
+			t.Errorf("Deploy() = %v, want DeployAborted", err)
+		}
+		if st, _ := e.m.Stack("Stack1"); len(st.ChangeSets) != 0 || len(e.f.CallsTo("ExecuteChangeSet")) != 0 {
+			t.Errorf("change sets %+v, want none left and none executed", st.ChangeSets)
+		}
+	})
+	t.Run("an existing express change set with rollback disabled and a replacement fails at once (K.3-D5 in express mode)", func(t *testing.T) {
+		e := newDeployEnv(t)
+		e.m.CreateStackSync(awsfake.StackSetup{Name: "Stack1", TemplateBody: `{"Resources": {"Role1ABCC5F0": {"Type": "AWS::IAM::Role"}}}`})
+		e.m.CreateChangeSetSync(awsfake.ChangeSetSetup{StackName: "Stack1", Name: "prepared", Changes: []types.Change{replacement("Role1ABCC5F0")}, DeploymentConfig: &types.DeploymentConfig{Mode: types.DeploymentConfigModeExpress, DisableRollback: aws.Bool(true)}})
+		_, err := e.deploy(t, stripped("stack-with-role"), DeployOptions{Method: &ExecuteChangeSetDeployment{Name: "prepared"}, Express: true})
+		if ce, ok := errors.AsType[*cdkerr.Error](err); !ok || ce.Kind != cdkerr.KindToolkit || ce.Code != "ExpressReplacementRequiresRollback" {
+			t.Errorf("Deploy() = %v, want ExpressReplacementRequiresRollback", err)
+		}
+		if n := len(e.rec.WithCode(iohost.ToolkitI5050.ID)); n != 0 {
+			t.Errorf("%d CDK_TOOLKIT_I5050 requests, want none", n)
+		}
+		if got := e.calls("ExecuteChangeSet", "DeleteChangeSet", "CreateChangeSet"); len(got) != 0 {
+			t.Errorf("calls %v, want the change set neither executed nor deleted, and none created", got)
+		}
+	})
+	t.Run("a stack stuck after an express deployment is refused with --force, without a prompt, rollback or execution", func(t *testing.T) {
+		e := newDeployEnv(t)
+		e.m.CreateStackSync(awsfake.StackSetup{Name: "Stack1", Status: "UPDATE_FAILED", TemplateBody: `{"Resources": {"Old": {"Type": "Test::Resource::Type"}}}`, DeploymentConfig: &types.DeploymentConfig{Mode: types.DeploymentConfigModeExpress, DisableRollback: aws.Bool(true)}})
+		_, err := e.deploy(t, stripped("stack-with-role"), DeployOptions{Express: true, Rollback: RollbackEnabled, Force: true})
+		if ce := findError(err, func(ce *cdkerr.Error) bool { return ce.Code == "ExpressStackFailPaused" }); ce == nil || !strings.Contains(ce.Msg, "cdk deploy --express --no-rollback") {
+			t.Errorf("Deploy() = %v, want ExpressStackFailPaused", err)
+		}
+		if n := len(e.rec.WithCode(iohost.ToolkitI5050.ID)); n != 0 {
+			t.Errorf("%d CDK_TOOLKIT_I5050 requests, want none", n)
+		}
+		if got := e.calls("RollbackStack", "ExecuteChangeSet"); len(got) != 0 {
+			t.Errorf("calls %v, want no rollback and no execution", got)
 		}
 	})
 	t.Run("the retry after a rollback asks for no second approval (K.3-D6)", func(t *testing.T) {
@@ -943,7 +1022,7 @@ func TestDeployDecisions(t *testing.T) {
 		if len(c) != 1 {
 			t.Fatalf("%d continued rollbacks, want 1", len(c))
 		}
-		awsfake.WantParams(t, c[0], map[string]string{"ResourcesToSkip.member.1": "R"})
+		awsfake.WantParams(t, c[0], map[string]string{"ForceRollback": "true"})
 		// The retry rolls back on failure, though the deployment asked for no rollback.
 		executed := e.f.CallsTo("ExecuteChangeSet")
 		if last := executed[len(executed)-1]; last.Params.Get("DisableRollback") != "" {
@@ -1274,6 +1353,23 @@ func (h *cancellingHost) Request(ctx context.Context, req iohost.Request) (any, 
 		h.cancel()
 	}
 	return h.Recorder.Request(ctx, req)
+}
+
+// secondDeclined declines the second request with code, and answers every other as its recorder does.
+type secondDeclined struct {
+	*toolkittest.Recorder
+	code string
+	n    int
+}
+
+func (h *secondDeclined) Request(ctx context.Context, req iohost.Request) (any, error) {
+	answer, err := h.Recorder.Request(ctx, req)
+	if req.Code == h.code {
+		if h.n++; h.n == 2 {
+			return false, err
+		}
+	}
+	return answer, err
 }
 
 // strictHost is a recorder that refuses a message sent with a context that is done, as a host may.
