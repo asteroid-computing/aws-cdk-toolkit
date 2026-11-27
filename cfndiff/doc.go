@@ -26,6 +26,7 @@
 // A missing value and a null one stay distinct, through HasOld and HasNew.
 // A [Collection] keeps every entry, changed or not, in JavaScript's key order, so the diff can find an unchanged resource to copy a propagated replacement into, as upstream's does.
 // Upstream's ResourceDifference.resourceType, which throws when the type changed, isn't ported: OldType, NewType and TypeChanged say the same.
+// The model encodes as JSON by its exported fields' Go names, as the payloads that carry it do, with nothing derived; [TemplateDiff] says how.
 //
 // # What mirrors upstream
 //

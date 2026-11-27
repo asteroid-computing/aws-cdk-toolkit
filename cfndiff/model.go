@@ -6,6 +6,8 @@
 package cfndiff
 
 import (
+	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"iter"
 	"slices"
 
@@ -42,6 +44,7 @@ const (
 )
 
 // Difference is a template entity's two values: upstream's Difference, and its PropertyDifference when Impact is set.
+// It encodes as JSON by its fields, Old null where HasOld is false and New where HasNew is false.
 type Difference struct {
 	// Old and New are the template values.
 	Old, New any
@@ -221,6 +224,7 @@ type change interface {
 
 // Collection holds a section's differences by name, changed or not, in JavaScript's key order: integer-like names first, in ascending order, then the rest in the order they were set.
 // It is upstream's DifferenceCollection.
+// It encodes as a JSON object from each name to its difference, every entry, changed or not, in that order.
 // The zero value is an empty collection.
 type Collection[D interface {
 	IsDifferent() bool
@@ -316,6 +320,23 @@ func (c *Collection[D]) DifferenceCount() int {
 	return n
 }
 
+// MarshalJSONTo encodes c as a JSON object from each name to its difference, changed or not, in the order [Collection.All] yields them.
+// encoding/json and encoding/json/v2 both use it.
+func (c *Collection[D]) MarshalJSONTo(enc *jsontext.Encoder) error {
+	if err := enc.WriteToken(jsontext.BeginObject); err != nil {
+		return err
+	}
+	for name, d := range c.All() {
+		if err := enc.WriteToken(jsontext.String(name)); err != nil {
+			return err
+		}
+		if err := json.MarshalEncode(enc, d); err != nil {
+			return err
+		}
+	}
+	return enc.WriteToken(jsontext.EndObject)
+}
+
 // Filter returns a new collection of the differences that differ and that keep reports true for.
 func (c *Collection[D]) Filter(keep func(D) bool) *Collection[D] {
 	f := &Collection[D]{}
@@ -328,6 +349,15 @@ func (c *Collection[D]) Filter(keep func(D) bool) *Collection[D] {
 }
 
 // TemplateDiff is the difference between two templates: upstream's TemplateDiff.
+//
+// It encodes as JSON, with encoding/json or encoding/json/v2, as its exported fields by their Go names, so that a host can forward the payloads that carry it.
+// Each [Collection] is an object from each name to its difference, every entry, changed or not, in JavaScript's key order.
+// Each [Difference] and [ResourceDifference] is its fields, a missing side null with HasOld or HasNew false.
+// Each template value is the JSON it was read from, its members in order, and the IAM and security-group changes are their exported fields.
+// A nil difference, such as AWSTemplateFormatVersion when the two are equal, and a nil Move are null.
+// Nothing derived is encoded, such as a resource's ChangeImpact or the diff's PermissionChange.
+// encoding/json writes an empty Additions or Removals as null, and encoding/json/v2 as [].
+// There is no decoder.
 type TemplateDiff struct {
 	// AWSTemplateFormatVersion, Description and Transform are the differences of those sections, nil when the two are equal.
 	// Each value is a string: a string as it is, and any other value as JSON.stringify writes it.

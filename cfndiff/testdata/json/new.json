@@ -1,0 +1,20 @@
+{
+  "AWSTemplateFormatVersion": "2010-09-09",
+  "Description": "new",
+  "Conditions": {"IsProd": {"Fn::Equals": [{"Ref": "Env"}, "production"]}},
+  "Mappings": {"Regions": {"us-east-1": {"Ami": "ami-2"}}},
+  "Metadata": {"Owner": "team-b"},
+  "Parameters": {"Env": {"Type": "String", "Default": "dev"}, "Size": {"Type": "Number"}},
+  "Rules": {},
+  "Resources": {
+    "Bucket": {"Type": "AWS::S3::Bucket", "Properties": {"BucketName": "new-name", "Tags": [{"Key": "a", "Value": "1"}]}},
+    "Unchanged": {"Type": "AWS::SQS::Queue"},
+    "Added": {"Type": "AWS::SNS::Topic"},
+    "Role": {"Type": "AWS::IAM::Role", "Properties": {"AssumeRolePolicyDocument": {"Version": "2012-10-17", "Statement": [{"Effect": "Allow", "Principal": {"Service": "lambda.amazonaws.com"}, "Action": "sts:AssumeRole"}]}, "ManagedPolicyArns": ["arn:aws:iam::aws:policy/ReadOnlyAccess"]}},
+    "Group": {"Type": "AWS::EC2::SecurityGroup", "Properties": {"GroupDescription": "g", "SecurityGroupIngress": [{"IpProtocol": "tcp", "FromPort": 22, "ToPort": 22, "CidrIp": "10.0.0.0/8"}]}},
+    "PermissionSet": {"Type": "AWS::SSO::PermissionSet", "Properties": {"Name": "Admins", "InstanceArn": "arn:aws:sso:::instance/ssoins-1"}},
+    "Assignment": {"Type": "AWS::SSO::Assignment", "Properties": {"InstanceArn": "arn:aws:sso:::instance/ssoins-1", "PermissionSetArn": {"Fn::GetAtt": ["PermissionSet", "PermissionSetArn"]}, "PrincipalId": "p", "PrincipalType": "GROUP", "TargetId": "111111111111", "TargetType": "AWS_ACCOUNT"}},
+    "ACAConfig": {"Type": "AWS::SSO::InstanceAccessControlAttributeConfiguration", "Properties": {"InstanceArn": "arn:aws:sso:::instance/ssoins-1", "AccessControlAttributes": [{"Key": "team", "Value": {"Source": ["${path:enterprise.team}"]}}]}}
+  },
+  "Outputs": {"BucketName": {"Value": {"Ref": "Bucket"}, "Export": {"Name": "bucket"}}}
+}
