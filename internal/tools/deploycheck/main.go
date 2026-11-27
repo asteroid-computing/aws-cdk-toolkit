@@ -27,7 +27,7 @@
 //   - validate-app: validate every stack of the assembly online with Toolkit.Validate, which takes no stack, and print what came of it as JSON, {"conclusion": ..., "reports": [{"plugin": ..., "violations": [{"rule": ..., "description": ..., "logicalId": ...}]}], "codes": [codes], "error": ...}, exiting with status 1 when the action failed, but not when the report concludes in failure (M.10-D9);
 //   - orphan-app: orphan the resources under the construct path given in place of the stack with Toolkit.Orphan, and print what came of it as JSON, {"stack": ..., "resources": [logical IDs], "mapping": {logical ID: {identifier: value}}, "codes": [codes], "error": ...}, exiting with status 1 when the action failed (M.5-D10);
 //   - bucket: print whether the S3 bucket named in place of the assembly directory exists, from HeadBucket, as JSON, {"exists": true} or false (M.5-D10);
-//   - delete-bucket: delete the empty S3 bucket named in place of the assembly directory (M.5-D10);
+//   - delete-bucket: delete the empty S3 bucket named in place of the assembly directory;
 //   - logs: find the log groups of the deployed stack with the log monitor's AddStack, tail them from -since, in milliseconds since the epoch, for -for, and print what came of it as JSON, {"groups": [names], "lines": [I5033 texts], "codes": [codes]}, the log groups the monitor started with and the log lines it sent.
 //
 // For the commands that take a stack, its template must be small enough to send inline, since they publish nothing; deploy-app publishes the assets, as Toolkit.Deploy does (K.7).

@@ -115,20 +115,26 @@ next:
 // A read that is throttled is a debug message, and the log group is read again next time; any other failure to read a log group is sent as CDK_TOOLKIT_E5035, and the other log groups' events are still sent.
 // Start returns an error only when the host does, and the monitor is then not running.
 func (m *Monitor) Start(ctx context.Context) error {
-	m.mu.Lock()
-	m.id = uuid.NewV4().String()
-	ev := m.controlEvent()
-	m.mu.Unlock()
-	if err := m.io.Notify(ctx, iohost.ToolkitI5032.Msg("Start monitoring log groups", ev)); err != nil {
-		return err
-	}
-	if err := m.read(ctx); err != nil {
-		return err
-	}
+	// The channels are set before the first read, so that a Stop during it waits for it and stops the goroutine.
 	stop, done := make(chan struct{}), make(chan struct{})
 	m.mu.Lock()
+	m.id = uuid.NewV4().String()
 	m.stop, m.done = stop, done
+	ev := m.controlEvent()
 	m.mu.Unlock()
+	err := m.io.Notify(ctx, iohost.ToolkitI5032.Msg("Start monitoring log groups", ev))
+	if err == nil {
+		err = m.read(ctx)
+	}
+	if err != nil {
+		m.mu.Lock()
+		if m.stop == stop {
+			m.stop, m.done = nil, nil
+		}
+		m.mu.Unlock()
+		close(done)
+		return err
+	}
 	go m.run(ctx, stop, done)
 	return nil
 }
@@ -152,7 +158,7 @@ func (m *Monitor) run(ctx context.Context, stop, done chan struct{}) {
 	}
 }
 
-// Stop stops reading, waiting for a read in flight to finish, reads the log groups once more, sends CDK_TOOLKIT_I5034, and forgets the log groups: upstream's deactivate.
+// Stop stops reading, waiting for a read in flight to finish, Start's first read included, reads the log groups once more, sends CDK_TOOLKIT_I5034, and forgets the log groups: upstream's deactivate.
 // Log groups added from then on are read from the time Stop returns.
 //
 // The last read runs under [context.WithoutCancel], so that the events logged since the previous read are sent even when ctx is cancelled.

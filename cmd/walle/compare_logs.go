@@ -108,7 +108,8 @@ func (c *compareLogsCmd) Run(r *repo) (err error) {
 	return nil
 }
 
-// writeLogsAssembly writes, in the directory logs under work, an assembly with one environment-agnostic stack, named name, holding a function, also named name, that logs "walle-compare-logs <request type>" and answers a custom resource's requests, the role it runs as, its log group, and the custom resource, which waits for the log group, so that the function doesn't make one of its own; and returns the directory.
+// writeLogsAssembly writes, in the directory logs under work, an assembly with one environment-agnostic stack, named name, holding a function, also named name, that logs "walle-compare-logs <request type>" and answers a custom resource's requests, its log group, the role it runs as, and the custom resource; and returns the directory.
+// The role may write to the log group but not make one, so that what the function logs while the stack is deleted doesn't make the log group again, without its retention.
 func writeLogsAssembly(work, name string) (string, error) {
 	dir := filepath.Join(work, "logs")
 	if err := os.MkdirAll(dir, 0o755); err != nil {
@@ -122,7 +123,10 @@ func writeLogsAssembly(work, name string) (string, error) {
 				"Version":   "2012-10-17",
 				"Statement": []any{map[string]any{"Effect": "Allow", "Principal": map[string]any{"Service": "lambda.amazonaws.com"}, "Action": "sts:AssumeRole"}},
 			},
-			"ManagedPolicyArns": []any{map[string]any{"Fn::Sub": "arn:${AWS::Partition}:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole"}},
+			"Policies": []any{map[string]any{"PolicyName": "logs", "PolicyDocument": map[string]any{
+				"Version":   "2012-10-17",
+				"Statement": []any{map[string]any{"Effect": "Allow", "Action": []string{"logs:CreateLogStream", "logs:PutLogEvents"}, "Resource": map[string]any{"Fn::GetAtt": []string{"LogGroup", "Arn"}}}},
+			}}},
 		}},
 		"Function": map[string]any{"Type": "AWS::Lambda::Function", "Properties": map[string]any{
 			"FunctionName": name,

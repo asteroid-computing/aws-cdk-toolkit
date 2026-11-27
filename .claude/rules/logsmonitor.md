@@ -1,6 +1,7 @@
 ---
 paths:
   - "internal/logsmonitor/**"
+  - "toolkit/deploy.go"
 ---
 # Log monitor
 
@@ -11,6 +12,8 @@ paths:
 - **The finder makes no STS call for the partition.**
   Because nothing the finder uses reads the partition, and upstream's call for it is one more call per stack whose failure fails the finder ([#60](https://github.com/asteroid-computing/aws-cdk-toolkit/issues/60), [#250](https://github.com/asteroid-computing/aws-cdk-toolkit/pull/250)).
 - **A function's LoggingConfig that refers by `Ref` to a resource whose `LogGroupName` isn't a string gives no log group.**
-  Because upstream passes the value, such as an `Fn::Join`, to FilterLogEvents as the log group's name, and every read of it fails, while the log group it refers to is found by its own resource anyway ([#60](https://github.com/asteroid-computing/aws-cdk-toolkit/issues/60), [#250](https://github.com/asteroid-computing/aws-cdk-toolkit/pull/250)).
+  Because upstream passes the value, such as an `Fn::Join`, to FilterLogEvents as the log group's name, and every read of it fails, while the log group it refers to is found by its own resource anyway, unless an ignored resource refers to it ([#60](https://github.com/asteroid-computing/aws-cdk-toolkit/issues/60), [#250](https://github.com/asteroid-computing/aws-cdk-toolkit/pull/250)).
+- **A function without a physical ID gives the log group `/aws/lambda/`.**
+  Because upstream's gives `/aws/lambda/undefined`, JavaScript's text for the missing value, and neither log group can exist, so neither has events to read ([#60](https://github.com/asteroid-computing/aws-cdk-toolkit/issues/60), [#250](https://github.com/asteroid-computing/aws-cdk-toolkit/pull/250)).
 - **CDK_TOOLKIT_I5033 gives its time as `15:04:05`, in local time, without colour.**
   Because that is how stack events give theirs, and upstream's form depends on the machine's locale, which Go's standard library doesn't read ([#60](https://github.com/asteroid-computing/aws-cdk-toolkit/issues/60), [#250](https://github.com/asteroid-computing/aws-cdk-toolkit/pull/250), [#50](https://github.com/asteroid-computing/aws-cdk-toolkit/issues/50)).

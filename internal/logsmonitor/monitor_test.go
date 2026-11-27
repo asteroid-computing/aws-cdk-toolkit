@@ -18,7 +18,9 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/cloudwatchlogs"
+	"github.com/aws/aws-sdk-go-v2/service/cloudwatchlogs/types"
 
 	"github.com/asteroid-computing/aws-cdk-toolkit/cloudassembly"
 	"github.com/asteroid-computing/aws-cdk-toolkit/internal/awsfake"
@@ -297,6 +299,95 @@ func TestMonitorStopReadsOnceMore(t *testing.T) {
 		synctest.Wait()
 		if got := len(f.CallsTo("FilterLogEvents")); got != calls || calls != 3 {
 			t.Errorf("FilterLogEvents called %d times by Stop and %d after, want 3 and none after", calls, got-calls)
+		}
+	})
+}
+
+// blockingLogs answers each FilterLogEvents call with one event, "read <n>" for the nth call, and holds the call numbered block until release is closed.
+type blockingLogs struct {
+	block   int
+	release chan struct{}
+
+	mu    sync.Mutex
+	calls int
+}
+
+func (l *blockingLogs) FilterLogEvents(ctx context.Context, in *cloudwatchlogs.FilterLogEventsInput, _ ...func(*cloudwatchlogs.Options)) (*cloudwatchlogs.FilterLogEventsOutput, error) {
+	l.mu.Lock()
+	l.calls++
+	n := l.calls
+	l.mu.Unlock()
+	if n == l.block {
+		<-l.release
+	}
+	return &cloudwatchlogs.FilterLogEventsOutput{Events: []types.FilteredLogEvent{{Message: aws.String(fmt.Sprint("read ", n)), Timestamp: aws.Int64(t102 + int64(n))}}}, nil
+}
+
+func (l *blockingLogs) callCount() int {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.calls
+}
+
+// stopDuringRead calls Stop while the read numbered block is held, checks that Stop waits for it, then releases it and returns Stop's error.
+func stopDuringRead(t *testing.T, m *Monitor, rec *toolkittest.Recorder, logs *blockingLogs) error {
+	t.Helper()
+	stopped := make(chan error)
+	go func() { stopped <- m.Stop(t.Context()) }()
+	synctest.Wait()
+	if slices.Contains(codes(rec), "I5034") {
+		t.Errorf("messages = %q before the read in flight finished, want Stop to wait for it", codes(rec))
+	}
+	close(logs.release)
+	return <-stopped
+}
+
+func TestMonitorStopWaitsForTick(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		logs := &blockingLogs{block: 2, release: make(chan struct{})}
+		m, rec := newMonitor()
+		m.Add(testEnv, logs, []string{"loggroup"})
+		if err := m.Start(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(PollingInterval)
+		synctest.Wait()
+		if err := stopDuringRead(t, m, rec, logs); err != nil {
+			t.Fatal(err)
+		}
+		if got, want := codes(rec), []string{"I5032", "I5033", "I5033", "I5033", "I5034"}; !slices.Equal(got, want) {
+			t.Errorf("messages = %q, want %q", got, want)
+		}
+		want := []string{"[loggroup] " + clock(t102+1) + " read 1", "[loggroup] " + clock(t102+2) + " read 2", "[loggroup] " + clock(t102+3) + " read 3"}
+		if got := lines(rec, iohost.ToolkitI5033.ID); !slices.Equal(got, want) {
+			t.Errorf("I5033 = %q, want the tick's events before the last read's, %q", got, want)
+		}
+	})
+}
+
+func TestMonitorStopDuringStart(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		logs := &blockingLogs{block: 1, release: make(chan struct{})}
+		m, rec := newMonitor()
+		m.Add(testEnv, logs, []string{"loggroup"})
+		started := make(chan error)
+		go func() { started <- m.Start(t.Context()) }()
+		synctest.Wait()
+		if err := stopDuringRead(t, m, rec, logs); err != nil {
+			t.Fatal(err)
+		}
+		if err := <-started; err != nil {
+			t.Fatal(err)
+		}
+		if got, want := codes(rec), []string{"I5032", "I5033", "I5033", "I5034"}; !slices.Equal(got, want) {
+			t.Errorf("messages = %q, want %q", got, want)
+		}
+		// A log group added once the monitor is stopped isn't read until it is started again.
+		m.Add(testEnv, logs, []string{"later"})
+		time.Sleep(10 * PollingInterval)
+		synctest.Wait()
+		if got := logs.callCount(); got != 2 {
+			t.Errorf("FilterLogEvents called %d times, want 2, Start's and Stop's, and none after", got)
 		}
 	})
 }
