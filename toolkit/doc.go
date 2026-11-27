@@ -66,7 +66,7 @@
 // [Toolkit.Diagnose] finds why stacks' deployments failed, from their state in CloudFormation, with the diagnosis a failed deployment's error carries as [cdkerr.Error.Diagnosis].
 // Upstream marks it unstable, and refuses it unless the toolkit enables the unstable feature diagnose; here it needs no opt-in, as unstable features need none, so its results and messages may still change (M.9-D2).
 // It works best on a source whose [AppSynthOptions] set Debug, which records the stack traces of the constructs that define the failed resources; the CDK CLI turns debug mode on for cdk diagnose, and the library leaves that to the caller.
-// Through the stack's lookup role, the diagnosis also looks into each failed ECS service and custom resource, and into CloudTrail for the failed calls of the stack's own roles and functions, as upstream's additional diagnostic context does, and so does the diagnosis of a failed deployment.
+// Through the stack's lookup role, or its deploy role when the lookup role can't be used, the diagnosis also looks into each failed ECS service and custom resource, and into CloudTrail for the failed calls of the stack's own roles and functions, as upstream's additional diagnostic context does; so does a failed deployment's diagnosis.
 //
 // It departs from upstream in these places:
 //

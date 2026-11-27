@@ -19,6 +19,7 @@ import (
 
 	"github.com/asteroid-computing/aws-cdk-toolkit/cdkerr"
 	"github.com/asteroid-computing/aws-cdk-toolkit/internal/awsfake"
+	"github.com/asteroid-computing/aws-cdk-toolkit/iohost"
 )
 
 // The tests that the diagnose and deploy actions give their diagnoses exploration access, through the stack's lookup role.
@@ -28,32 +29,41 @@ const (
 	loggerToken       = "arn:aws:lambda:eu-west-3:11111:function:logger"
 )
 
-// loggerResources is a custom resource whose function is logger, failing in the model when fail is set.
-func loggerResources(fail bool) map[string]any {
-	props := map[string]any{"ServiceToken": loggerToken}
-	if fail {
-		props["Fail"] = true
-	}
-	return map[string]any{"Logger": map[string]any{"Type": "Custom::Logger", "Properties": props}}
-}
+// failingLogger is a custom resource whose function is logger, which fails in the model.
+var failingLogger = map[string]any{"Logger": map[string]any{"Type": "Custom::Logger", "Properties": map[string]any{"ServiceToken": loggerToken, "Fail": true}}}
 
 // answerLoggerLogs answers FilterLogEvents with the function's denied call.
 func answerLoggerLogs(f *awsfake.Server) {
 	f.On("FilterLogEvents", `{"events": [{"message": "2026-06-19T18:25:11.112Z\treq-1\tERROR\tAccessDenied: not allowed"}]}`)
 }
 
-// wantLookupSigned checks that FilterLogEvents was called, signed with the lookup role's credentials.
-func wantLookupSigned(t *testing.T, f *awsfake.Server) {
+// wantLogsSigned checks that FilterLogEvents was called, signed with the lookup role's credentials when lookup is set, and with the base credentials otherwise.
+func wantLogsSigned(t *testing.T, f *awsfake.Server, lookup bool) {
 	t.Helper()
 	calls := f.CallsTo("FilterLogEvents")
 	if len(calls) == 0 {
 		t.Fatal("the function's logs weren't read")
 	}
 	for _, c := range calls {
-		if auth := c.Header.Get("Authorization"); !strings.Contains(auth, "Credential=ASIA") {
-			t.Errorf("FilterLogEvents was signed with %q, want the lookup role's credentials", auth)
+		if auth := c.Header.Get("Authorization"); strings.Contains(auth, "Credential=ASIA") != lookup {
+			t.Errorf("FilterLogEvents was signed with %q, want the lookup role's credentials: %v", auth, lookup)
 		}
 	}
+}
+
+// wantLoggerLogs checks that err is a deployment error whose diagnosis carries the function's logs.
+func wantLoggerLogs(t *testing.T, err error) {
+	t.Helper()
+	ce, ok := errors.AsType[*cdkerr.Error](err)
+	if !ok || ce.Diagnosis == nil || len(ce.Diagnosis.Problems) == 0 {
+		t.Fatalf("Deploy() = %v, want a diagnosed deployment error", err)
+	}
+	for _, c := range ce.Diagnosis.Problems[0].AdditionalContext {
+		if c.Source == "Custom Resource Lambda Logs" && slices.Contains(c.Messages, "ERROR AccessDenied: not allowed") {
+			return
+		}
+	}
+	t.Errorf("contexts = %+v, want the function's logs", ce.Diagnosis.Problems[0].AdditionalContext)
 }
 
 func TestDiagnoseExplores(t *testing.T) {
@@ -77,7 +87,7 @@ func TestDiagnoseExplores(t *testing.T) {
 	if len(texts) != 1 || !strings.Contains(texts[0], "Logs from /aws/lambda/logger:") || !strings.Contains(texts[0], "ERROR AccessDenied: not allowed") {
 		t.Errorf("diagnosis messages = %q, want the function's logs", texts)
 	}
-	wantLookupSigned(t, e.f)
+	wantLogsSigned(t, e.f, true)
 }
 
 // failLogger answers DescribeStackEvents with Logger's failure, as CloudFormation reports a resource that fails a change set's execution, which the model doesn't.
@@ -98,20 +108,25 @@ func TestDeployExplores(t *testing.T) {
 		e.f.RegisterRole("11111", exploreLookupRole)
 		answerLoggerLogs(e.f)
 		failLogger(e.f)
-		dir := writeAssembly(t, handStack{id: "Failing", resources: loggerResources(true), props: lookup})
+		dir := writeAssembly(t, handStack{id: "Failing", resources: failingLogger, props: lookup})
 		_, err := e.deploy(t, inDir(dir), DeployOptions{})
-		ce, ok := errors.AsType[*cdkerr.Error](err)
-		if !ok || ce.Diagnosis == nil || len(ce.Diagnosis.Problems) == 0 {
-			t.Fatalf("Deploy() = %v, want a diagnosed deployment error", err)
+		wantLoggerLogs(t, err)
+		wantLogsSigned(t, e.f, true)
+	})
+	t.Run("without a usable lookup role, the investigations read with the stack's own access, after a warning", func(t *testing.T) {
+		// The lookup role needs a bootstrap stack newer than the environment's, version 23.
+		e := newDeployEnv(t)
+		e.f.RegisterRole("11111", exploreLookupRole)
+		answerLoggerLogs(e.f)
+		failLogger(e.f)
+		tooNew := map[string]any{"lookupRole": map[string]any{"arn": exploreLookupRole, "requiresBootstrapStackVersion": 99, "bootstrapStackVersionSsmParameter": "/cdk-bootstrap/hnb659fds/version"}}
+		dir := writeAssembly(t, handStack{id: "Failing", resources: failingLogger, props: tooNew})
+		_, err := e.deploy(t, inDir(dir), DeployOptions{})
+		wantLoggerLogs(t, err)
+		wantLogsSigned(t, e.f, false)
+		if !slices.ContainsFunc(e.rec.Messages(), func(m iohost.Message) bool { return m.Level == iohost.LevelWarn && strings.Contains(m.Text, "99") }) {
+			t.Errorf("messages = %+v, want a warning that the lookup role can't be used", e.rec.Messages())
 		}
-		var found bool
-		for _, c := range ce.Diagnosis.Problems[0].AdditionalContext {
-			found = found || c.Source == "Custom Resource Lambda Logs" && slices.Contains(c.Messages, "ERROR AccessDenied: not allowed")
-		}
-		if !found {
-			t.Errorf("contexts = %+v, want the function's logs", ce.Diagnosis.Problems[0].AdditionalContext)
-		}
-		wantLookupSigned(t, e.f)
 	})
 	t.Run("a deployment that succeeds doesn't reach the lookup role", func(t *testing.T) {
 		e := newDeployEnv(t)
