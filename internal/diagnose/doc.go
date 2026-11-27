@@ -15,7 +15,19 @@
 // A [Describer] waits for a change set to settle and describes it, with IncludePropertyValues and every page of its changes; when CloudFormation says it left data out of that description, or the description would hide a difference between the templates the change set goes from and to, which the describer requires, it describes the change set again without property values and puts back what was dropped.
 // The describer and the diagnoser use each other, which is why they share this package: the describer asks the diagnoser whether a change set can be executed, and the diagnoser describes nested change sets, without property values, since it needs only which resources change.
 //
-// The CloudTrail sweep and the resource investigations are G.12's, and the diagnose action and its messages M.9's (G.9-D3).
+// Given exploration access, [Options.Exploration], a diagnoser looks into each failed resource, as upstream's resource investigations do: why a failed ECS service's newest stopped task stopped, and its containers' recent logs, and a failed custom resource's Lambda function logs.
+// What they find is added to the problem's context, after its hooks' and before its warnings; a failed investigation is a debug message, and finds nothing.
+// The investigations depart from upstream's where upstream's can report the wrong thing or miss it:
+//
+//   - an ECS service's stopped tasks are only its own, those in the group "service:<name>", newest first and at most 3, where upstream takes the first 3 listed, which its fallback to the cluster-wide listing can fill with other services' tasks;
+//   - an ECS service's container logs are read from 30 minutes before the failure to 2 minutes after it, where upstream reads them from 30 minutes ago to now;
+//   - logs are read up to 10 pages, where upstream reads one, so that an empty first page doesn't hide the logs and the last 50 lines kept are the latest read.
+//
+// Past 10 pages, the lines kept are the last of those read, not the latest logged.
+// A custom resource's function logs are read, as upstream's are, from 2 minutes before the failure to 15 minutes after it, or from 30 minutes ago to now when the failure has no time.
+// So a handler that never responds, which CloudFormation fails up to an hour after it ran, has no logs found, and, with rollback, the lines of CloudFormation's Delete call to the same function follow those of the failure.
+//
+// The CloudTrail sweep isn't ported, and the diagnose action and its messages are package toolkit's.
 //
 // Upstream's defects fixed (G.9-D4):
 //

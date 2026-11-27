@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/cloudformation"
@@ -53,11 +54,17 @@ type Options struct {
 	// FetchHookFailureDetails fetches, with GetHookResult, the details of the hooks that failed resources, and adds them to the problems.
 	// Deploy leaves it off, because the activity stream already shows them; the diagnose action turns it on.
 	FetchHookFailureDetails bool
+
+	// Exploration returns the configuration for the investigations' read-only calls, typically through the stack's lookup role, since the deploy role may not be allowed them: upstream's additionalExplorationSdkProvider.
+	// Nil runs no investigations.
+	// It is called at most once, when there is a first problem to investigate, and the diagnosers of nested change sets share what it returns; a failure is a debug message, and the investigations are skipped.
+	Exploration func(context.Context) (aws.Config, error)
 }
 
 // Diagnoser diagnoses a stack's failures: upstream's CloudFormationStackDiagnoser.
 type Diagnoser struct {
-	opts Options
+	opts     Options
+	explorer *explorer
 
 	// parents are the logical IDs of the nested stacks of the stack being diagnosed, outermost first, when it is a nested stack.
 	parents []string
@@ -68,7 +75,7 @@ func New(opts Options) *Diagnoser {
 	if opts.Tracer == nil {
 		opts.Tracer = NoSourceTrace
 	}
-	return &Diagnoser{opts: opts}
+	return &Diagnoser{opts: opts, explorer: &explorer{exploration: opts.Exploration, io: opts.IO}}
 }
 
 // ChangeSetOptions configure [Diagnoser.ChangeSet].
@@ -83,7 +90,8 @@ type ErrorsOptions struct {
 	// AllowFallback reads the stack's events, back to its most recent deployment attempt, when there are no errors, in case the errors were collected before the failure's events arrived.
 	AllowFallback bool
 
-	// RollbackEnabled says whether the deployment rolls back on failure, which G.12's investigations read: upstream's rollbackEnabled.
+	// RollbackEnabled says whether the deployment rolls back on failure, which deletes what the investigations would read: upstream's rollbackEnabled.
+	// The diagnoses of change sets, which have no such setting, take it as enabled, upstream's default.
 	RollbackEnabled bool
 }
 
@@ -97,6 +105,9 @@ type resourceError struct {
 	Message               string
 	ErrorCode             string
 	HookFailures          []stackevents.HookFailure
+
+	// Timestamp is when the failure was reported, which bounds the investigations' log reads; it is the zero time for the failures of change sets.
+	Timestamp time.Time
 
 	// Warnings are notes about the failure, such as that more detail exists but couldn't be fetched.
 	Warnings []string
@@ -176,9 +187,10 @@ func (d *Diagnoser) fromErrors(ctx context.Context, errs []stackevents.ResourceE
 			Message:               e.Message,
 			ErrorCode:             e.ErrorCode,
 			HookFailures:          e.HookFailures,
+			Timestamp:             e.Timestamp,
 		}
 	}
-	problems, err := d.trace(ctx, input)
+	problems, err := d.trace(ctx, input, opts.RollbackEnabled)
 	if err != nil {
 		return Diagnosis{}, err
 	}
@@ -247,7 +259,7 @@ func (d *Diagnoser) changeSetProblems(ctx context.Context, cs ChangeSet) (Diagno
 		return d.nestedChangeSet(ctx, cs)
 	}
 	if errs, ok := d.failedAutoImport(cs); ok {
-		problems, err := d.trace(ctx, errs)
+		problems, err := d.trace(ctx, errs, true)
 		if err != nil {
 			return Diagnosis{}, err
 		}
@@ -273,7 +285,7 @@ func (d *Diagnoser) fromChangeSetEvents(ctx context.Context, cs ChangeSet, sourc
 				StackARN:              cs.StackID,
 			}
 		}
-		problems, err := d.trace(ctx, errs)
+		problems, err := d.trace(ctx, errs, true)
 		if err != nil {
 			return Diagnosis{}, err
 		}
@@ -298,7 +310,7 @@ func (d *Diagnoser) fromChangeSetEvents(ctx context.Context, cs ChangeSet, sourc
 		warnings = []string{fmt.Sprintf("Could not fetch extra hook failure detail for change set %s (%s). Run again with -v to see the full error.", cs.Name, errorMessage(err))}
 	}
 	if len(hookErrors) > 0 {
-		problems, err := d.trace(ctx, hookErrors)
+		problems, err := d.trace(ctx, hookErrors, true)
 		if err != nil {
 			return Diagnosis{}, err
 		}
@@ -402,7 +414,7 @@ func (d *Diagnoser) nonSpecific(ctx context.Context, cs ChangeSet, source cdkerr
 		PhysicalID:            cs.StackID,
 		ResourceType:          stackType,
 		Warnings:              warnings,
-	}})
+	}}, true)
 	if err != nil {
 		return Diagnosis{}, err
 	}
@@ -426,15 +438,20 @@ func (d *Diagnoser) nestedChangeSet(ctx context.Context, cs ChangeSet) (Diagnosi
 		if err != nil {
 			return Diagnosis{}, err
 		}
-		child := &Diagnoser{opts: d.opts, parents: append(slices.Clone(d.parents), aws.ToString(rc.LogicalResourceId))}
+		child := &Diagnoser{opts: d.opts, explorer: d.explorer, parents: append(slices.Clone(d.parents), aws.ToString(rc.LogicalResourceId))}
 		return child.changeSet(ctx, ChangeSetFromDescription(nested), ChangeSetOptions{})
 	}
 	// That's odd: report the reason.
 	return d.nonSpecific(ctx, cs, cdkerr.ProblemSource{Kind: cdkerr.ProblemSourceChangeSet, ChangeSetName: cs.Name, ChangeSetStatus: string(cs.Status), StatusReason: cs.StatusReason}, nil)
 }
 
-// trace traces errors to the constructs that define them, and adds their context: upstream's enhanceErrors.
-func (d *Diagnoser) trace(ctx context.Context, errs []resourceError) ([]cdkerr.ResourceProblem, error) {
+// trace traces errors to the constructs that define them, and adds their context, in upstream's order: the failed hooks' details, the investigations', then the warnings: upstream's enhanceErrors.
+// The errors are investigated at once; rollbackEnabled says whether the operation rolled back.
+func (d *Diagnoser) trace(ctx context.Context, errs []resourceError, rollbackEnabled bool) ([]cdkerr.ResourceProblem, error) {
+	investigated, err := d.investigateAll(ctx, errs, rollbackEnabled)
+	if err != nil {
+		return nil, err
+	}
 	problems := make([]cdkerr.ResourceProblem, len(errs))
 	for i, e := range errs {
 		// Each problem has a list of parents of its own, so that nothing shares it (G.9-D4).
@@ -453,6 +470,7 @@ func (d *Diagnoser) trace(ctx context.Context, errs []resourceError) ([]cdkerr.R
 		if err != nil {
 			return nil, err
 		}
+		extra = append(extra, investigated[i]...)
 		if len(e.Warnings) > 0 {
 			extra = append(extra, cdkerr.DiagnosticContext{Source: "Warnings", Messages: e.Warnings})
 		}
