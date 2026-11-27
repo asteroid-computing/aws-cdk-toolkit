@@ -155,20 +155,20 @@ var ToolkitI5031 = Code[any]{ID: "CDK_TOOLKIT_I5031", Level: LevelInfo, Descript
 // ToolkitI5032 is CDK_TOOLKIT_I5032: Start monitoring log groups
 //
 // It is sent at debug level.
-// Its payload is upstream's CloudWatchLogMonitorControlEvent, which is not ported yet, so Data is untyped.
-var ToolkitI5032 = Code[any]{ID: "CDK_TOOLKIT_I5032", Level: LevelDebug, Description: "Start monitoring log groups"}
+// Its payload is [CloudWatchLogMonitorControlEvent].
+var ToolkitI5032 = Code[CloudWatchLogMonitorControlEvent]{ID: "CDK_TOOLKIT_I5032", Level: LevelDebug, Description: "Start monitoring log groups"}
 
 // ToolkitI5033 is CDK_TOOLKIT_I5033: A log event received from Cloud Watch
 //
 // It is sent at info level.
-// Its payload is upstream's CloudWatchLogEvent, which is not ported yet, so Data is untyped.
-var ToolkitI5033 = Code[any]{ID: "CDK_TOOLKIT_I5033", Level: LevelInfo, Description: "A log event received from Cloud Watch"}
+// Its payload is [CloudWatchLogEvent].
+var ToolkitI5033 = Code[CloudWatchLogEvent]{ID: "CDK_TOOLKIT_I5033", Level: LevelInfo, Description: "A log event received from Cloud Watch"}
 
 // ToolkitI5034 is CDK_TOOLKIT_I5034: Stop monitoring log groups
 //
 // It is sent at debug level.
-// Its payload is upstream's CloudWatchLogMonitorControlEvent, which is not ported yet, so Data is untyped.
-var ToolkitI5034 = Code[any]{ID: "CDK_TOOLKIT_I5034", Level: LevelDebug, Description: "Stop monitoring log groups"}
+// Its payload is [CloudWatchLogMonitorControlEvent].
+var ToolkitI5034 = Code[CloudWatchLogMonitorControlEvent]{ID: "CDK_TOOLKIT_I5034", Level: LevelDebug, Description: "Stop monitoring log groups"}
 
 // ToolkitE5035 is CDK_TOOLKIT_E5035: A log monitoring error
 //

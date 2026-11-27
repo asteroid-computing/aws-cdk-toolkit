@@ -5,7 +5,7 @@
 //
 // Run it from the repository root, with credentials for the account to deploy to:
 //
-//	go run ./internal/tools/deploycheck [-profile name] [-region name] [-no-rollback] [-force] [-orphan ids] [-concurrency n] [-outputs-file path] [-method name] [-change-set name] [-v] <command> <assembly dir> [stack] [change set]
+//	go run ./internal/tools/deploycheck [-profile name] [-region name] [-no-rollback] [-force] [-orphan ids] [-concurrency n] [-outputs-file path] [-method name] [-change-set name] [-since ms] [-for duration] [-v] <command> <assembly dir> [stack] [change set]
 //
 // The commands are:
 //
@@ -27,7 +27,8 @@
 //   - validate-app: validate every stack of the assembly online with Toolkit.Validate, which takes no stack, and print what came of it as JSON, {"conclusion": ..., "reports": [{"plugin": ..., "violations": [{"rule": ..., "description": ..., "logicalId": ...}]}], "codes": [codes], "error": ...}, exiting with status 1 when the action failed, but not when the report concludes in failure (M.10-D9);
 //   - orphan-app: orphan the resources under the construct path given in place of the stack with Toolkit.Orphan, and print what came of it as JSON, {"stack": ..., "resources": [logical IDs], "mapping": {logical ID: {identifier: value}}, "codes": [codes], "error": ...}, exiting with status 1 when the action failed (M.5-D10);
 //   - bucket: print whether the S3 bucket named in place of the assembly directory exists, from HeadBucket, as JSON, {"exists": true} or false (M.5-D10);
-//   - delete-bucket: delete the empty S3 bucket named in place of the assembly directory (M.5-D10).
+//   - delete-bucket: delete the empty S3 bucket named in place of the assembly directory (M.5-D10);
+//   - logs: find the log groups of the deployed stack with the log monitor's AddStack, tail them from -since, in milliseconds since the epoch, for -for, and print what came of it as JSON, {"groups": [names], "lines": [I5033 texts], "codes": [codes]}, the log groups the monitor started with and the log lines it sent.
 //
 // For the commands that take a stack, its template must be small enough to send inline, since they publish nothing; deploy-app publishes the assets, as Toolkit.Deploy does (K.7).
 package main
@@ -41,6 +42,7 @@ import (
 	"os"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/cloudformation"
@@ -51,17 +53,19 @@ import (
 	"github.com/asteroid-computing/aws-cdk-toolkit/cdkerr"
 	"github.com/asteroid-computing/aws-cdk-toolkit/cloudassembly"
 	"github.com/asteroid-computing/aws-cdk-toolkit/internal/awsauth"
+	"github.com/asteroid-computing/aws-cdk-toolkit/internal/bootstrap"
 	"github.com/asteroid-computing/aws-cdk-toolkit/internal/cfnstack"
 	"github.com/asteroid-computing/aws-cdk-toolkit/internal/cfntemplate"
 	"github.com/asteroid-computing/aws-cdk-toolkit/internal/deploy"
 	"github.com/asteroid-computing/aws-cdk-toolkit/internal/diagnose"
 	"github.com/asteroid-computing/aws-cdk-toolkit/internal/iohelper"
+	"github.com/asteroid-computing/aws-cdk-toolkit/internal/logsmonitor"
 	"github.com/asteroid-computing/aws-cdk-toolkit/iohost"
 	"github.com/asteroid-computing/aws-cdk-toolkit/iohost/console"
 	"github.com/asteroid-computing/aws-cdk-toolkit/toolkit"
 )
 
-const usage = "usage: deploycheck [-profile name] [-region name] [-no-rollback] [-force] [-orphan ids] [-concurrency n] [-outputs-file path] [-method name] [-change-set name] [-v] <prepare|execute|direct|rollback|skip|delete-change-set|status|destroy|destroy-app|deploy-app|rollback-app|toolkit-stack|drift-app|drift-tamper|validate-app|orphan-app|bucket|delete-bucket> <assembly dir> [stack] [change set]"
+const usage = "usage: deploycheck [-profile name] [-region name] [-no-rollback] [-force] [-orphan ids] [-concurrency n] [-outputs-file path] [-method name] [-change-set name] [-since ms] [-for duration] [-v] <prepare|execute|direct|rollback|skip|delete-change-set|status|destroy|destroy-app|deploy-app|rollback-app|toolkit-stack|drift-app|drift-tamper|validate-app|orphan-app|bucket|delete-bucket|logs> <assembly dir> [stack] [change set]"
 
 func main() {
 	profile := flag.String("profile", "", "AWS profile to use")
@@ -73,9 +77,18 @@ func main() {
 	outputsFile := flag.String("outputs-file", "", "deploy-app: the file to write the stacks' outputs to")
 	method := flag.String("method", "change-set", "deploy-app: change-set, direct or execute-change-set")
 	changeSet := flag.String("change-set", "", "deploy-app: the name of the change set to create or execute")
+	since := flag.Int64("since", 0, "logs: when to read the log groups from, in milliseconds since the epoch; 0 means now")
+	tail := flag.Duration("for", 30*time.Second, "logs: how long to tail the log groups")
 	verbose := flag.Bool("v", false, "show debug messages")
 	flag.Parse()
 	args := flag.Args()
+	if len(args) == 3 && args[0] == "logs" {
+		if err := logs(context.Background(), args[1], args[2], *profile, *region, *since, *tail, *verbose); err != nil {
+			fmt.Fprintln(os.Stderr, "deploycheck:", err)
+			os.Exit(1)
+		}
+		return
+	}
 	var orphans []string
 	if *orphan != "" {
 		orphans = strings.Split(*orphan, ",")
@@ -578,6 +591,79 @@ func orphanApp(ctx context.Context, dir, path, profile, region string, verbose b
 		}
 	}
 	return printJSON(out, err)
+}
+
+// logs finds the log groups of the deployed stack name, of the assembly in dir, adds them to a log monitor that reads from since, tails them for tail, and prints the log groups and the log lines.
+func logs(ctx context.Context, dir, name, profile, region string, since int64, tail time.Duration, verbose bool) error {
+	c := console.Default()
+	c.Stdout = os.Stderr
+	if verbose {
+		c.Level = iohost.LevelDebug
+	}
+	host := &logsHost{Host: c}
+	io := iohelper.New(host, iohost.ActionDeploy)
+	a, err := cloudassembly.Load(dir, cloudassembly.LoadOptions{})
+	if err != nil {
+		return err
+	}
+	var stack *cloudassembly.Stack
+	for _, s := range a.Stacks() {
+		if s.StackName == name {
+			stack = s
+		}
+	}
+	if stack == nil {
+		return fmt.Errorf("no stack %s in %s", name, dir)
+	}
+	p, err := awsauth.NewProvider(ctx, io, awsauth.Options{Profile: profile, Region: region})
+	if err != nil {
+		return err
+	}
+	start := time.Now()
+	if since != 0 {
+		start = time.UnixMilli(since)
+	}
+	m := logsmonitor.New(io, start)
+	if err := m.AddStack(ctx, awsauth.NewAccess(p, io, bootstrap.NewRegistry("CDKToolkit", io)), stack); err != nil {
+		return err
+	}
+	if err := m.Start(ctx); err != nil {
+		return err
+	}
+	time.Sleep(tail)
+	err = m.Stop(ctx)
+	host.mu.Lock()
+	defer host.mu.Unlock()
+	return printJSON(struct {
+		Groups []string `json:"groups"`
+		Lines  []string `json:"lines"`
+		Codes  []string `json:"codes"`
+	}{host.groups, host.lines, host.codes}, err)
+}
+
+// logsHost records the codes of the messages it passes on, the log groups of CDK_TOOLKIT_I5032, and the texts of CDK_TOOLKIT_I5033.
+type logsHost struct {
+	iohost.Host
+
+	mu     sync.Mutex
+	groups []string
+	lines  []string
+	codes  []string
+}
+
+func (h *logsHost) Notify(ctx context.Context, msg iohost.Message) error {
+	h.mu.Lock()
+	if msg.Code != "" {
+		h.codes = append(h.codes, msg.Code)
+	}
+	if e, ok := iohost.ToolkitI5032.Data(msg); ok {
+		h.groups = e.LogGroupNames
+	}
+	if _, ok := iohost.ToolkitI5033.Data(msg); ok {
+		h.lines = append(h.lines, msg.Text)
+	}
+	h.mu.Unlock()
+	return h.Host.Notify(ctx, msg)
 }
 
 // bucket prints whether the S3 bucket name exists in the default environment, or, when remove is set, deletes it, empty (M.5-D10).
