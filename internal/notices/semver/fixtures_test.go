@@ -836,7 +836,7 @@ func TestRangeParse(t *testing.T) {
 }
 
 // The tests below port the satisfies and Range checks of node-semver 7.8.6's test/integration/comparator-normalization.js, long-identifiers.js and whitespace.js, in both of the modes this package has.
-// Left out are their loose rows, U+FEFF, the checks of functions this package doesn't port (valid, minVersion, minSatisfying, maxSatisfying, error messages and a range's raw text), and whitespace.js's inputs of 500,000 characters, which time the regular expressions rather than test what they match.
+// Left out are their loose rows, U+FEFF, the checks of functions this package doesn't port (valid, minVersion, minSatisfying, maxSatisfying, error messages and a range's raw text).
 
 // checkRange checks rng as node-semver's integration tests do: its canonical form is want, and of versions it allows exactly those in matching.
 func checkRange(t *testing.T, rng string, includePrerelease bool, want string, versions, matching []string) {
@@ -952,14 +952,44 @@ func TestInvalidVersionLimits(t *testing.T) {
 	}
 }
 
-// whitespace.js, without its inputs of 500,000 characters.
+// whitespace.js.
+// Its inputs of 500,000 characters are what a scan that takes time in proportion to its input handles at once, and a regular expression that backtracks or rescans takes minutes on, which the test run's time limit would stop.
+// Where it checks minVersion, minSatisfying and maxSatisfying, which this package doesn't port, the checks of satisfies stand for them.
 func TestWhitespace(t *testing.T) {
-	// From "range with whitespace".
-	checkInvalid(t, "> invalid", false, []string{"1.2.3"})
-	// From "semver version": 125 spaces either side of a version keep it within the length limit.
-	ws := strings.Repeat(" ", 125)
+	t.Parallel()
+	const (
+		wsMedium = 125
+		large    = 500000
+	)
+	wsLarge := strings.Repeat(" ", large)
+	zeroLarge := strings.Repeat("0", large)
+	versionPrefixLarge := strings.Repeat("v", large)
+	versions := []string{"1.2.3"}
+
+	// "range with whitespace".
+	checkRange(t, "1.2.3 "+wsLarge+" <1.3.0", false, "1.2.3 <1.3.0", versions, versions)
+	checkInvalid(t, "> invalid", false, versions)
+
+	// "range with 0".
+	checkInvalid(t, "1.2.3 "+zeroLarge+" <1.3.0", false, versions)
+
+	// "range with repeated version prefix".
+	checkInvalid(t, versionPrefixLarge, false, versions)
+	checkRange(t, ">= "+versionPrefixLarge+"1", false, ">=1.0.0", versions, versions)
+
+	// "semver version": 125 spaces either side of a version keep it within the length limit.
+	ws := strings.Repeat(" ", wsMedium)
 	if !Satisfies(ws+"1.2.3"+ws, "1.2.3", false) {
 		t.Errorf("Satisfies(%q, %q, false) = false, want true", ws+"1.2.3"+ws, "1.2.3")
+	}
+	if _, ok := parseVersion(wsLarge + "1.2.3" + wsLarge); ok {
+		t.Error("parseVersion of a version with 500,000 spaces either side succeeded, want a failure")
+	}
+
+	// "comparator".
+	c, ok := parseComparator(wsLarge + "<" + wsLarge + "1.2.3" + wsLarge)
+	if got, want := comparatorString(c), "<1.2.3"; !ok || got != want {
+		t.Errorf("parseComparator of a comparator with 500,000 spaces around it = %q, %v; want %q", got, ok, want)
 	}
 }
 
