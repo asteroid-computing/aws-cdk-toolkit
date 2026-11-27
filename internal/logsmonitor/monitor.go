@@ -26,6 +26,9 @@ import (
 // PollingInterval is how long a [Monitor] waits after reading its log groups before it reads them again.
 const PollingInterval = 2 * time.Second
 
+// lastReadLimit is how long [Monitor.Stop]'s last read of a log group may take.
+const lastReadLimit = 30 * time.Second
+
 // pageLimit is the most events a [Monitor] reads from a log group at once.
 const pageLimit = 100
 
@@ -124,7 +127,7 @@ func (m *Monitor) Start(ctx context.Context) error {
 	m.mu.Unlock()
 	err := m.io.Notify(ctx, iohost.ToolkitI5032.Msg("Start monitoring log groups", ev))
 	if err == nil {
-		err = m.read(ctx)
+		err = m.read(ctx, 0)
 	}
 	if err != nil {
 		m.mu.Lock()
@@ -152,7 +155,7 @@ func (m *Monitor) run(ctx context.Context, stop, done chan struct{}) {
 			return
 		case <-t.C:
 		}
-		if err := m.read(ctx); err != nil && m.hostErr == nil {
+		if err := m.read(ctx, 0); err != nil && m.hostErr == nil {
 			m.hostErr = err
 		}
 	}
@@ -162,6 +165,7 @@ func (m *Monitor) run(ctx context.Context, stop, done chan struct{}) {
 // Log groups added from then on are read from the time Stop returns.
 //
 // The last read runs under [context.WithoutCancel], so that the events logged since the previous read are sent even when ctx is cancelled.
+// It gives up on a log group not read within 30 seconds, whose failure is then sent as CDK_TOOLKIT_E5035, so that a stalled connection can't hold Stop.
 // A monitor that isn't running isn't read, but still sends CDK_TOOLKIT_I5034 and forgets its log groups.
 // Stop returns an error only when the host does.
 func (m *Monitor) Stop(ctx context.Context) error {
@@ -175,7 +179,7 @@ func (m *Monitor) Stop(ctx context.Context) error {
 		close(stop)
 		<-done
 		err, m.hostErr = m.hostErr, nil
-		if rerr := m.read(ctx); rerr != nil && err == nil {
+		if rerr := m.read(ctx, lastReadLimit); rerr != nil && err == nil {
 			err = rerr
 		}
 	}
@@ -211,8 +215,15 @@ type result struct {
 }
 
 // read reads every log group at once, and sends their events, and their failures, in the order the log groups were added: upstream's tick.
+// When limit isn't zero, a log group not read within limit fails, while its events are still sent with ctx.
 // It returns an error only when the host does.
-func (m *Monitor) read(ctx context.Context) error {
+func (m *Monitor) read(ctx context.Context, limit time.Duration) error {
+	readCtx := ctx
+	if limit > 0 {
+		var cancel context.CancelFunc
+		readCtx, cancel = context.WithTimeout(ctx, limit)
+		defer cancel()
+	}
 	m.mu.Lock()
 	var results []*result
 	var reads []func()
@@ -221,7 +232,7 @@ func (m *Monitor) read(ctx context.Context) error {
 			r := &result{group: g}
 			results = append(results, r)
 			logs, name, start := e.logs, g.name, g.start
-			reads = append(reads, func() { r.events, r.next, r.err = readGroup(ctx, logs, name, start) })
+			reads = append(reads, func() { r.events, r.next, r.err = readGroup(readCtx, logs, name, start) })
 		}
 	}
 	m.mu.Unlock()

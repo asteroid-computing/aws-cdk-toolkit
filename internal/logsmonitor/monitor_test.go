@@ -303,7 +303,7 @@ func TestMonitorStopReadsOnceMore(t *testing.T) {
 	})
 }
 
-// blockingLogs answers each FilterLogEvents call with one event, "read <n>" for the nth call, and holds the call numbered block until release is closed.
+// blockingLogs answers each FilterLogEvents call with one event, "read <n>" for the nth call, and holds the call numbered block until release is closed, or fails it with the context's error once the context is done.
 type blockingLogs struct {
 	block   int
 	release chan struct{}
@@ -318,7 +318,11 @@ func (l *blockingLogs) FilterLogEvents(ctx context.Context, in *cloudwatchlogs.F
 	n := l.calls
 	l.mu.Unlock()
 	if n == l.block {
-		<-l.release
+		select {
+		case <-l.release:
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
 	}
 	return &cloudwatchlogs.FilterLogEventsOutput{Events: []types.FilteredLogEvent{{Message: aws.String(fmt.Sprint("read ", n)), Timestamp: aws.Int64(t102 + int64(n))}}}, nil
 }
@@ -388,6 +392,34 @@ func TestMonitorStopDuringStart(t *testing.T) {
 		synctest.Wait()
 		if got := logs.callCount(); got != 2 {
 			t.Errorf("FilterLogEvents called %d times, want 2, Start's and Stop's, and none after", got)
+		}
+	})
+}
+
+func TestMonitorStopGivesUpOnLastRead(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		// The second read, Stop's, never answers.
+		logs := &blockingLogs{block: 2, release: make(chan struct{})}
+		m, rec := newMonitor()
+		m.Add(testEnv, logs, []string{"loggroup"})
+		ctx, cancel := context.WithCancel(t.Context())
+		if err := m.Start(ctx); err != nil {
+			t.Fatal(err)
+		}
+		cancel()
+		synctest.Wait()
+		began := time.Now()
+		if err := m.Stop(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if got := time.Since(began); got != lastReadLimit {
+			t.Errorf("Stop took %v, want %v", got, lastReadLimit)
+		}
+		if got, want := codes(rec), []string{"I5032", "I5033", "E5035", "I5034"}; !slices.Equal(got, want) {
+			t.Errorf("messages = %q, want %q", got, want)
+		}
+		if got, want := lines(rec, iohost.ToolkitE5035.ID), []string{"Error occurred while monitoring logs: " + context.DeadlineExceeded.Error()}; !slices.Equal(got, want) {
+			t.Errorf("E5035 = %q, want %q", got, want)
 		}
 	})
 }
