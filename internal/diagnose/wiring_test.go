@@ -152,7 +152,7 @@ func TestCloudTrailWiring(t *testing.T) {
 		}
 	})
 	t.Run("adds each finding to its resource's problem by stack and logical ID, and the rest, with the notes, to the first", func(t *testing.T) {
-		// Both problems are a function named Fn, in two stacks; StackA's role isn't a problem.
+		// Both problems are a function named Fn, in two stacks; StackA's role isn't a problem, so its finding follows the first problem's own.
 		const stackA, stackB = "arn:aws:cloudformation:us-east-1:123456789012:stack/StackA/a", "arn:aws:cloudformation:us-east-1:123456789012:stack/StackB/b"
 		e := newEnv(t)
 		e.f.Handle("ListStackResources", func(awsfake.Call) awsfake.Response {
@@ -161,7 +161,7 @@ func TestCloudTrailWiring(t *testing.T) {
 		event := func(eventTime, eventName, callerARN string) map[string]any {
 			return map[string]any{"CloudTrailEvent": map[string]any{"eventTime": eventTime, "eventSource": "s3.amazonaws.com", "eventName": eventName, "errorCode": "AccessDenied", "userIdentity": map[string]any{"arn": callerARN}}}
 		}
-		sweep := []any{event("2026-06-19T11:59:00Z", "PutObject", "arn:aws:sts::123456789012:assumed-role/some-role/StackB-Fn-xyz789"), event("2026-06-19T11:58:00Z", "GetObject", "arn:aws:sts::123456789012:assumed-role/StackA-Role-abc123/session")}
+		sweep := []any{event("2026-06-19T11:59:00Z", "PutObject", "arn:aws:sts::123456789012:assumed-role/some-role/StackB-Fn-xyz789"), event("2026-06-19T11:58:00Z", "GetObject", "arn:aws:sts::123456789012:assumed-role/StackA-Role-abc123/session"), event("2026-06-19T11:59:30Z", "ListBuckets", "arn:aws:sts::123456789012:assumed-role/some-role/StackA-Fn-abc123")}
 		for _, ev := range sweep {
 			b, err := json.Marshal(ev.(map[string]any)["CloudTrailEvent"])
 			if err != nil {
@@ -186,6 +186,7 @@ func TestCloudTrailWiring(t *testing.T) {
 		}
 		principals := []stackevents.OperationPrincipal{
 			{StackARN: stackA, LogicalID: "Role", ResourceType: "AWS::IAM::Role", PhysicalID: "StackA-Role-abc123"},
+			{StackARN: stackA, LogicalID: "Fn", ResourceType: "AWS::Lambda::Function", PhysicalID: "StackA-Fn-abc123"},
 			{StackARN: stackB, LogicalID: "Fn", ResourceType: "AWS::Lambda::Function", PhysicalID: "StackB-Fn-xyz789"},
 		}
 		p := wantProblem(t, e.diagnoser(e.exploring).FromErrors(t.Context(), errs, updateFailed, diagnose.ErrorsOptions{Principals: principals}), cdkerr.ProblemSourceDeployment)
@@ -198,7 +199,7 @@ func TestCloudTrailWiring(t *testing.T) {
 			got = append(got, cs)
 		}
 		want := [][]string{
-			{"CloudTrail Errors: Role (AWS::IAM::Role): AccessDenied on s3.amazonaws.com:GetObject", "CloudTrail: CloudTrail delivery can lag up to 15 minutes behind the failure; re-run `cdk diagnose` in a few minutes to check for additional control-plane errors (e.g. AccessDenied)."},
+			{"CloudTrail Errors: AccessDenied on s3.amazonaws.com:ListBuckets", "CloudTrail Errors: Role (AWS::IAM::Role): AccessDenied on s3.amazonaws.com:GetObject", "CloudTrail: CloudTrail delivery can lag up to 15 minutes behind the failure; re-run `cdk diagnose` in a few minutes to check for additional control-plane errors (e.g. AccessDenied)."},
 			{"CloudTrail Errors: AccessDenied on s3.amazonaws.com:PutObject"},
 		}
 		if !slices.EqualFunc(got, want, slices.Equal) {

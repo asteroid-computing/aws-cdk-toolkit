@@ -518,6 +518,22 @@ func TestCloudTrailSweep(t *testing.T) {
 			t.Errorf("LookupEvents called %d times, want the sweep and the probe", got)
 		}
 	})
+	t.Run("ends with the context's error when it is cancelled during the delivery probe", func(t *testing.T) {
+		f, x, rec := newTrail(t)
+		ctx, cancel := context.WithCancel(t.Context())
+		f.Handle("LookupEvents", func(c awsfake.Call) awsfake.Response {
+			if params(t, c)["MaxResults"] == float64(1) {
+				cancel()
+			}
+			return lookupResponse("")
+		})
+		if inv, err := x.cloudTrail(ctx, []resourceError{trailError(time.Now().Add(-3 * time.Minute))}, nil); inv != nil || !errors.Is(err, context.Canceled) {
+			t.Errorf("cloudTrail = %+v, %v, want the context's error", inv, err)
+		}
+		if got := debugs(rec); len(got) != 0 {
+			t.Errorf("debug messages = %q, want none for a cancellation", got)
+		}
+	})
 	t.Run("keeps the delivery-latency hint when the delivery probe fails", func(t *testing.T) {
 		f, x, rec := newTrail(t)
 		lookups(t, f, lookupResponse(""), awsfake.Response{Status: http.StatusBadRequest, Body: `{"__type":"ThrottlingException","message":"rate exceeded"}`})
