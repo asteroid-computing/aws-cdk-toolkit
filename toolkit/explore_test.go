@@ -22,7 +22,7 @@ import (
 	"github.com/asteroid-computing/aws-cdk-toolkit/iohost"
 )
 
-// The tests that the diagnose and deploy actions give their diagnoses exploration access, through the stack's lookup role.
+// The tests that the diagnose and deploy actions give their diagnoses exploration access, through the stack's lookup role, or the stack's own access when the lookup role can't be used.
 
 const (
 	exploreLookupRole = "arn:aws:iam::11111:role/lookup"
@@ -46,7 +46,7 @@ func wantLogsSigned(t *testing.T, f *awsfake.Server, lookup bool) {
 	}
 	for _, c := range calls {
 		if auth := c.Header.Get("Authorization"); strings.Contains(auth, "Credential=ASIA") != lookup {
-			t.Errorf("FilterLogEvents was signed with %q, want the lookup role's credentials: %v", auth, lookup)
+			t.Errorf("FilterLogEvents was signed with %q, want the lookup role's credentials %v", auth, map[bool]string{true: "used", false: "unused"}[lookup])
 		}
 	}
 }
@@ -124,7 +124,9 @@ func TestDeployExplores(t *testing.T) {
 		_, err := e.deploy(t, inDir(dir), DeployOptions{})
 		wantLoggerLogs(t, err)
 		wantLogsSigned(t, e.f, false)
-		if !slices.ContainsFunc(e.rec.Messages(), func(m iohost.Message) bool { return m.Level == iohost.LevelWarn && strings.Contains(m.Text, "99") }) {
+		if !slices.ContainsFunc(e.rec.Messages(), func(m iohost.Message) bool {
+			return m.Level == iohost.LevelWarn && strings.HasPrefix(m.Text, "Bootstrap stack version '99' is required")
+		}) {
 			t.Errorf("messages = %+v, want a warning that the lookup role can't be used", e.rec.Messages())
 		}
 	})
