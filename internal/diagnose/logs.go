@@ -31,13 +31,20 @@ const (
 )
 
 // filterLogEvents reads the events in, following the next token for up to [maxLogPages] pages, since a page may hold fewer events than there are, or none, while more remain.
-func filterLogEvents(ctx context.Context, logs *cloudwatchlogs.Client, in *cloudwatchlogs.FilterLogEventsInput) ([]types.FilteredLogEvent, error) {
+// When a page fails after events were read, it keeps them, with a debug message that the investigation, named by investigation, shows only the pages before it; it fails only when no events were read.
+func (x investigator) filterLogEvents(ctx context.Context, investigation string, in *cloudwatchlogs.FilterLogEventsInput) ([]types.FilteredLogEvent, error) {
 	in.Limit = aws.Int32(logPageLimit)
 	var events []types.FilteredLogEvent
-	for range maxLogPages {
-		out, err := logs.FilterLogEvents(ctx, in)
+	for page := range maxLogPages {
+		out, err := x.c.logs.FilterLogEvents(ctx, in)
 		if err != nil {
-			return nil, err
+			if len(events) == 0 {
+				return nil, err
+			}
+			if err := x.debugf(ctx, "%s: failed to fetch page %d of the logs from %s, so only the pages before it are shown: %s", investigation, page+1, aws.ToString(in.LogGroupName), errorMessage(err)); err != nil {
+				return nil, err
+			}
+			return events, nil
 		}
 		events = append(events, out.Events...)
 		if aws.ToString(out.NextToken) == "" {

@@ -221,7 +221,7 @@ func (x investigator) filterLines(ctx context.Context, group, stream string, sta
 	if stream != "" {
 		in.LogStreamNames = []string{stream}
 	}
-	events, err := filterLogEvents(ctx, x.c.logs, in)
+	events, err := x.filterLogEvents(ctx, "Custom resource investigation", in)
 	if err != nil {
 		return logLines{failed: true}, x.debugf(ctx, "Custom resource investigation: failed to fetch logs from %s: %s", group, errorMessage(err))
 	}

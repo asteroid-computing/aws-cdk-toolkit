@@ -24,6 +24,7 @@
 //   - logs are read up to 10 pages, where upstream reads one, so that an empty first page doesn't hide the logs and the last 50 lines kept are the latest read.
 //
 // Past 10 pages, the lines kept are the last of those read, not the latest logged.
+// A page that fails after events were read is a debug message, and the lines kept are those of the pages before it.
 // A custom resource's function logs are read, as upstream's are, from 2 minutes before the failure to 15 minutes after it, or from 30 minutes ago to now when the failure has no time.
 // So a handler that never responds, which CloudFormation fails up to an hour after it ran, has no logs found, and, with rollback, the lines of CloudFormation's Delete call to the same function follow those of the failure.
 //

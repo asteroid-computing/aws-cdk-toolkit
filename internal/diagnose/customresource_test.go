@@ -387,6 +387,24 @@ func TestCustomResourceLogPages(t *testing.T) {
 	}
 }
 
+func TestCustomResourceLogLaterPageFails(t *testing.T) {
+	f, x, rec := newInvestigator(t)
+	templateBody(f, templateWith(literalToken))
+	failSecondLogPage(f, events("page2", "2026-06-19T18:25:11.112Z\treq-1\tERROR\tfound on page 1"))
+	got, err := x.resource(t.Context(), customResourceError(), false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The stream's lines are kept, so the whole log group isn't read.
+	wantMessages(t, source(got, "Custom Resource Lambda Logs"), "Logs from /aws/lambda/my-cr-fn:", "ERROR found on page 1")
+	if n := len(f.CallsTo("FilterLogEvents")); n != 2 {
+		t.Errorf("FilterLogEvents called %d times, want the stream's two pages", n)
+	}
+	if want := "Custom resource investigation: failed to fetch page 2 of the logs from /aws/lambda/my-cr-fn, so only the pages before it are shown: not allowed"; !slices.Contains(debugs(rec), want) {
+		t.Errorf("debug messages = %q, want %q", debugs(rec), want)
+	}
+}
+
 func TestCustomResourcePlatformLinesOnly(t *testing.T) {
 	f, x, _ := newInvestigator(t)
 	templateBody(f, templateWith(literalToken))

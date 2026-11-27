@@ -324,6 +324,21 @@ func TestECSLogPages(t *testing.T) {
 	}
 }
 
+func TestECSLogLaterPageFails(t *testing.T) {
+	f, x, rec := newInvestigator(t)
+	f.On("DescribeServices", service())
+	f.On("DescribeTaskDefinition", awsLogsTaskDefinition(nil))
+	failSecondLogPage(f, events("page2", "first"))
+	got, err := x.resource(t.Context(), ecsServiceError("my-cluster/my-service"), false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantMessages(t, sourcePrefix(got, "CloudWatch Logs:"), "first")
+	if want := "ECS investigation: failed to fetch page 2 of the logs from /ecs/my-task, so only the pages before it are shown: not allowed"; !slices.Contains(debugs(rec), want) {
+		t.Errorf("debug messages = %q, want %q", debugs(rec), want)
+	}
+}
+
 func TestECSLogPageCap(t *testing.T) {
 	f, x, _ := newInvestigator(t)
 	f.On("DescribeServices", service())

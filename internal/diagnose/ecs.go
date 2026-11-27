@@ -245,7 +245,7 @@ func (x investigator) ecsLogs(ctx context.Context, c awsLogsConfig, taskIDs []st
 	} else if c.streamPrefix != "" {
 		in.LogStreamNamePrefix = aws.String(c.streamPrefix)
 	}
-	events, err := filterLogEvents(ctx, x.c.logs, in)
+	events, err := x.filterLogEvents(ctx, "ECS investigation", in)
 	if err != nil {
 		return nil, x.debugf(ctx, "ECS investigation: failed to fetch logs from %s: %s", c.group, errorMessage(err))
 	}

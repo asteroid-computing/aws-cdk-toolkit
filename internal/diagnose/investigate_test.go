@@ -86,6 +86,18 @@ func logsHandler(t *testing.T, f *awsfake.Server, answer func(p map[string]any) 
 	})
 }
 
+// failSecondLogPage answers FilterLogEvents with first, and denies every call after it.
+func failSecondLogPage(f *awsfake.Server, first map[string]any) {
+	calls := 0
+	f.Handle("FilterLogEvents", func(awsfake.Call) awsfake.Response {
+		calls++
+		if calls == 1 {
+			return awsfake.Response{Status: http.StatusOK, Body: jsonBody(first)}
+		}
+		return awsfake.Response{Status: http.StatusBadRequest, Body: `{"__type": "AccessDeniedException", "message": "not allowed"}`}
+	})
+}
+
 // events is a FilterLogEvents response with the messages, and the next token unless it is "".
 func events(next string, msgs ...string) map[string]any {
 	var evs []any
