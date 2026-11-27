@@ -392,6 +392,45 @@ func TestMonitorStopDuringStart(t *testing.T) {
 	})
 }
 
+func TestMonitorStartFails(t *testing.T) {
+	logs := &blockingLogs{}
+	host := &failingHost{code: iohost.ToolkitI5032.ID}
+	m := New(iohelper.New(host, iohost.ActionDeploy), time.UnixMilli(t100))
+	m.Add(testEnv, logs, []string{"loggroup"})
+	if err := m.Start(t.Context()); !errors.Is(err, errHost) {
+		t.Fatalf("Start = %v, want the host's error", err)
+	}
+	// A monitor that failed to start isn't running, so Stop doesn't read it.
+	if err := m.Stop(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if got := logs.callCount(); got != 0 {
+		t.Errorf("FilterLogEvents called %d times, want none", got)
+	}
+}
+
+func TestMonitorStopDuringFailingStart(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		logs := &blockingLogs{block: 1, release: make(chan struct{})}
+		host := &failingHost{code: iohost.ToolkitI5033.ID}
+		m := New(iohelper.New(host, iohost.ActionDeploy), time.UnixMilli(t100))
+		m.Add(testEnv, logs, []string{"loggroup"})
+		started := make(chan error)
+		go func() { started <- m.Start(t.Context()) }()
+		synctest.Wait()
+		// Stop waits for the first read, whose event the host fails, and doesn't hang when Start gives up.
+		if err := stopDuringRead(t, m, &host.Recorder, logs); !errors.Is(err, errHost) {
+			t.Errorf("Stop = %v, want the host's error from its last read", err)
+		}
+		if err := <-started; !errors.Is(err, errHost) {
+			t.Errorf("Start = %v, want the host's error", err)
+		}
+		if got, want := codes(&host.Recorder), []string{"I5032", "I5034"}; !slices.Equal(got, want) {
+			t.Errorf("messages = %q, want %q", got, want)
+		}
+	})
+}
+
 func TestMonitorStartTimes(t *testing.T) {
 	f, logs := newLogs(t)
 	script(f, map[string][]awsfake.Response{

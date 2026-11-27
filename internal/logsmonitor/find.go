@@ -132,7 +132,7 @@ func logGroupNames(deployed []types.StackResourceSummary, resources map[string]a
 
 // functionLogGroup returns the log group of a deployed function: the one its LoggingConfig names, or else the one Lambda makes for it.
 // A Ref to a resource whose LogGroupName isn't a string gives "", for no log group.
-// A function without a physical ID gives "/aws/lambda/", where upstream's gives "/aws/lambda/undefined"; neither exists, so neither has events.
+// A function without a physical ID gives "/aws/lambda/", which no function has, where upstream's gives "/aws/lambda/undefined", which is any function named undefined's.
 func functionLogGroup(r types.StackResourceSummary, resources map[string]any) string {
 	config, _ := property(resources, aws.ToString(r.LogicalResourceId), "LoggingConfig").(map[string]any)
 	switch g := config["LogGroup"].(type) {

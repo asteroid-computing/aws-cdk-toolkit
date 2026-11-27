@@ -23,5 +23,6 @@
 //     The log group the Ref names is found anyway by its own resource, unless an ignored resource refers to it.
 //   - CDK_TOOLKIT_I5033 gives its time as 15:04:05, in local time, without colour, as stack events do.
 //     Upstream's form depends on the machine's locale.
-//   - A function without a physical ID gives the log group "/aws/lambda/", where upstream's gives "/aws/lambda/undefined"; neither exists, so neither has events.
+//   - A function without a physical ID gives the log group "/aws/lambda/", which no function has.
+//     Upstream's gives "/aws/lambda/undefined", the log group of any function named undefined, so it can tail another function's logs.
 package logsmonitor
