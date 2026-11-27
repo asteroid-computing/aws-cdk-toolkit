@@ -83,7 +83,7 @@ func TestDiagnoserInvestigates(t *testing.T) {
 			t.Errorf("context sources = %q, want %q", got, want)
 		}
 	})
-	t.Run("a nested change set's diagnoser explores with the parent's access, made once", func(t *testing.T) {
+	t.Run("a nested change set's problem is explored with the parent's access", func(t *testing.T) {
 		e := newEnv(t)
 		e.m.CreateStackSync(awsfake.StackSetup{Name: "ParentStack", Status: "CREATE_COMPLETE"})
 		e.m.CreateStackSync(awsfake.StackSetup{Name: "NestedStack", Status: "CREATE_COMPLETE"})
