@@ -1,0 +1,12 @@
+--- result CDK_TOOLKIT_I4002
+Stack Inventory (aws://123456789012/us-east-1)
+Resources
+[-] AWS::S3::Bucket Bucket Bucket83908E77 orphan (OR move to Inventory.StorageBucket5CB7C8EA via refactoring)
+[-] AWS::SQS::Queue Queue Queue4A7E3555 destroy (OR move to Orders.Queue4A7E3555 via refactoring)
+[+] AWS::S3::Bucket Storage/Bucket StorageBucket5CB7C8EA (OR move from Inventory.Bucket83908E77 via refactoring)
+--- result CDK_TOOLKIT_I4002
+Stack Orders (aws://123456789012/us-east-1)
+Resources
+[+] AWS::SQS::Queue Queue Queue4A7E3555 (OR move from Inventory.Queue4A7E3555 via refactoring)
+--- result CDK_TOOLKIT_I4001
+✨ Number of stacks with differences: 2
