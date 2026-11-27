@@ -520,7 +520,12 @@ func (d *deployment) target(ctx context.Context, s *cloudassembly.Stack) (stackT
 		}
 		return info.Version()
 	}
-	diagnoser := diagnose.New(diagnose.Options{CFN: cfn, IO: io, Tracer: diagnose.NewStackTracer(s), TopLevelStackHierarchicalID: s.HierarchicalID(), ToolkitVersion: toolkitVersion})
+	// The investigations read through the lookup role, reached only once a deployment fails.
+	exploration := func(ctx context.Context) (aws.Config, error) {
+		t, err := d.access.ForLookupBestEffort(ctx, s)
+		return t.Config, err
+	}
+	diagnoser := diagnose.New(diagnose.Options{CFN: cfn, IO: io, Tracer: diagnose.NewStackTracer(s), TopLevelStackHierarchicalID: s.HierarchicalID(), ToolkitVersion: toolkitVersion, Exploration: exploration})
 	return stackTarget{env: t.Environment, bootstrap: env, cfn: cfn, role: role, diagnoser: diagnoser}, nil
 }
 
