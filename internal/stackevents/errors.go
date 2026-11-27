@@ -54,7 +54,24 @@ type HookFailure struct {
 	HookStatusReason string
 }
 
-// ResourceErrors collects the resource failures in a stack's events, to find their root cause: upstream's ResourceErrors.
+// OperationPrincipal is a stack resource that can act as an AWS principal, seen in an event of a stack operation: upstream's OperationPrincipal.
+type OperationPrincipal struct {
+	// StackARN is the ID, an ARN, of the stack the resource is in.
+	StackARN string
+
+	LogicalID    string
+	ResourceType string
+
+	// PhysicalID is the role's or the function's name.
+	PhysicalID string
+}
+
+// IsPrincipalType reports whether a resource of type t identifies the caller of an AWS API call in CloudTrail: a role is in the session ARN of whoever assumes it, and a Lambda function is the session name of the calls its code makes.
+func IsPrincipalType(t string) bool {
+	return t == "AWS::IAM::Role" || t == "AWS::Lambda::Function"
+}
+
+// ResourceErrors collects the resource failures in a stack's events, to find their root cause, and the roles and functions the events name: upstream's ResourceErrors.
 // Cancellations, failures of stacks, and nested stacks' own failures are left out: a nested stack's poller reports the failure that caused them.
 // The zero value is ready to use.
 type ResourceErrors struct {
@@ -62,6 +79,10 @@ type ResourceErrors struct {
 
 	// hooks are the failed hooks seen, by stack ID and logical ID, which the resource failures they cause name; a hook's failure comes before its resource's.
 	hooks map[string][]HookFailure
+
+	// principals are kept in the order they were first seen; principalAt indexes them by stack ID, logical ID and physical ID.
+	principals  []OperationPrincipal
+	principalAt map[[3]string]int
 }
 
 // All returns the errors, oldest first.
@@ -91,14 +112,37 @@ func (r *ResourceErrors) RootCauseErrorCode() string {
 	return r.errs[0].ErrorCode
 }
 
+// Principals returns the roles and Lambda functions named in any event, in the order they were first seen, with each physical ID a resource had: those the operation created and rolled back, and both the old and the new of one it replaced, among them.
+func (r *ResourceErrors) Principals() []OperationPrincipal {
+	return r.principals
+}
+
 // update adds the failures among events, which come oldest first.
 func (r *ResourceErrors) update(events ...ResourceEvent) {
 	for _, e := range events {
 		r.trackHookFailure(e.Event)
+		r.trackPrincipal(e.Event)
 		if isErrorEvent(e.Event) && !isCancellationEvent(e.Event) && isRegularResourceEvent(e.Event) {
 			r.errs = append(r.errs, errorFromEvent(e, r.hookFailuresFor(e.Event)))
 		}
 	}
+}
+
+func (r *ResourceErrors) trackPrincipal(e types.StackEvent) {
+	p := OperationPrincipal{StackARN: aws.ToString(e.StackId), LogicalID: aws.ToString(e.LogicalResourceId), ResourceType: aws.ToString(e.ResourceType), PhysicalID: aws.ToString(e.PhysicalResourceId)}
+	if p.StackARN == "" || p.LogicalID == "" || p.PhysicalID == "" || !IsPrincipalType(p.ResourceType) {
+		return
+	}
+	k := [3]string{p.StackARN, p.LogicalID, p.PhysicalID}
+	if i, ok := r.principalAt[k]; ok {
+		r.principals[i] = p
+		return
+	}
+	if r.principalAt == nil {
+		r.principalAt = map[[3]string]int{}
+	}
+	r.principalAt[k] = len(r.principals)
+	r.principals = append(r.principals, p)
 }
 
 func (r *ResourceErrors) trackHookFailure(e types.StackEvent) {

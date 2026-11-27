@@ -116,3 +116,55 @@ func TestErrorCode(t *testing.T) {
 		}
 	}
 }
+
+// The operation principals tests of upstream's resource-errors.test.ts.
+
+func principalEvent(id, logicalID, resourceType, physicalID, status string) ResourceEvent {
+	return resourceEvent(logicalID, func(e *types.StackEvent) {
+		e.EventId, e.ResourceType, e.ResourceStatus = aws.String(id), aws.String(resourceType), types.ResourceStatus(status)
+		if physicalID != "" {
+			e.PhysicalResourceId = aws.String(physicalID)
+		}
+	})
+}
+
+func TestResourceErrorsPrincipals(t *testing.T) {
+	t.Run("records roles and functions seen in any event, including ones later rolled back", func(t *testing.T) {
+		var r ResourceErrors
+		r.update(
+			// No physical ID yet on the first CREATE_IN_PROGRESS event.
+			principalEvent("1", "NewRole", "AWS::IAM::Role", "", "CREATE_IN_PROGRESS"),
+			principalEvent("2", "NewRole", "AWS::IAM::Role", "MyStack-NewRole-abc", "CREATE_COMPLETE"),
+			principalEvent("3", "Fn", "AWS::Lambda::Function", "MyStack-Fn-def", "CREATE_FAILED"),
+			principalEvent("4", "NewRole", "AWS::IAM::Role", "MyStack-NewRole-abc", "DELETE_COMPLETE"),
+		)
+		want := []OperationPrincipal{
+			{StackARN: errorsStackARN, LogicalID: "NewRole", ResourceType: "AWS::IAM::Role", PhysicalID: "MyStack-NewRole-abc"},
+			{StackARN: errorsStackARN, LogicalID: "Fn", ResourceType: "AWS::Lambda::Function", PhysicalID: "MyStack-Fn-def"},
+		}
+		if got := r.Principals(); !reflect.DeepEqual(got, want) {
+			t.Errorf("Principals = %+v, want %+v", got, want)
+		}
+	})
+	t.Run("records both the old and the new physical ID of a replaced role", func(t *testing.T) {
+		var r ResourceErrors
+		r.update(
+			principalEvent("1", "Role", "AWS::IAM::Role", "old-role", "UPDATE_IN_PROGRESS"),
+			principalEvent("2", "Role", "AWS::IAM::Role", "new-role", "UPDATE_COMPLETE"),
+		)
+		var got []string
+		for _, p := range r.Principals() {
+			got = append(got, p.PhysicalID)
+		}
+		if want := []string{"old-role", "new-role"}; !reflect.DeepEqual(got, want) {
+			t.Errorf("physical IDs = %q, want %q", got, want)
+		}
+	})
+	t.Run("ignores resources that do not act as principals", func(t *testing.T) {
+		var r ResourceErrors
+		r.update(principalEvent("1", "Bucket", "AWS::S3::Bucket", "my-bucket", "CREATE_COMPLETE"))
+		if got := r.Principals(); len(got) != 0 {
+			t.Errorf("Principals = %+v, want none", got)
+		}
+	})
+}

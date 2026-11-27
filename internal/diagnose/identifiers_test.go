@@ -105,3 +105,65 @@ func TestConsoleURLs(t *testing.T) {
 		t.Errorf("ecsStoppedTasksURL = %q, want %q", got, want)
 	}
 }
+
+// The identityMatches, nameSegment and assumedRoleSessionName tests of upstream's resource-investigation.test.ts, which the CloudTrail investigation uses.
+
+func TestIdentityMatches(t *testing.T) {
+	const sessionARN = "arn:aws:sts::123456789012:assumed-role/MyStack-CrHandlerRole-abc/MyStack-CrHandler-def"
+	const roleARN = "arn:aws:iam::123456789012:role/service-role/my-role"
+	for _, tt := range []struct {
+		name     string
+		haystack string
+		key      string
+		want     bool
+	}{
+		{"matches a single-segment key as a whole segment", sessionARN, "MyStack-CrHandler-def", true},
+		{"matches a single-segment key as a whole segment: the role", sessionARN, "MyStack-CrHandlerRole-abc", true},
+		{"does not match a key that is a prefix of a segment", "arn:aws:sts::123456789012:assumed-role/role/my-svc-10", "my-svc-1", false},
+		{"does not match a key that is a prefix of a segment: the function", sessionARN, "MyStack-CrHandler", false},
+		{"does not match a key that is a suffix of a segment", "arn:aws:sts::123456789012:assumed-role/role/prod-my-svc", "my-svc", false},
+		{"matches whole strings exactly", "my-function-name", "my-function-name", true},
+		{"matches a segment at the start of the haystack", "my-svc/suffix", "my-svc", true},
+		{"matches a segment at the end of the haystack", "prefix/my-svc", "my-svc", true},
+		{"matches a multi-segment key when delimiter-bounded", roleARN, "role/service-role/my-role", true},
+		{"does not match a multi-segment key that isn't delimiter-bounded", roleARN, "service-role/my-rol", false},
+		{"matches a multi-segment key at a later occurrence when the first is unbounded", "x/ab/c/y/b/c", "b/c", true},
+		{"does not match an empty or absent key occurrence", "a/b/c", "d", false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := identityMatches(tt.haystack, tt.key); got != tt.want {
+				t.Errorf("identityMatches(%q, %q) = %v, want %v", tt.haystack, tt.key, got, tt.want)
+			}
+		})
+	}
+}
+
+func TestNameSegment(t *testing.T) {
+	for _, tt := range []struct{ name, value, want string }{
+		{"extracts the trailing segment of a role ARN", "arn:aws:iam::123456789012:role/my-role", "my-role"},
+		{"extracts the trailing segment of a path-shaped ID", "cluster-name/service-name", "service-name"},
+		{"returns nothing for a value without a path", "my-function-name", ""},
+		{"returns nothing for a trailing slash", "some/path/", ""},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := nameSegment(tt.value); got != tt.want {
+				t.Errorf("nameSegment(%q) = %q, want %q", tt.value, got, tt.want)
+			}
+		})
+	}
+}
+
+func TestAssumedRoleSessionName(t *testing.T) {
+	for _, tt := range []struct{ name, arn, want string }{
+		{"extracts the session name from an assumed-role ARN", "arn:aws:sts::123456789012:assumed-role/my-role/my-session", "my-session"},
+		{"keeps session names that contain slashes intact", "arn:aws:sts::123456789012:assumed-role/my-role/a/b", "a/b"},
+		{"returns nothing for a plain role ARN", "arn:aws:iam::123456789012:role/my-role", ""},
+		{"returns nothing for a non-ARN string", "my-function-name", ""},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := assumedRoleSessionName(tt.arn); got != tt.want {
+				t.Errorf("assumedRoleSessionName(%q) = %q, want %q", tt.arn, got, tt.want)
+			}
+		})
+	}
+}

@@ -93,6 +93,9 @@ type ErrorsOptions struct {
 	// RollbackEnabled says whether the deployment rolls back on failure, which deletes what the investigations would read: upstream's rollbackEnabled.
 	// The diagnoses of change sets, which have no such setting, take it as enabled, upstream's default.
 	RollbackEnabled bool
+
+	// Principals are the roles and Lambda functions the deployment's events named, [stackevents.ResourceErrors.Principals], which the CloudTrail investigation takes as the stacks' own besides those the stacks hold: upstream's ResourceErrors.principals.
+	Principals []stackevents.OperationPrincipal
 }
 
 // resourceError is a failure to explain, before it is traced: upstream's ResourceError.
@@ -194,6 +197,9 @@ func (d *Diagnoser) fromErrors(ctx context.Context, errs []stackevents.ResourceE
 	if err != nil {
 		return Diagnosis{}, err
 	}
+	if problems, err = d.addCloudTrailContext(ctx, problems, input, opts.Principals); err != nil {
+		return Diagnosis{}, err
+	}
 	return problem(cdkerr.ProblemSource{Kind: cdkerr.ProblemSourceDeployment, StackStatus: string(stack.StackStatus), StatusReason: aws.ToString(stack.StackStatusReason)}, problems), nil
 }
 
@@ -203,7 +209,7 @@ func (d *Diagnoser) viaStackEvents(ctx context.Context, stack types.Stack, rollb
 	if _, err := poller.Poll(ctx); err != nil {
 		return Diagnosis{}, err
 	}
-	return d.fromErrors(ctx, poller.Errors().All(), stack, ErrorsOptions{RollbackEnabled: rollbackEnabled})
+	return d.fromErrors(ctx, poller.Errors().All(), stack, ErrorsOptions{RollbackEnabled: rollbackEnabled, Principals: poller.Errors().Principals()})
 }
 
 // fromChangeSets diagnoses a stack from its change sets, every page of them: none may be being created, and the first that failed for a reason other than having no changes is diagnosed (G.9-D4).

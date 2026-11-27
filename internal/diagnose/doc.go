@@ -28,7 +28,12 @@
 // A custom resource's function logs are read, as upstream's are, from 2 minutes before the failure to 15 minutes after it, or from 30 minutes ago to now when the failure has no time.
 // So a handler that never responds, which CloudFormation fails up to an hour after it ran, has no logs found, and, with rollback, the lines of CloudFormation's Delete call to the same function follow those of the failure.
 //
-// The CloudTrail sweep isn't ported, and the diagnose action and its messages are package toolkit's.
+// A deployment's failure is also looked into in CloudTrail, as upstream's CloudTrail investigation does: one sweep of LookupEvents, from 5 minutes before the first failure to 2 minutes after the last, of at most 10 pages, for errored calls, other than successful dry runs, whose caller is one of the stacks' roles or functions.
+// A call is attributed to the resource whose name or ARN segment matches its caller best, and is added to that resource's problem, or else, labelled with the resource, to the first problem, with notes about the sweep: that it was cut short, that more errors were found than shown, or, within 15 minutes of the failure and until CloudTrail has delivered an event from after the sweep, that more may yet arrive.
+// A denied lookup is a warning naming the permission it needs; any other failure is a debug message, and finds nothing.
+// The stacks' roles and functions are those on every page of their resources and those the deployment's events named, [ErrorsOptions.Principals], where upstream's are those on the first and only page of DescribeStackResources, at most 100, and those the events named, so that past 100 resources a role the stack holds can go unmatched.
+//
+// The diagnose action and its messages are package toolkit's.
 //
 // Upstream's defects fixed (G.9-D4):
 //

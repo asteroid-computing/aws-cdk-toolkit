@@ -12,6 +12,7 @@ import (
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/cloudformation"
+	"github.com/aws/aws-sdk-go-v2/service/cloudtrail"
 	"github.com/aws/aws-sdk-go-v2/service/cloudwatchlogs"
 	"github.com/aws/aws-sdk-go-v2/service/ecs"
 	"github.com/aws/aws-sdk-go-v2/service/lambda"
@@ -34,11 +35,12 @@ type explorer struct {
 
 // clients are the investigations' clients, made from the exploration configuration.
 type clients struct {
-	region string
-	cfn    *cloudformation.Client
-	ecs    *ecs.Client
-	logs   *cloudwatchlogs.Client
-	lambda *lambda.Client
+	region     string
+	cfn        *cloudformation.Client
+	ecs        *ecs.Client
+	logs       *cloudwatchlogs.Client
+	lambda     *lambda.Client
+	cloudtrail *cloudtrail.Client
 }
 
 // get returns the investigations' clients, or nil when there is no exploration access.
@@ -62,11 +64,12 @@ func (x *explorer) get(ctx context.Context) (*clients, error) {
 	}
 	x.done = true
 	x.clients = &clients{
-		region: cfg.Region,
-		cfn:    cloudformation.NewFromConfig(cfg, awsauth.CloudFormationOptions),
-		ecs:    ecs.NewFromConfig(cfg),
-		logs:   cloudwatchlogs.NewFromConfig(cfg),
-		lambda: lambda.NewFromConfig(cfg),
+		region:     cfg.Region,
+		cfn:        cloudformation.NewFromConfig(cfg, awsauth.CloudFormationOptions),
+		ecs:        ecs.NewFromConfig(cfg),
+		logs:       cloudwatchlogs.NewFromConfig(cfg),
+		lambda:     lambda.NewFromConfig(cfg),
+		cloudtrail: cloudtrail.NewFromConfig(cfg),
 	}
 	return x.clients, nil
 }

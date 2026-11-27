@@ -7,6 +7,7 @@ package diagnose
 
 import (
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/asteroid-computing/aws-cdk-toolkit/internal/cfntemplate"
@@ -17,6 +18,7 @@ var (
 	lambdaFunctionARN = regexp.MustCompile(`^arn:[^:]+:lambda:[^:]*:[^:]*:function:([^:]+)`)
 	cfnResponseStream = regexp.MustCompile(`CloudWatch Log Stream:\s*(\S+)`)
 	lambdaStreamName  = regexp.MustCompile(`^\d{4}/\d{2}/\d{2}/.+`)
+	assumedRoleARN    = regexp.MustCompile(`:assumed-role/[^/]+/(.+)$`)
 )
 
 // parseECSService returns the cluster, which may be "", and the service an ECS service's physical ID names: a service ARN, a cluster and a service joined by "/", or a bare service name, in the default cluster: upstream's parseEcsServiceIdentifier.
@@ -110,4 +112,45 @@ func encodeURIComponent(s string) string {
 		b.WriteByte(hex[c&15])
 	}
 	return b.String()
+}
+
+// nameSegment returns the last "/"-separated segment of an ARN-shaped identifier, such as a role's name in its ARN, or "" when the value has no path or ends in "/": upstream's nameSegment.
+func nameSegment(value string) string {
+	i := strings.LastIndex(value, "/")
+	if i < 0 {
+		return ""
+	}
+	return value[i+1:]
+}
+
+// assumedRoleSessionName returns the session name of an assumed-role ARN, "arn:...:sts::<account>:assumed-role/<role>/<session>", or "" for any other: upstream's assumedRoleSessionName.
+// A Lambda execution role's session name is the function's name; a service that assumes a role for a resource makes one up.
+func assumedRoleSessionName(arn string) string {
+	if m := assumedRoleARN.FindStringSubmatch(arn); m != nil {
+		return m[1]
+	}
+	return ""
+}
+
+// identityMatches reports whether key occurs in haystack as whole ":"- or "/"-separated segments, so that a key that is a prefix of another resource's name doesn't match it: upstream's identityMatches.
+// A key without separators must equal one segment; one with them must be bounded by separators or the ends of haystack.
+func identityMatches(haystack, key string) bool {
+	if haystack == key {
+		return true
+	}
+	if !strings.ContainsAny(key, ":/") {
+		return slices.Contains(strings.FieldsFunc(haystack, func(r rune) bool { return r == ':' || r == '/' }), key)
+	}
+	boundary := func(i int) bool { return i < 0 || i >= len(haystack) || haystack[i] == ':' || haystack[i] == '/' }
+	for from := 0; ; {
+		i := strings.Index(haystack[from:], key)
+		if i < 0 {
+			return false
+		}
+		i += from
+		if boundary(i-1) && boundary(i+len(key)) {
+			return true
+		}
+		from = i + 1
+	}
 }
