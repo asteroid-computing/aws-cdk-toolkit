@@ -32,6 +32,7 @@
 // A call is attributed to the resource whose name or ARN segment matches its caller best, and is added to that resource's problem, or else, labelled with the resource, to the first problem, with notes about the sweep: that it was cut short, that more errors were found than shown, or, within 15 minutes of the failure and until CloudTrail has delivered an event from after the sweep, that more may yet arrive.
 // A denied lookup is a warning naming the permission it needs; any other failure is a debug message, and finds nothing.
 // The stacks' roles and functions are those on every page of their resources and those the deployment's events named, [ErrorsOptions.Principals], where upstream's are those on the first and only page of DescribeStackResources, at most 100, and those the events named, so that past 100 resources a role the stack holds can go unmatched.
+// A failure partway through a stack's resources is a debug message, and the roles and functions of the pages read are kept, besides the events'.
 //
 // The diagnose action and its messages are package toolkit's.
 //

@@ -54,7 +54,7 @@ var trailResources = []types.StackResourceSummary{
 	summary("MyCustomResource", "Custom::MyThing", "2026/06/19/[$LATEST]abc123"),
 }
 
-// stackResources answers ListStackResources with pages of the resources.
+// listedResources answers ListStackResources with pages of the resources.
 func listedResources(f *awsfake.Server, pages ...[]types.StackResourceSummary) {
 	f.Handle("ListStackResources", func(c awsfake.Call) awsfake.Response {
 		i := 0
@@ -305,6 +305,34 @@ func TestCloudTrailCorrelation(t *testing.T) {
 		lookups(t, f, lookupResponse("", trailEvent(map[string]any{"eventTime": "2026-06-19T11:59:00Z", "eventSource": "s3.amazonaws.com", "eventName": "GetObject", "errorCode": "AccessDenied", "userIdentity": caller("other-role", "abc", "")}, nil)), lookupResponse(""))
 		wantErrors(t, investigate(t, x, nil, trailError(failed)))
 	})
+	t.Run("uses a physical ID of exactly 4 characters as an identity", func(t *testing.T) {
+		f, x, _ := newTrail(t)
+		listedResources(f, []types.StackResourceSummary{summary("Fn", "AWS::Lambda::Function", "abcd")})
+		lookups(t, f, lookupResponse("", trailEvent(map[string]any{"eventTime": "2026-06-19T11:59:00Z", "eventSource": "s3.amazonaws.com", "eventName": "GetObject", "errorCode": "AccessDenied", "userIdentity": map[string]any{"arn": "arn:aws:sts::" + trailAccount + ":assumed-role/other-role/abcd"}}, nil)), lookupResponse(""))
+		wantErrors(t, investigate(t, x, nil, trailError(failed)), "Fn", `AccessDenied`)
+	})
+	t.Run("matches a principal whose physical ID is an ARN by its name", func(t *testing.T) {
+		// The caller's only ARN is its session's, which holds the role's name, not its ARN.
+		f, x, _ := newTrail(t)
+		listedResources(f, nil)
+		lookups(t, f, lookupResponse("", trailEvent(map[string]any{"eventTime": "2026-06-19T11:59:00Z", "eventSource": "s3.amazonaws.com", "eventName": "GetObject", "errorCode": "AccessDenied", "userIdentity": map[string]any{"arn": "arn:aws:sts::" + trailAccount + ":assumed-role/MyStack-ArnRole-xyz123/session"}}, nil)), lookupResponse(""))
+		principals := []stackevents.OperationPrincipal{{StackARN: trailStackARN, LogicalID: "ArnRole", ResourceType: "AWS::IAM::Role", PhysicalID: "arn:aws:iam::" + trailAccount + ":role/MyStack-ArnRole-xyz123"}}
+		wantErrors(t, investigate(t, x, principals, trailError(failed)), "ArnRole", `AccessDenied`)
+	})
+	t.Run("keeps the identities of the pages read when a later page of the stack's resources fails", func(t *testing.T) {
+		f, x, rec := newTrail(t)
+		f.Handle("ListStackResources", func(c awsfake.Call) awsfake.Response {
+			if c.Params.Get("NextToken") != "" {
+				return awsfake.Response{Status: http.StatusBadRequest, Body: `<ErrorResponse><Error><Type>Sender</Type><Code>ValidationError</Code><Message>Invalid token</Message></Error><RequestId>1</RequestId></ErrorResponse>`}
+			}
+			return awsfake.Response{Status: http.StatusOK, Body: awsfake.QueryResponse("ListStackResources", &cloudformation.ListStackResourcesOutput{StackResourceSummaries: []types.StackResourceSummary{summary("VpcFnRole", "AWS::IAM::Role", vpcRoleName)}, NextToken: aws.String("1")})}
+		})
+		lookups(t, f, lookupResponse("", serviceOnBehalfEvent(nil)), lookupResponse(""))
+		wantErrors(t, investigate(t, x, nil, trailError(failed)), "VpcFnRole", `CreateNetworkInterface`)
+		if got, want := debugs(rec), []string{"CloudTrail investigation: failed to list stack resources: Invalid token"}; !slices.Equal(got, want) {
+			t.Errorf("debug messages = %q, want %q", got, want)
+		}
+	})
 	t.Run("correlates via a role the operation created and then rolled back", func(t *testing.T) {
 		const rolledBack = "MyStack-NewFnRole-QWERTY123456"
 		f, x, _ := newTrail(t)
@@ -481,6 +509,14 @@ func TestCloudTrailSweep(t *testing.T) {
 			t.Fatalf("LookupEvents called %d times, want the sweep and the probe", len(calls))
 		}
 		wantJSONParams(t, calls[1], map[string]any{"StartTime": seconds(failed.Add(2 * time.Minute)), "MaxResults": 1})
+	})
+	t.Run("probes for delivery when the last failure is recent, however old the first", func(t *testing.T) {
+		f, x, _ := newTrail(t)
+		inv := investigate(t, x, nil, trailError(anHourAgo()), trailError(time.Now().Add(-3*time.Minute)))
+		wantNote(t, inv, "can lag up to 15 minutes")
+		if got := len(f.CallsTo("LookupEvents")); got != 2 {
+			t.Errorf("LookupEvents called %d times, want the sweep and the probe", got)
+		}
 	})
 	t.Run("keeps the delivery-latency hint when the delivery probe fails", func(t *testing.T) {
 		f, x, rec := newTrail(t)
