@@ -70,8 +70,12 @@ func (e *Environment) ValidateVersion(ctx context.Context, expected *int, parame
 	return e.checkVersion(*expected, v, ok)
 }
 
-// checkVersion fails when version is below expected; a version that isn't a number (ok false) passes, as NaN passes upstream's comparison.
+// checkVersion records version, then fails when it is below expected; a version that isn't a number (ok false) passes, as NaN passes upstream's comparison.
+// It records first, as upstream does, so that an outdated environment is recorded too.
 func (e *Environment) checkVersion(expected, version int, ok bool) error {
+	if e.record != nil {
+		e.record(e.env, version, ok)
+	}
 	if ok && expected > version {
 		return &cdkerr.Error{
 			Kind:        cdkerr.KindBootstrap,

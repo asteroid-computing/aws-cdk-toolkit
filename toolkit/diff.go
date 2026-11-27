@@ -222,7 +222,7 @@ func (t *Toolkit) diffInputs(ctx context.Context, sv services, io *iohelper.Help
 	if err != nil {
 		return nil, err
 	}
-	prep := newChangeSetPrep(io, p, t.toolkitStackName)
+	prep := newChangeSetPrep(io, p, t)
 	var out []*diffFormatter
 	for _, s := range stacks {
 		// Nothing new starts once ctx is done.

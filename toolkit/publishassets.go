@@ -14,7 +14,6 @@ import (
 	"github.com/asteroid-computing/aws-cdk-toolkit/cdkerr"
 	"github.com/asteroid-computing/aws-cdk-toolkit/cloudassembly"
 	"github.com/asteroid-computing/aws-cdk-toolkit/internal/awsauth"
-	"github.com/asteroid-computing/aws-cdk-toolkit/internal/bootstrap"
 	"github.com/asteroid-computing/aws-cdk-toolkit/internal/validation"
 	"github.com/asteroid-computing/aws-cdk-toolkit/internal/workgraph"
 	"github.com/asteroid-computing/aws-cdk-toolkit/iohost"
@@ -96,7 +95,7 @@ func (t *Toolkit) publishAssets(ctx context.Context, sv services, a *cloudassemb
 	if err != nil {
 		return nil, err
 	}
-	registry := bootstrap.NewRegistry(t.toolkitStackName, io)
+	registry := t.newRegistry(io)
 	steps := newAssetSteps(io, awsauth.NewAccess(p, io, registry), registry)
 	// Every asset is built ahead of the stacks, as upstream's prebuild true builds them.
 	g, err := workgraph.Build(selection.Stacks, workgraph.BuildOptions{})
