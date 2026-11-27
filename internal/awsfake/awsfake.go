@@ -3,7 +3,7 @@
 
 // Package awsfake is an httptest fake of AWS, for tests: real SDK clients talk to it, so tests need no mocks (ADR 0001, Epic D's ED-3).
 //
-// It speaks the protocols the toolkit's clients use: the JSON protocols (by X-Amz-Target), the query protocols (by the form's Action), the REST-XML protocols of Route 53 and of S3, path style, by method and query (see s3.go), and Lambda's REST-JSON GetFunctionConfiguration, by its path.
+// It speaks the protocols the toolkit's clients use: the JSON protocols (by X-Amz-Target), the query protocols (by the form's Action), the REST-XML protocols of Route 53 and of S3, path style, by method and query (see s3.go), and Lambda's REST-JSON GetFunctionConfiguration, by its method and path.
 // Each operation is answered with the responses set for it, in turn, repeating the last, or else by the handler set for it with [Server.Handle], and every call is recorded.
 // STS's GetCallerIdentity and AssumeRole, when nothing else is set for them, are answered from a model of identities and roles; see [Server.RegisterUser].
 // CloudFormation can be answered by a model of stacks and change sets; see [NewCloudFormation].
@@ -201,7 +201,7 @@ func (f *Server) serve(w http.ResponseWriter, r *http.Request) {
 		c.Op, c.Params = "ListHostedZonesByName", r.URL.Query()
 	case strings.HasPrefix(r.URL.Path, "/2013-04-01/hostedzone/"):
 		c.Op, c.Params = "GetHostedZone", url.Values{"Id": {strings.TrimPrefix(r.URL.Path, "/2013-04-01/hostedzone/")}}
-	case strings.HasPrefix(r.URL.Path, "/2015-03-31/functions/") && strings.HasSuffix(r.URL.Path, "/configuration"):
+	case r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/2015-03-31/functions/") && strings.HasSuffix(r.URL.Path, "/configuration"):
 		name := strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, "/2015-03-31/functions/"), "/configuration")
 		c.Op, c.Params = "GetFunctionConfiguration", url.Values{"FunctionName": {name}}
 		contentType = "application/json"

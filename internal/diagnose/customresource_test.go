@@ -7,6 +7,7 @@ package diagnose
 
 import (
 	"context"
+	"net/http"
 	"slices"
 	"strings"
 	"testing"
@@ -350,6 +351,24 @@ func TestCustomResourceLinksConfiguredGroup(t *testing.T) {
 	if !strings.Contains(c.Link, "$252Fcustom$252Flog$252Fgroup") || strings.Contains(c.Link, "my-cr-fn") {
 		t.Errorf("link = %q, want the configured group's", c.Link)
 	}
+}
+
+func TestCustomResourceEmptyConfiguredGroupAfterFailedFetch(t *testing.T) {
+	// The configured group's empty answer says more than the convention group's failure.
+	f, x, _ := newInvestigator(t)
+	templateBody(f, templateWith(literalToken))
+	f.On("GetFunctionConfiguration", `{"LoggingConfig": {"LogGroup": "/custom/log/group"}}`)
+	f.Handle("FilterLogEvents", func(c awsfake.Call) awsfake.Response {
+		if params(t, c)["logGroupName"] == "/aws/lambda/my-cr-fn" {
+			return awsfake.Response{Status: http.StatusBadRequest, Body: `{"__type": "AccessDeniedException", "message": "not allowed"}`}
+		}
+		return awsfake.Response{Status: http.StatusOK, Body: jsonBody(events(""))}
+	})
+	got, err := x.resource(t.Context(), customResourceError(), false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantMessages(t, source(got, "Custom Resource Lambda Logs"), "Logs from /custom/log/group:", "No log events found around the time of failure. The function may not have produced output, or logging may not be configured.")
 }
 
 func TestCustomResourceLogPages(t *testing.T) {

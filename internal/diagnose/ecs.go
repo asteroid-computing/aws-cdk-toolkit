@@ -39,7 +39,7 @@ func (x investigator) ecsService(ctx context.Context, e resourceError, rollbackE
 	}
 	cluster, name := parseECSService(e.PhysicalID)
 	if name == "" {
-		return nil, x.debugf(ctx, "ECS investigation: could not parse service identifier from %q", e.PhysicalID)
+		return nil, x.debugf(ctx, "ECS investigation: could not parse service identifier from \"%s\"", e.PhysicalID)
 	}
 
 	service, err := x.describeService(ctx, cluster, name)
@@ -113,7 +113,7 @@ func (x investigator) describeService(ctx context.Context, cluster, name string)
 		return nil, x.debugf(ctx, "ECS investigation: failed to describe service: %s", errorMessage(err))
 	}
 	if len(out.Services) == 0 {
-		return nil, x.debugf(ctx, "ECS investigation: service %q not found", name)
+		return nil, x.debugf(ctx, "ECS investigation: service \"%s\" not found", name)
 	}
 	return &out.Services[0], nil
 }
@@ -145,10 +145,10 @@ func (x investigator) stoppedTasks(ctx context.Context, cluster, name string, se
 			}
 			for _, c := range t.Containers {
 				if r := aws.ToString(c.Reason); r != "" {
-					messages = append(messages, fmt.Sprintf("Container %q: %s", aws.ToString(c.Name), r))
+					messages = append(messages, fmt.Sprintf("Container \"%s\": %s", aws.ToString(c.Name), r))
 				}
 				if c.ExitCode != nil && *c.ExitCode != 0 {
-					messages = append(messages, fmt.Sprintf("Container %q exited with code %d", aws.ToString(c.Name), *c.ExitCode))
+					messages = append(messages, fmt.Sprintf("Container \"%s\" exited with code %d", aws.ToString(c.Name), *c.ExitCode))
 				}
 			}
 			if len(messages) > 0 && len(tasks) > 1 {

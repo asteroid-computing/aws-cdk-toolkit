@@ -44,7 +44,7 @@ func (x investigator) customResource(ctx context.Context, e resourceError) ([]cd
 	}
 	token, ok := lookup(template, "Resources", e.LogicalID, "Properties", "ServiceToken")
 	if !ok {
-		return nil, x.debugf(ctx, "Custom resource investigation: no ServiceToken on resource %q", e.LogicalID)
+		return nil, x.debugf(ctx, "Custom resource investigation: no ServiceToken on resource \"%s\"", e.LogicalID)
 	}
 	ref := serviceTokenReference(token)
 	function, err := x.serviceTokenFunction(ctx, stack, token, ref)
@@ -110,7 +110,7 @@ func (x investigator) serviceTokenFunction(ctx context.Context, stack string, to
 func (x investigator) stackResource(ctx context.Context, stack, logicalID string) (*cfntypes.StackResource, error) {
 	out, err := x.c.cfn.DescribeStackResources(ctx, &cloudformation.DescribeStackResourcesInput{StackName: aws.String(stack), LogicalResourceId: aws.String(logicalID)})
 	if err != nil {
-		return nil, x.debugf(ctx, "Custom resource investigation: failed to resolve resource %q: %s", logicalID, errorMessage(err))
+		return nil, x.debugf(ctx, "Custom resource investigation: failed to resolve resource \"%s\": %s", logicalID, errorMessage(err))
 	}
 	if len(out.StackResources) == 0 {
 		return nil, nil

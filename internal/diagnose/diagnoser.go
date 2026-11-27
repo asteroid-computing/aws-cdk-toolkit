@@ -57,7 +57,7 @@ type Options struct {
 
 	// Exploration returns the configuration for the investigations' read-only calls, typically through the stack's lookup role, since the deploy role may not be allowed them: upstream's additionalExplorationSdkProvider.
 	// Nil runs no investigations.
-	// It is called at most once, when there is a first problem to investigate, and the diagnosers of nested change sets share what it returns; a failure is a debug message, and the investigations are skipped.
+	// It is called when there is a first problem to investigate, and again only after a call cut short by the context; the diagnosers of nested change sets share what it returns, and a failure is a debug message, after which the investigations are skipped.
 	Exploration func(context.Context) (aws.Config, error)
 }
 

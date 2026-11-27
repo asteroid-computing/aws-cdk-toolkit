@@ -243,13 +243,14 @@ func TestECSOnlyTheServicesTasks(t *testing.T) {
 func TestECSNewestTaskFirst(t *testing.T) {
 	f, x, _ := newInvestigator(t)
 	f.On("DescribeServices", service())
-	f.On("ListTasks", `{"taskArns": ["arn:aws:ecs:us-east-1:123456789012:task/my-cluster/old", "arn:aws:ecs:us-east-1:123456789012:task/my-cluster/new", "arn:aws:ecs:us-east-1:123456789012:task/my-cluster/other", "arn:aws:ecs:us-east-1:123456789012:task/my-cluster/older"]}`)
+	f.On("ListTasks", `{"taskArns": ["arn:aws:ecs:us-east-1:123456789012:task/my-cluster/old", "arn:aws:ecs:us-east-1:123456789012:task/my-cluster/new", "arn:aws:ecs:us-east-1:123456789012:task/my-cluster/other", "arn:aws:ecs:us-east-1:123456789012:task/my-cluster/older", "arn:aws:ecs:us-east-1:123456789012:task/my-cluster/oldest"]}`)
 	at := time.Unix(1_700_000_000, 0)
 	f.On("DescribeTasks", jsonBody(map[string]any{"tasks": []any{
 		stoppedTask("old", "service:my-service", at, "the old reason"),
 		stoppedTask("new", "service:my-service", at.Add(time.Minute), "the new reason"),
 		stoppedTask("other", "service:other-service", at.Add(time.Hour), "another service's reason"),
 		stoppedTask("older", "service:my-service", at.Add(-time.Minute), "an older reason"),
+		stoppedTask("oldest", "service:my-service", at.Add(-time.Hour), "the oldest reason"),
 	}}))
 	f.On("DescribeTaskDefinition", awsLogsTaskDefinition(map[string]string{"awslogs-stream-prefix": "ecs"}))
 	f.On("FilterLogEvents", jsonBody(events("", "a line")))
@@ -257,8 +258,9 @@ func TestECSNewestTaskFirst(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// Of the service's four tasks, the newest three are kept.
 	wantMessages(t, source(got, "ECS Stopped Tasks"), "Task stopped: the new reason", "(2 other failed task(s) not shown)")
-	wantJSONParams(t, f.CallsTo("DescribeTasks")[0], map[string]any{"tasks": []any{"old", "new", "other", "older"}})
+	wantJSONParams(t, f.CallsTo("DescribeTasks")[0], map[string]any{"tasks": []any{"old", "new", "other", "older", "oldest"}})
 	// The newest task's stream is the one read.
 	wantJSONParams(t, f.CallsTo("FilterLogEvents")[0], map[string]any{"logStreamNames": []any{"ecs/app/new"}})
 	wantMessages(t, sourcePrefix(got, "CloudWatch Logs:"), "a line", "(showing logs from last failed task; 2 other failed task(s) available in console)")

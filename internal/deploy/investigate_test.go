@@ -5,6 +5,7 @@ package deploy
 
 import (
 	"context"
+	"encoding/json/v2"
 	"errors"
 	"net/http"
 	"slices"
@@ -36,13 +37,14 @@ func contextsOf(t *testing.T, err error) []string {
 	return out
 }
 
-// failsWith answers DescribeStackEvents with a CREATE_FAILED event for the resource, as CloudFormation reports a resource that fails a change set's execution, which the model doesn't.
-func failsWith(e *env, logicalID, resourceType, physicalID string) {
-	at := time.Now()
+// failsWith answers DescribeStackEvents with a CREATE_FAILED event for the resource, as CloudFormation reports a resource that fails a change set's execution, which the model doesn't, and returns the event's time.
+func failsWith(e *env, logicalID, resourceType, physicalID string) time.Time {
+	at := time.Now().Truncate(time.Second).Add(time.Second)
 	e.f.Handle("DescribeStackEvents", func(c awsfake.Call) awsfake.Response {
-		event := types.StackEvent{StackId: aws.String(c.Params.Get("StackName")), StackName: aws.String("freshstack"), EventId: aws.String("failed"), LogicalResourceId: aws.String(logicalID), PhysicalResourceId: aws.String(physicalID), ResourceType: aws.String(resourceType), ResourceStatus: types.ResourceStatusCreateFailed, ResourceStatusReason: aws.String("Resource handler returned message: failed"), Timestamp: aws.Time(at.Add(time.Second))}
+		event := types.StackEvent{StackId: aws.String(c.Params.Get("StackName")), StackName: aws.String("freshstack"), EventId: aws.String("failed"), LogicalResourceId: aws.String(logicalID), PhysicalResourceId: aws.String(physicalID), ResourceType: aws.String(resourceType), ResourceStatus: types.ResourceStatusCreateFailed, ResourceStatusReason: aws.String("Resource handler returned message: failed"), Timestamp: aws.Time(at)}
 		return awsfake.Response{Status: http.StatusOK, Body: awsfake.QueryResponse("DescribeStackEvents", &cloudformation.DescribeStackEventsOutput{StackEvents: []types.StackEvent{event}})}
 	})
+	return at
 }
 
 func TestDeployInvestigatesFailures(t *testing.T) {
@@ -51,12 +53,23 @@ func TestDeployInvestigatesFailures(t *testing.T) {
 		e.f.On("ListTasks", `{"taskArns": []}`)
 		e.f.On("DescribeTaskDefinition", `{"taskDefinition": {"containerDefinitions": [{"name": "app", "logConfiguration": {"logDriver": "awslogs", "options": {"awslogs-group": "/ecs/app"}}}]}}`)
 		e.f.On("FilterLogEvents", `{"events": [{"message": "exec format error"}]}`)
-		failsWith(e, "Service", "AWS::ECS::Service", "arn:aws:ecs:bermuda-triangle-1337:123456789:service/the-cluster/the-service")
+		failed := failsWith(e, "Service", "AWS::ECS::Service", "arn:aws:ecs:bermuda-triangle-1337:123456789:service/the-cluster/the-service")
 		stack := writeStack(t, "freshstack", `{"Resources": {"Service": {"Type": "AWS::ECS::Service", "Properties": {"Fail": true}}}}`, "")
 		_, err := e.deploy(t, options{stack: stack, rollback: RollbackDisabled, exploration: func(context.Context) (aws.Config, error) { return e.f.ConfigFor("bermuda-triangle-1337"), nil }})
 		want := []string{"Service ECS Stopped Tasks: (service the-service) failed to launch a task.", "Service CloudWatch Logs: /ecs/app (container: app): exec format error"}
 		if got := contextsOf(t, err); !slices.Equal(got, want) {
 			t.Errorf("contexts = %q, want %q", got, want)
+		}
+		// The logs are read around the failure's time, which the deployment's events give.
+		var window struct {
+			StartTime int64 `json:"startTime"`
+			EndTime   int64 `json:"endTime"`
+		}
+		if err := json.Unmarshal([]byte(e.f.CallsTo("FilterLogEvents")[0].Body), &window); err != nil {
+			t.Fatal(err)
+		}
+		if start, end := failed.Add(-30*time.Minute).UnixMilli(), failed.Add(2*time.Minute).UnixMilli(); window.StartTime != start || window.EndTime != end {
+			t.Errorf("logs read from %d to %d, want %d to %d", window.StartTime, window.EndTime, start, end)
 		}
 	})
 	run(t, "a failed custom resource's function logs are looked into", func(t *testing.T, e *env) {
