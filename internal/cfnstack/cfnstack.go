@@ -82,10 +82,11 @@ func (s *Stack) Exists() bool {
 	return s.stack != nil
 }
 
-// Template returns the stack's deployed template, or an empty one when the stack doesn't exist or has no template.
-// It calls GetTemplate the first time, and returns the same template after that.
+// Template returns the stack's deployed template, or an empty one when the stack doesn't exist, has no template, or is REVIEW_IN_PROGRESS: a shell a change set created, which has never been deployed.
+// It calls GetTemplate the first time, except for a stack that doesn't exist or is REVIEW_IN_PROGRESS, and returns the same template after that.
+// Upstream calls GetTemplate on a REVIEW_IN_PROGRESS stack too, though its own comment says such a stack has no template.
 func (s *Stack) Template(ctx context.Context) (*cfntemplate.Object, error) {
-	if !s.Exists() {
+	if !s.Exists() || s.Status().IsReviewInProgress() {
 		return &cfntemplate.Object{}, nil
 	}
 	if s.template != nil {

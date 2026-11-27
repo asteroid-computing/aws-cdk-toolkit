@@ -15,7 +15,7 @@
 //   - rollback: roll the stack back, with -force skipping the resources that fail a continued rollback, or -orphan the comma-separated logical IDs given, and print what came of it as JSON: {"result": "rolled-back"} or "not-rollbackable";
 //   - skip: print whether a deployment of the stack would be skipped, as JSON: {"skip": true} or false;
 //   - delete-change-set: delete the named change set, leaving the stack, as a REVIEW_IN_PROGRESS stack whose last change set goes is left;
-//   - status: print the stack's status and the logical IDs of its template's resources, as JSON;
+//   - status: print the stack's status and the logical IDs of the resources of the template GetTemplate returns for it, as JSON;
 //   - destroy: delete the stack, if it exists, and wait for it to go, with deploy.Destroy (G.8);
 //   - destroy-app: destroy every stack of the assembly with Toolkit.Destroy, two at once, which takes no stack (G.8-D7);
 //   - deploy-app: deploy every stack of the assembly with Toolkit.Deploy, which takes no stack: -concurrency stacks at once, with rollback disabled by -no-rollback, forced by -force, by the method -method names, change-set (the default), direct or execute-change-set, executing the change set -change-set names, and writing -outputs-file;
@@ -46,6 +46,7 @@ import (
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/cloudformation"
+	"github.com/aws/aws-sdk-go-v2/service/cloudformation/types"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
 	"github.com/aws/aws-sdk-go-v2/service/ssm"
 	"github.com/aws/smithy-go"
@@ -274,7 +275,7 @@ func run(ctx context.Context, args []string, profile, region string, noRollback,
 		}
 		return diagnose.NewDescriber(cfn, io, id, args[3], diagnose.Templates{}).WaitForGone(ctx)
 	case "status":
-		return status(ctx, deployed)
+		return status(ctx, cfn, deployed)
 	}
 	return errors.New(usage)
 }
@@ -738,24 +739,33 @@ func toolkitStack(ctx context.Context, name, profile, region string) error {
 	return printJSON(map[string]string{"status": s.Status().Name, "version": s.Outputs()["BootstrapVersion"]}, nil)
 }
 
-func status(ctx context.Context, s *cfnstack.Stack) error {
-	template, err := s.Template(ctx)
-	if err != nil {
-		return err
-	}
+// status prints s's status and the logical IDs of the resources of the template GetTemplate returns for it, which it asks for a REVIEW_IN_PROGRESS stack too, unlike [cfnstack.Stack.Template].
+func status(ctx context.Context, cfn *cloudformation.Client, s *cfnstack.Stack) error {
 	out := struct {
 		Status    string   `json:"status"`
 		Resources []string `json:"resources"`
 	}{Status: s.Status().Name, Resources: []string{}}
+	if !s.Exists() {
+		return printJSON(out, nil)
+	}
+	got, err := cfn.GetTemplate(ctx, &cloudformation.GetTemplateInput{StackName: aws.String(s.Name()), TemplateStage: types.TemplateStageOriginal})
+	if err != nil {
+		return err
+	}
+	template := &cfntemplate.Object{}
+	if body := aws.ToString(got.TemplateBody); body != "" {
+		v, err := cfntemplate.ParseYAML([]byte(body))
+		if err != nil {
+			return fmt.Errorf("reading the template of stack %s: %w", s.Name(), err)
+		}
+		if v, ok := v.(*cfntemplate.Object); ok {
+			template = v
+		}
+	}
 	if r, ok := template.Get("Resources"); ok {
 		if r, ok := r.(*cfntemplate.Object); ok {
 			out.Resources = r.Keys()
 		}
 	}
-	b, err := json.Marshal(out)
-	if err != nil {
-		return err
-	}
-	fmt.Println(string(b))
-	return nil
+	return printJSON(out, nil)
 }

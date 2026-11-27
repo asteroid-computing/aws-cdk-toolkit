@@ -153,6 +153,23 @@ func TestLookupProcessedTemplate(t *testing.T) {
 	}
 }
 
+func TestTemplateOfReviewInProgressStack(t *testing.T) {
+	f := awsfake.New(t)
+	f.On("DescribeStacks", describeStacks(strings.Replace(stackMember("S", ""), "CREATE_COMPLETE", "REVIEW_IN_PROGRESS", 1)))
+	f.On("GetTemplate", getTemplate(`{"Resources": {"R": {"Type": "Test::Resource::Type"}}}`))
+	s, err := Lookup(t.Context(), client(f), "S", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tmpl, err := s.Template(t.Context())
+	if err != nil || tmpl.Len() != 0 {
+		t.Errorf("Template = %v, %v; want an empty template", tmpl, err)
+	}
+	if n := len(f.CallsTo("GetTemplate")); n != 0 {
+		t.Errorf("%d GetTemplate calls, want none for a stack that has never been deployed", n)
+	}
+}
+
 func TestLookupMissingStack(t *testing.T) {
 	f := awsfake.New(t)
 	f.OnError("DescribeStacks", http.StatusBadRequest, doesNotExist("S"))
