@@ -8,8 +8,10 @@ package diagnose_test
 import (
 	"context"
 	"encoding/json/v2"
+	"errors"
 	"net/http"
 	"regexp"
+	"slices"
 	"testing"
 	"time"
 
@@ -26,11 +28,6 @@ import (
 // The CloudTrail investigation wiring tests of upstream's stack-diagnoser.test.ts.
 
 const wiringStackARN = "arn:aws:cloudformation:us-east-1:123456789012:stack/MyStack/abc"
-
-// exploring gives the diagnoser exploration access to the env's fake.
-func (e *env) exploring(o *diagnose.Options) {
-	o.Exploration = func(context.Context) (aws.Config, error) { return e.f.ConfigFor("us-east-1"), nil }
-}
 
 // trailAnswers answers ListStackResources with the resources and LookupEvents with the CloudTrail events.
 func (e *env) trailAnswers(t *testing.T, resources []types.StackResourceSummary, events ...map[string]any) {
@@ -113,6 +110,44 @@ func TestCloudTrailWiring(t *testing.T) {
 		wantProblem(t, e.diagnoser().FromErrors(t.Context(), failedHandler(), updateFailed, diagnose.ErrorsOptions{}), cdkerr.ProblemSourceDeployment)
 		if n := len(e.f.CallsTo("LookupEvents")); n != 0 {
 			t.Errorf("LookupEvents called %d times, want none", n)
+		}
+	})
+	t.Run("the resource investigations and the sweep share one exploration", func(t *testing.T) {
+		e := newEnv(t)
+		e.f.On("DescribeServices", `{"services": []}`)
+		e.trailAnswers(t, nil, map[string]any{"eventTime": "2026-06-19T11:59:00Z", "eventSource": "s3.amazonaws.com", "eventName": "CreateBucket", "errorCode": "AccessDenied", "userIdentity": map[string]any{"arn": "arn:aws:sts::123456789012:assumed-role/MyStack-Role-abc123/session"}})
+		calls := 0
+		counting := func(o *diagnose.Options) {
+			o.Exploration = func(context.Context) (aws.Config, error) { calls++; return e.f.ConfigFor("us-east-1"), nil }
+		}
+		errs := []stackevents.ResourceError{{StackARN: wiringStackARN, LogicalID: "Service", ResourceType: "AWS::ECS::Service", PhysicalID: "my-cluster/my-service", Message: "failed", Timestamp: time.Now().Add(-time.Hour)}}
+		principals := []stackevents.OperationPrincipal{{StackARN: wiringStackARN, LogicalID: "Role", ResourceType: "AWS::IAM::Role", PhysicalID: "MyStack-Role-abc123"}}
+		p := wantProblem(t, e.diagnoser(counting).FromErrors(t.Context(), errs, updateFailed, diagnose.ErrorsOptions{RollbackEnabled: true, Principals: principals}), cdkerr.ProblemSourceDeployment)
+		var got []string
+		for _, c := range p.Problems[0].AdditionalContext {
+			got = append(got, c.Source)
+		}
+		if want := []string{"ECS Service", "CloudTrail Errors"}; !slices.Equal(got, want) || calls != 1 {
+			t.Errorf("context sources = %q after %d explorations, want %q after one", got, calls, want)
+		}
+	})
+	t.Run("a cancellation during the sweep fails the diagnosis with the context's error, and nothing more is read", func(t *testing.T) {
+		e := newEnv(t)
+		e.f.On("ListStackResources", awsfake.QueryResponse("ListStackResources", &cloudformation.ListStackResourcesOutput{StackResourceSummaries: []types.StackResourceSummary{{LogicalResourceId: aws.String("CrHandler"), ResourceType: aws.String("AWS::Lambda::Function"), PhysicalResourceId: aws.String("MyStack-CrHandler-abc123def456")}}}))
+		ctx, cancel := context.WithCancel(t.Context())
+		e.f.Handle("LookupEvents", func(awsfake.Call) awsfake.Response {
+			cancel()
+			return awsfake.Response{Status: http.StatusOK, Body: `{"Events": []}`}
+		})
+		// A recent failure, whose sweep a delivery probe would follow.
+		errs := failedHandler()
+		errs[0].Timestamp = time.Now()
+		d := e.diagnoser(e.exploring).FromErrors(ctx, errs, updateFailed, diagnose.ErrorsOptions{})
+		if d.Kind != diagnose.ErrorDiagnosing || !errors.Is(d.Err(), context.Canceled) {
+			t.Errorf("diagnosis = %+v, want an error diagnosing that is the cancellation", d)
+		}
+		if n := len(e.f.CallsTo("LookupEvents")); n != 1 {
+			t.Errorf("LookupEvents called %d times, want the sweep's one call", n)
 		}
 	})
 	t.Run("a stack's events give the investigation its principals when it is diagnosed from them", func(t *testing.T) {
