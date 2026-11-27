@@ -417,6 +417,14 @@ func TestValidateOnline(t *testing.T) {
 			t.Errorf("asset start messages %q, want a build's, then a publish's", starts)
 		}
 	})
+	t.Run("a template too large to pass directly is uploaded before its change set", func(t *testing.T) {
+		e := newDeployEnv(t)
+		toolkitStack(e, "23")
+		if _, err := e.validate(t, large, ValidateOptions{}); err != nil {
+			t.Fatal(err)
+		}
+		wantLargeTemplateUploaded(t, e, "CreateChangeSet")
+	})
 	t.Run("only templates are published: not a stack's Lambda code", func(t *testing.T) {
 		e := newDeployEnv(t)
 		if _, err := e.validate(t, fixture("stack-with-asset"), ValidateOptions{}); err != nil {

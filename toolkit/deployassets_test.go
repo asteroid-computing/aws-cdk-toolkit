@@ -330,16 +330,6 @@ func TestDeployAssets(t *testing.T) {
 
 // A template too large to pass to CloudFormation directly, of a stack that doesn't publish its template, is uploaded to the staging bucket before the stack is deployed, as F.3's BodyParameter adds it to the deployment's own asset manifest (F.3, H.2).
 func TestDeployLargeTemplate(t *testing.T) {
-	large := func(t *testing.T) Source {
-		return inDir(writeAssembly(t, handStack{id: "Large", resources: map[string]any{"Handle": map[string]any{"Type": "AWS::CloudFormation::WaitConditionHandle", "Metadata": map[string]any{"Padding": strings.Repeat("x", 60*1024)}}}}))(t)
-	}
-	toolkitStack := func(e *deployEnv, version string) {
-		e.m.CreateStackSync(awsfake.StackSetup{Name: "CDKToolkit", Outputs: []types.Output{
-			{OutputKey: aws.String("BucketName"), OutputValue: aws.String("cdk-hnb659fds-assets-11111-eu-west-3")},
-			{OutputKey: aws.String("BucketDomainName"), OutputValue: aws.String("staging.example")},
-			{OutputKey: aws.String("BootstrapVersion"), OutputValue: aws.String(version)},
-		}})
-	}
 	for _, tc := range []struct {
 		method DeploymentMethod
 		op     string
@@ -350,18 +340,7 @@ func TestDeployLargeTemplate(t *testing.T) {
 			if _, err := e.deploy(t, large, DeployOptions{Method: tc.method}); err != nil {
 				t.Fatal(err)
 			}
-			puts := e.f.CallsTo("PutObject")
-			if len(puts) != 1 {
-				t.Fatalf("%d uploads, want the template's", len(puts))
-			}
-			key := puts[0].Params.Get("Key")
-			if !strings.HasPrefix(key, "cdk/Large/") || !strings.HasSuffix(key, ".yml") || puts[0].Params.Get("Bucket") != "cdk-hnb659fds-assets-11111-eu-west-3" {
-				t.Errorf("uploaded %s to %s, want cdk/Large/<hash>.yml in the staging bucket", key, puts[0].Params.Get("Bucket"))
-			}
-			u := "https://staging.example/" + key
-			if put, created := e.opIndex("PutObject", anyCall), e.opIndex(tc.op, func(c awsfake.Call) bool { return c.Params.Get("TemplateURL") == u }); created < 0 || put > created {
-				t.Errorf("uploaded at call %d, %s from %s at %d; want the upload first", put, tc.op, u, created)
-			}
+			wantLargeTemplateUploaded(t, e, tc.op)
 			// Built and then published outside any span, with no stack name in the messages, as upstream's publishAssets sends them.
 			if builds, publishes := spans(e); builds != 0 || publishes != 0 {
 				t.Errorf("%d build and %d publish spans, want none", builds, publishes)
@@ -462,4 +441,35 @@ func TestDeployLargeTemplate(t *testing.T) {
 			t.Errorf("Deploy() = %v, uploaded %q; want TemplateTooLargeToDeploy and nothing uploaded", err, e.uploaded())
 		}
 	})
+}
+
+// large is the source of a stack named Large, in account 11111 in eu-west-3, with no template asset and a template too large to pass to CloudFormation directly.
+func large(t *testing.T) Source {
+	return inDir(writeAssembly(t, handStack{id: "Large", resources: map[string]any{"Handle": map[string]any{"Type": "AWS::CloudFormation::WaitConditionHandle", "Metadata": map[string]any{"Padding": strings.Repeat("x", 60*1024)}}}}))(t)
+}
+
+// toolkitStack sets up the bootstrap stack of account 11111 in eu-west-3, at version, whose staging bucket a large template is uploaded to.
+func toolkitStack(e *deployEnv, version string) {
+	e.m.CreateStackSync(awsfake.StackSetup{Name: "CDKToolkit", Outputs: []types.Output{
+		{OutputKey: aws.String("BucketName"), OutputValue: aws.String("cdk-hnb659fds-assets-11111-eu-west-3")},
+		{OutputKey: aws.String("BucketDomainName"), OutputValue: aws.String("staging.example")},
+		{OutputKey: aws.String("BootstrapVersion"), OutputValue: aws.String(version)},
+	}})
+}
+
+// wantLargeTemplateUploaded fails the test unless large's template was uploaded once, to the staging bucket, before the first op call that names its URL.
+func wantLargeTemplateUploaded(t *testing.T, e *deployEnv, op string) {
+	t.Helper()
+	puts := e.f.CallsTo("PutObject")
+	if len(puts) != 1 {
+		t.Fatalf("%d uploads, want the template's", len(puts))
+	}
+	key := puts[0].Params.Get("Key")
+	if !strings.HasPrefix(key, "cdk/Large/") || !strings.HasSuffix(key, ".yml") || puts[0].Params.Get("Bucket") != "cdk-hnb659fds-assets-11111-eu-west-3" {
+		t.Errorf("uploaded %s to %s, want cdk/Large/<hash>.yml in the staging bucket", key, puts[0].Params.Get("Bucket"))
+	}
+	u := "https://staging.example/" + key
+	if put, created := e.opIndex("PutObject", anyCall), e.opIndex(op, func(c awsfake.Call) bool { return c.Params.Get("TemplateURL") == u }); created < 0 || put > created {
+		t.Errorf("uploaded at call %d, %s from %s at %d; want the upload first", put, op, u, created)
+	}
 }

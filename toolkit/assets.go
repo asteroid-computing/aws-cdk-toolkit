@@ -7,6 +7,7 @@ package toolkit
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -121,6 +122,30 @@ func (s *assetSteps) publishTemplates(ctx context.Context, stack *cloudassembly.
 			if err := s.publisher.Publish(ctx, e, assets.PublishOptions{AllowCrossAccount: allow}); err != nil {
 				return err
 			}
+		}
+	}
+	return nil
+}
+
+// publishAdded builds and then publishes each asset [cfnstack.BodyParameter] added to m for stack, whose resolved environment is env: the template too large to pass directly, before the change set is created, for a deployment and for the change sets of a diff and of online validation: upstream's publishAssets of its legacy asset manifest, here through the action's publisher, a build then a publish.
+// The assets' sources are relative to the assembly's directory; their messages carry no stack name and no span, and they are published with the cross-account rule of env, unforced, as upstream's are.
+func (s *assetSteps) publishAdded(ctx context.Context, stack *cloudassembly.Stack, env cloudassembly.Environment, m *assets.Manifest) error {
+	entries := m.Entries()
+	if len(entries) == 0 {
+		return nil
+	}
+	allow, err := s.allowCrossAccount(ctx, stack, env)
+	if err != nil {
+		return err
+	}
+	for _, a := range entries {
+		// The manifest is the deployment's own, kept apart from the assembly's manifests, as upstream's publisher for it is a new one.
+		e := assets.Entry{Dir: stack.Assembly.Dir, Asset: a, Env: env, Manifest: fmt.Sprintf("%p", m)}
+		if err := s.publisher.Build(ctx, e); err != nil {
+			return err
+		}
+		if err := s.publisher.Publish(ctx, e, assets.PublishOptions{AllowCrossAccount: allow}); err != nil {
+			return err
 		}
 	}
 	return nil

@@ -56,6 +56,7 @@ const onlinePluginName = "CloudFormation"
 // Any error in a stack's online validation, such as missing credentials or a refused request, is sent as CDK_TOOLKIT_W9602 and validation goes on with the next stack, as upstream's is, so that it doesn't change the conclusion; but an error from the host fails the action, as in every other action, where upstream's is sent as CDK_TOOLKIT_W9602 too (M.10-D7).
 // The change set gets the parameters a deployment with the zero [StackParameters] would send, every deployed value kept and the template's defaults for the rest, where upstream's gets the defaults alone; so a new stack with a parameter without a default gets CDK_TOOLKIT_W9602, as a deployment of it would fail, but an existing one that has a value is validated (M.10-D4).
 // A violation's template path is the stack's template file, where upstream's is "<stack name>.template.json", which names no file for a stack in a stage (M.10-D8).
+// A template too large to pass directly, of a stack without a template asset, is uploaded to the staging bucket before its change set is created, as a deployment's is, where upstream adds it to an asset manifest it discards, so that the change set names an object never uploaded.
 //
 // When no report has a violation, CDK_TOOLKIT_I9600 carries the result, even when a report concludes in failure without one; otherwise CDK_TOOLKIT_E9600 does, with the reports' text.
 //
@@ -257,7 +258,7 @@ type changeSetEnv struct {
 	role     string // the execution role, its placeholders replaced
 }
 
-// prepare prepares s's environment for a change set that is never executed, in upstream's order: the stack's deploy role, for writing; the stack's templates published, as its asset manifests publish them (M.10-D5); the template body; the stack looked up, without deleting a failed creation; the execution role, its placeholders replaced; and a diagnoser that traces problems to s's constructs, without hook details: upstream's prepareChangeSetEnv.
+// prepare prepares s's environment for a change set that is never executed, in upstream's order: the stack's deploy role, for writing; the stack's templates published, as its asset manifests publish them; the template body, a template too large to pass directly uploaded as a deployment's is; the stack looked up, without deleting a failed creation; the execution role, its placeholders replaced; and a diagnoser that traces problems to s's constructs, without hook details: upstream's prepareChangeSetEnv.
 // The bootstrap stack's version is checked only for the asset manifests, as upstream's is.
 func (c *changeSetPrep) prepare(ctx context.Context, s *cloudassembly.Stack) (changeSetEnv, error) {
 	target, err := c.access.ForStack(ctx, s, awsauth.ForWriting)
@@ -271,9 +272,13 @@ func (c *changeSetPrep) prepare(ctx context.Context, s *cloudassembly.Stack) (ch
 	lookup := func(ctx context.Context) (cfnstack.ToolkitInfo, error) {
 		return env.Toolkit(ctx)
 	}
-	// J.6-D9: mirrors upstream pending review: the manifest a template too large to pass directly is added to is discarded, as upstream's AssetManifestBuilder is, so such a template isn't uploaded.
-	template, err := cfnstack.BodyParameter(ctx, c.io, s, target.Environment, &assets.Manifest{}, lookup, nil)
+	// A template too large to pass directly is uploaded before the change set names it, where upstream adds it to an AssetManifestBuilder it discards, so that its change set names an object never uploaded.
+	added := &assets.Manifest{}
+	template, err := cfnstack.BodyParameter(ctx, c.io, s, target.Environment, added, lookup, nil)
 	if err != nil {
+		return changeSetEnv{}, err
+	}
+	if err := c.steps.publishAdded(ctx, s, target.Environment, added); err != nil {
 		return changeSetEnv{}, err
 	}
 	cfn := cloudformation.NewFromConfig(target.Config, awsauth.CloudFormationOptions)

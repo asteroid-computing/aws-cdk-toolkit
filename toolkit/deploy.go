@@ -897,29 +897,9 @@ func (st *stackDeployment) hotswap(ctx context.Context, m *HotswapDeployment, de
 	return &deploy.Deployed{NoOp: true, StackARN: stackARN, Outputs: deployed.Outputs()}, nil, nil
 }
 
-// publishAdded builds and then publishes each asset the deployment added to m, the template too large to pass directly that F.3 uploads, before the change set is created: upstream's publishAssets of its legacy asset manifest, here through the action's publisher, a build then a publish (H.2).
-// The assets' sources are relative to the assembly's directory; their messages carry no stack name and no span, and they are published with the cross-account rule of the stack's environment, unforced, as upstream's are.
+// publishAdded builds and then publishes each asset the deployment added to m, the template too large to pass directly, before the change set is created, as [assetSteps.publishAdded] does, in the stack's environment.
 func (st *stackDeployment) publishAdded(ctx context.Context, m *assets.Manifest) error {
-	entries := m.Entries()
-	if len(entries) == 0 {
-		return nil
-	}
-	steps := st.d.steps
-	allow, err := steps.allowCrossAccount(ctx, st.s, st.target.env)
-	if err != nil {
-		return err
-	}
-	for _, a := range entries {
-		// The manifest is the deployment's own, kept apart from the assembly's manifests, as upstream's publisher for it is a new one.
-		e := assets.Entry{Dir: st.s.Assembly.Dir, Asset: a, Env: st.target.env, Manifest: fmt.Sprintf("%p", m)}
-		if err := steps.publisher.Build(ctx, e); err != nil {
-			return err
-		}
-		if err := steps.publisher.Publish(ctx, e, assets.PublishOptions{AllowCrossAccount: allow}); err != nil {
-			return err
-		}
-	}
-	return nil
+	return st.d.steps.publishAdded(ctx, st.s, st.target.env, m)
 }
 
 // execute executes a pass's change set, or deploys it directly.

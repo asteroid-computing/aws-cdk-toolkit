@@ -98,8 +98,17 @@ func TestDiffChangeSetParameters(t *testing.T) {
 	})
 }
 
-// J.6-D9: the change-set method publishes the stack's template first; until the publishing of the template the body parameter adds lands, in K.7, only a stack's template asset is published.
+// The change-set method publishes the stack's template first: its template asset, or a template too large to pass directly that has none, which upstream never uploads.
 func TestDiffChangeSetPublishesTemplates(t *testing.T) {
+	t.Run("a template too large to pass directly is uploaded before its change set", func(t *testing.T) {
+		e := newDiffEnv(t)
+		toolkitStack(e, "23")
+		e.mustDiff(t, large, DiffOptions{Method: &ChangeSetDiff{NoFallback: true}})
+		wantLargeTemplateUploaded(t, e, "CreateChangeSet")
+		if e.hasText(fallbackInfo) {
+			t.Error("the diff fell back to the templates, want the change set's")
+		}
+	})
 	t.Run("a stack's template asset is published before its change set", func(t *testing.T) {
 		e := newDiffEnv(t)
 		e.mustDiff(t, fixture("stack-with-bucket"), DiffOptions{Method: &ChangeSetDiff{NoFallback: true}})
