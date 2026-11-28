@@ -50,12 +50,12 @@ type Logs interface {
 type Monitor struct {
 	io *iohelper.Helper
 
-	mu    sync.Mutex
-	start int64 // when the log groups added from now on are read from, in milliseconds since the epoch
-	envs  []*envGroups
-	id    string
-	stop  chan struct{} // nil while the monitor isn't running
-	done  chan struct{}
+	mu     sync.Mutex
+	start  int64 // when the log groups added from now on are read from, in milliseconds since the epoch
+	envs   []*envGroups
+	id     string
+	cancel context.CancelFunc // cancels the running monitor's reads; nil while the monitor isn't running
+	done   chan struct{}
 
 	hostErr error // the first error the host returned to the goroutine; read once it is done
 }
@@ -118,70 +118,73 @@ next:
 // A read that is throttled is a debug message, and the log group is read again next time; any other failure to read a log group is sent as CDK_TOOLKIT_E5035, and the other log groups' events are still sent.
 // Start returns an error only when the host does, and the monitor is then not running.
 func (m *Monitor) Start(ctx context.Context) error {
-	// The channels are set before the first read, so that a Stop during it waits for it and stops the goroutine.
-	stop, done := make(chan struct{}), make(chan struct{})
+	// The monitor is marked running before the first read, so that a Stop during it cancels it and stops the goroutine.
+	readCtx, cancel := context.WithCancel(ctx)
+	done := make(chan struct{})
 	m.mu.Lock()
 	m.id = uuid.NewV4().String()
-	m.stop, m.done = stop, done
+	m.cancel, m.done = cancel, done
 	ev := m.controlEvent()
 	m.mu.Unlock()
 	err := m.io.Notify(ctx, iohost.ToolkitI5032.Msg("Start monitoring log groups", ev))
 	if err == nil {
-		err = m.read(ctx, 0)
+		err = m.read(ctx, readCtx)
 	}
 	if err != nil {
 		m.mu.Lock()
-		if m.stop == stop {
-			m.stop, m.done = nil, nil
+		if m.done == done {
+			m.cancel, m.done = nil, nil
 		}
 		m.mu.Unlock()
+		cancel()
 		close(done)
 		return err
 	}
-	go m.run(ctx, stop, done)
+	go m.run(ctx, readCtx, done)
 	return nil
 }
 
-func (m *Monitor) run(ctx context.Context, stop, done chan struct{}) {
+// run reads the log groups with readCtx every [PollingInterval], and sends their events with ctx, until readCtx is done.
+func (m *Monitor) run(ctx, readCtx context.Context, done chan struct{}) {
 	defer close(done)
 	for {
 		t := time.NewTimer(PollingInterval)
 		select {
-		case <-ctx.Done():
-			t.Stop()
-			return
-		case <-stop:
+		case <-readCtx.Done():
 			t.Stop()
 			return
 		case <-t.C:
 		}
-		if err := m.read(ctx, 0); err != nil && m.hostErr == nil {
+		if err := m.read(ctx, readCtx); err != nil && m.hostErr == nil {
 			m.hostErr = err
 		}
 	}
 }
 
-// Stop stops reading, waiting for a read in flight to finish, Start's first read included, reads the log groups once more, sends CDK_TOOLKIT_I5034, and forgets the log groups: upstream's deactivate.
+// Stop stops reading, cancelling a read in flight, Start's first read included, and waiting for the events it had read to be sent, then reads the log groups once more, sends CDK_TOOLKIT_I5034, and forgets the log groups: upstream's deactivate.
+// A log group whose read was cancelled is read by the last read from where that read began, so that its events are still sent.
 // Log groups added from then on are read from the time Stop returns.
 //
 // The last read runs under [context.WithoutCancel], so that the events logged since the previous read are sent even when ctx is cancelled.
-// It gives up on a log group not read within 30 seconds, whose failure is then sent as CDK_TOOLKIT_E5035, so that a stalled connection can't hold Stop.
+// It gives up on a log group not read within 30 seconds, whose failure is then sent as CDK_TOOLKIT_E5035, so that a stalled connection can't hold it.
 // A monitor that isn't running isn't read, but still sends CDK_TOOLKIT_I5034 and forgets its log groups.
 // Stop returns an error only when the host does.
 func (m *Monitor) Stop(ctx context.Context) error {
 	ctx = context.WithoutCancel(ctx)
 	m.mu.Lock()
-	stop, done := m.stop, m.done
-	m.stop, m.done = nil, nil
+	cancel, done := m.cancel, m.done
+	m.cancel, m.done = nil, nil
 	m.mu.Unlock()
 	var err error
-	if stop != nil {
-		close(stop)
+	if cancel != nil {
+		cancel()
 		<-done
 		err, m.hostErr = m.hostErr, nil
-		if rerr := m.read(ctx, lastReadLimit); rerr != nil && err == nil {
+		readCtx, cancelRead := context.WithTimeout(ctx, lastReadLimit)
+		if rerr := m.read(ctx, readCtx); rerr != nil && err == nil {
 			err = rerr
 		}
+		cancelRead()
 	}
 	m.mu.Lock()
 	ev := m.controlEvent()
@@ -214,16 +217,10 @@ type result struct {
 	err    error
 }
 
-// read reads every log group at once, and sends their events, and their failures, in the order the log groups were added: upstream's tick.
-// When limit isn't zero, a log group not read within limit fails, while its events are still sent with ctx.
+// read reads every log group at once with readCtx, and sends their events, and their failures, with ctx, in the order the log groups were added: upstream's tick.
+// A log group whose read fails once ctx is done or readCtx is cancelled is skipped, and read from the same time next; one whose read fails because readCtx's deadline passed is a failure like any other.
 // It returns an error only when the host does.
-func (m *Monitor) read(ctx context.Context, limit time.Duration) error {
-	readCtx := ctx
-	if limit > 0 {
-		var cancel context.CancelFunc
-		readCtx, cancel = context.WithTimeout(ctx, limit)
-		defer cancel()
-	}
+func (m *Monitor) read(ctx, readCtx context.Context) error {
 	m.mu.Lock()
 	var results []*result
 	var reads []func()
@@ -253,8 +250,8 @@ func (m *Monitor) read(ctx context.Context, limit time.Duration) error {
 
 	for _, r := range results {
 		if r.err != nil {
-			// A read cut short by cancellation says nothing about the log group.
-			if ctx.Err() != nil {
+			// A read cut short by cancellation, of the action or by Stop, says nothing about the log group.
+			if ctx.Err() != nil || errors.Is(readCtx.Err(), context.Canceled) {
 				continue
 			}
 			if err := m.reportError(ctx, r.err); err != nil {

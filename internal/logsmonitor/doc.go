@@ -14,7 +14,7 @@
 //
 //   - A failure to find a stack's log groups is sent by [Monitor.AddStack] as CDK_TOOLKIT_E5035, the code of the monitor's own failures, and never becomes the result of the stack's deployment.
 //     Upstream's deploy finds them in the finally of the stack's deployment, so the failure replaces the deployment's own error, or fails a deployment that succeeded.
-//   - [Monitor.Stop] reads the log groups once more, for at most 30 seconds, before it sends CDK_TOOLKIT_I5034, so that the events logged since the last read are sent.
+//   - [Monitor.Stop] cancels a read in flight, then reads the log groups once more, for at most 30 seconds, before it sends CDK_TOOLKIT_I5034, so that the events logged since the last read are sent.
 //     Upstream's deactivate stops reading at once and forgets the log groups, so those events are never read.
 //   - [FindLogGroups] makes no STS call for the partition.
 //     Upstream's finder asks STS for it, to build a template evaluator whose functions it never calls, so a failure of that call fails the finder.

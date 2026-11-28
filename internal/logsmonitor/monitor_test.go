@@ -303,7 +303,7 @@ func TestMonitorStopReadsOnceMore(t *testing.T) {
 	})
 }
 
-// blockingLogs answers each FilterLogEvents call with one event, "read <n>" for the nth call, and holds the call numbered block until release is closed, or fails it with the context's error once the context is done.
+// blockingLogs answers each FilterLogEvents call with one event, "read <n>" for the nth call, and holds the call numbered block until release is closed, or, as a stalled connection does, fails it with the context's error once the context is done.
 type blockingLogs struct {
 	block   int
 	release chan struct{}
@@ -333,22 +333,79 @@ func (l *blockingLogs) callCount() int {
 	return l.calls
 }
 
-// stopDuringRead calls Stop while the read numbered block is held, checks that Stop waits for it, then releases it and returns Stop's error.
-func stopDuringRead(t *testing.T, m *Monitor, rec *toolkittest.Recorder, logs *blockingLogs) error {
+// holdingHost records the messages it is sent, but holds the nth with code until release is closed, then fails it with err, or records it when err is nil; a held message whose context is done fails with the context's error.
+type holdingHost struct {
+	toolkittest.Recorder
+	code    string
+	n       int
+	release chan struct{}
+	err     error
+
+	mu   sync.Mutex
+	seen int
+}
+
+func (h *holdingHost) Notify(ctx context.Context, msg iohost.Message) error {
+	if msg.Code == h.code {
+		h.mu.Lock()
+		h.seen++
+		held := h.seen == h.n
+		h.mu.Unlock()
+		if held {
+			select {
+			case <-h.release:
+			case <-ctx.Done():
+				return ctx.Err()
+			}
+			if h.err != nil {
+				return h.err
+			}
+		}
+	}
+	return h.Recorder.Notify(ctx, msg)
+}
+
+// stopWhileHeld calls Stop while host holds a message, checks that Stop waits for it, then releases it and returns Stop's error.
+func stopWhileHeld(t *testing.T, m *Monitor, host *holdingHost) error {
 	t.Helper()
 	stopped := make(chan error)
 	go func() { stopped <- m.Stop(t.Context()) }()
 	synctest.Wait()
-	if slices.Contains(codes(rec), "I5034") {
-		t.Errorf("messages = %q before the read in flight finished, want Stop to wait for it", codes(rec))
+	if slices.Contains(codes(&host.Recorder), "I5034") {
+		t.Errorf("messages = %q before the held message was sent, want Stop to wait for it", codes(&host.Recorder))
 	}
-	close(logs.release)
+	close(host.release)
 	return <-stopped
 }
 
 func TestMonitorStopWaitsForTick(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		logs := &blockingLogs{block: 2, release: make(chan struct{})}
+		// The tick's event, the second I5033, is held.
+		host := &holdingHost{code: iohost.ToolkitI5033.ID, n: 2, release: make(chan struct{})}
+		m := New(iohelper.New(host, iohost.ActionDeploy), time.UnixMilli(t100))
+		m.Add(testEnv, &blockingLogs{}, []string{"loggroup"})
+		if err := m.Start(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(PollingInterval)
+		synctest.Wait()
+		if err := stopWhileHeld(t, m, host); err != nil {
+			t.Fatal(err)
+		}
+		if got, want := codes(&host.Recorder), []string{"I5032", "I5033", "I5033", "I5033", "I5034"}; !slices.Equal(got, want) {
+			t.Errorf("messages = %q, want %q", got, want)
+		}
+		want := []string{"[loggroup] " + clock(t102+1) + " read 1", "[loggroup] " + clock(t102+2) + " read 2", "[loggroup] " + clock(t102+3) + " read 3"}
+		if got := lines(&host.Recorder, iohost.ToolkitI5033.ID); !slices.Equal(got, want) {
+			t.Errorf("I5033 = %q, want the tick's events before the last read's, %q", got, want)
+		}
+	})
+}
+
+func TestMonitorStopCancelsTick(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		// The tick's read, the second, never answers.
+		logs := &blockingLogs{block: 2}
 		m, rec := newMonitor()
 		m.Add(testEnv, logs, []string{"loggroup"})
 		if err := m.Start(t.Context()); err != nil {
@@ -356,35 +413,44 @@ func TestMonitorStopWaitsForTick(t *testing.T) {
 		}
 		time.Sleep(PollingInterval)
 		synctest.Wait()
-		if err := stopDuringRead(t, m, rec, logs); err != nil {
+		began := time.Now()
+		if err := m.Stop(t.Context()); err != nil {
 			t.Fatal(err)
 		}
-		if got, want := codes(rec), []string{"I5032", "I5033", "I5033", "I5033", "I5034"}; !slices.Equal(got, want) {
+		if got := time.Since(began); got != 0 {
+			t.Errorf("Stop took %v, want it to cancel the read in flight at once", got)
+		}
+		// The cancelled read is no failure, and the last read reads the log group in its place.
+		if got, want := codes(rec), []string{"I5032", "I5033", "I5033", "I5034"}; !slices.Equal(got, want) {
 			t.Errorf("messages = %q, want %q", got, want)
 		}
-		want := []string{"[loggroup] " + clock(t102+1) + " read 1", "[loggroup] " + clock(t102+2) + " read 2", "[loggroup] " + clock(t102+3) + " read 3"}
+		want := []string{"[loggroup] " + clock(t102+1) + " read 1", "[loggroup] " + clock(t102+3) + " read 3"}
 		if got := lines(rec, iohost.ToolkitI5033.ID); !slices.Equal(got, want) {
-			t.Errorf("I5033 = %q, want the tick's events before the last read's, %q", got, want)
+			t.Errorf("I5033 = %q, want %q", got, want)
 		}
 	})
 }
 
 func TestMonitorStopDuringStart(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		logs := &blockingLogs{block: 1, release: make(chan struct{})}
+		// Start's read, the first, never answers.
+		logs := &blockingLogs{block: 1}
 		m, rec := newMonitor()
 		m.Add(testEnv, logs, []string{"loggroup"})
 		started := make(chan error)
 		go func() { started <- m.Start(t.Context()) }()
 		synctest.Wait()
-		if err := stopDuringRead(t, m, rec, logs); err != nil {
+		if err := m.Stop(t.Context()); err != nil {
 			t.Fatal(err)
 		}
 		if err := <-started; err != nil {
 			t.Fatal(err)
 		}
-		if got, want := codes(rec), []string{"I5032", "I5033", "I5033", "I5034"}; !slices.Equal(got, want) {
+		if got, want := codes(rec), []string{"I5032", "I5033", "I5034"}; !slices.Equal(got, want) {
 			t.Errorf("messages = %q, want %q", got, want)
+		}
+		if got, want := lines(rec, iohost.ToolkitI5033.ID), []string{"[loggroup] " + clock(t102+2) + " read 2"}; !slices.Equal(got, want) {
+			t.Errorf("I5033 = %q, want the last read's event, %q", got, want)
 		}
 		// A log group added once the monitor is stopped isn't read until it is started again.
 		m.Add(testEnv, logs, []string{"later"})
@@ -443,22 +509,25 @@ func TestMonitorStartFails(t *testing.T) {
 
 func TestMonitorStopDuringFailingStart(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		logs := &blockingLogs{block: 1, release: make(chan struct{})}
-		host := &failingHost{code: iohost.ToolkitI5033.ID}
+		// The event of Start's read, the first I5033, is held, then failed.
+		host := &holdingHost{code: iohost.ToolkitI5033.ID, n: 1, release: make(chan struct{}), err: errHost}
 		m := New(iohelper.New(host, iohost.ActionDeploy), time.UnixMilli(t100))
-		m.Add(testEnv, logs, []string{"loggroup"})
+		m.Add(testEnv, &blockingLogs{}, []string{"loggroup"})
 		started := make(chan error)
 		go func() { started <- m.Start(t.Context()) }()
 		synctest.Wait()
-		// Stop waits for the first read, whose event the host fails, and doesn't hang when Start gives up.
-		if err := stopDuringRead(t, m, &host.Recorder, logs); !errors.Is(err, errHost) {
-			t.Errorf("Stop = %v, want the host's error from its last read", err)
+		// Stop waits for the first read's event, and doesn't hang when Start gives up.
+		if err := stopWhileHeld(t, m, host); err != nil {
+			t.Errorf("Stop = %v, want nil", err)
 		}
 		if err := <-started; !errors.Is(err, errHost) {
 			t.Errorf("Start = %v, want the host's error", err)
 		}
-		if got, want := codes(&host.Recorder), []string{"I5032", "I5034"}; !slices.Equal(got, want) {
+		if got, want := codes(&host.Recorder), []string{"I5032", "I5033", "I5034"}; !slices.Equal(got, want) {
 			t.Errorf("messages = %q, want %q", got, want)
+		}
+		if got, want := lines(&host.Recorder, iohost.ToolkitI5033.ID), []string{"[loggroup] " + clock(t102+2) + " read 2"}; !slices.Equal(got, want) {
+			t.Errorf("I5033 = %q, want the last read's event, %q", got, want)
 		}
 	})
 }
