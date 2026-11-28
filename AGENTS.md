@@ -121,4 +121,5 @@ A squash merge makes the title the commit on `main`, and release-please builds t
 A pull request body says `Closes #N` only when merging it finishes issue N, because GitHub closes the issue on merge wherever the words appear; otherwise it says `Refs #N`.
 
 A pull request is shipped in one pass: commit, push and open it, run `/code-review high` on it and fix the real findings, and wait for CI to pass, fixing what fails.
-Then ask AJ to confirm the merge, and merge only on that yes, which covers that one pull request: `gh pr ready N`, then `gh pr merge N --squash`, or `gh stack merge N --yes --squash` for a layer of a stack, since `gh pr merge` can't merge one.
+Then ask AJ to confirm the merge, and merge only on that yes, which covers only the pull requests it names: `gh pr ready N`, then `gh pr merge N --squash`.
+A layer of a stack is merged with `gh stack merge N --yes --squash`, since `gh pr merge` can't merge one, and that also merges every unmerged layer below N, so the request names each of them, and each is marked ready first.
