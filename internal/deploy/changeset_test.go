@@ -114,6 +114,7 @@ type options struct {
 	pollingInterval  time.Duration
 	notificationARNs []string
 	ctx              context.Context
+	exploration      func(context.Context) (aws.Config, error) // the diagnoser's exploration access
 }
 
 // target returns the target of a deployment of stack, looked up as Lookup finds it.
@@ -122,7 +123,7 @@ func (e *env) target(t *testing.T, ctx context.Context, o options, stack *clouda
 	if err != nil {
 		return Target{}, err
 	}
-	d := diagnose.New(diagnose.Options{CFN: e.cfn, IO: e.io, Tracer: diagnose.NewStackTracer(stack), TopLevelStackHierarchicalID: stack.HierarchicalID()})
+	d := diagnose.New(diagnose.Options{CFN: e.cfn, IO: e.io, Tracer: diagnose.NewStackTracer(stack), TopLevelStackHierarchicalID: stack.HierarchicalID(), Exploration: o.exploration})
 	return Target{CFN: e.cfn, IO: e.io, Deployed: deployed, Artifact: stack, TerminationProtection: stack.TerminationProtection, Diagnoser: d, PollingInterval: o.pollingInterval, Express: o.express, Rollback: o.rollback}, nil
 }
 
