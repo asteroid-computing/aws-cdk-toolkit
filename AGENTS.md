@@ -22,7 +22,6 @@ When asking how something should behave, read the upstream source at that commit
   From 2026-11-19 a new decision is recorded in its issue's Decided section, in words with the date, and in `.claude/rules/<area>.md` once the code it governs exists; it is never an ADR amendment or a new ADR (AJ, 2026-11-19).
   The one exception is the rewrite of ADR 0001 that moves the upstream baseline to toolkit-lib 1.46.1, already under way on that date, which is the ADRs' last amendment.
   The ADRs in `docs/getting-started` still describe what was built before then, until each area's rules move into `.claude/rules`; where a rules file covers an area, it wins.
-- **The `pr-reviewer` subagent** (`.claude/agents/pr-reviewer.md`) reviews a pull request against its issue, the rules for the paths it changes and this file, and reports; run it before handing a pull request back.
 - **This file** holds what applies everywhere.
 
 ## Layout
@@ -44,7 +43,7 @@ When asking how something should behave, read the upstream source at that commit
   `internal/upstream` holds the upstream pin.
 - `docs/getting-started/`: the ADRs (`adr-NNNN-slug.md`), which take no new decisions, and developer documentation.
   All documentation goes here for now.
-- `.claude/rules/`: the rules that apply now, one file per area; `.claude/agents/`: the `pr-reviewer` subagent.
+- `.claude/rules/`: the rules that apply now, one file per area.
 - `.github/workflows/`: CI, which runs `./walle check`, and the release workflow.
 - `release-please-config.json`, `.release-please-manifest.json` and `CHANGELOG.md`: release-please's configuration, and the files its release pull request writes.
   Never edit the manifest or the changelog by hand; see [releasing](docs/getting-started/releasing.md).
@@ -120,3 +119,7 @@ Pull request titles should follow the same [Conventional Commits](https://www.co
 For example: `feat(cloudassembly): load nested assemblies`.
 A squash merge makes the title the commit on `main`, and release-please builds the changelog and the next version from those commits, as [releasing](docs/getting-started/releasing.md) explains.
 A pull request body says `Closes #N` only when merging it finishes issue N, because GitHub closes the issue on merge wherever the words appear; otherwise it says `Refs #N`.
+
+A pull request is shipped in one pass: commit, push and open it, run `/code-review high` on it and fix the real findings, and wait for CI to pass, fixing what fails.
+Then ask AJ to confirm the merge, and merge only on that yes, which covers only the pull requests it names: `gh pr ready N`, then `gh pr merge N --squash`.
+A layer of a stack is merged with `gh stack merge N --yes --squash`, since `gh pr merge` can't merge one, and that also merges every unmerged layer below N, so the request names each of them, and each is marked ready first.
