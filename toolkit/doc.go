@@ -235,7 +235,7 @@
 //
 //   - the result names the stack, the resources orphaned and the mapping an import of them needs, where upstream's returns nothing and writes the mapping into its final message only (M.5-D1);
 //   - it runs for every caller, where upstream refuses it unless the toolkit enables the unstable feature orphan, since this toolkit has no list of unstable features (K.1-D6);
-//   - [OrphanOptions] has no toolkit stack name option, where upstream's has one that deployStack never reads, so that upstream's steps always read the toolkit's bootstrap stack, as these do, named by [Options.ToolkitStackName] (M.5-D1);
+//   - [OrphanOptions] has no toolkit stack name option, where upstream's has one that deployStack never reads, so that upstream's steps always read the toolkit's bootstrap stack, as these do, named by [Options.ToolkitStackName];
 //   - the role option is documented as CloudFormation's execution role, which is what upstream passes it as, where upstream documents it as a role to assume (M.5-D7);
 //   - a step's error is "orphan step <n>: " and its cause, which errors.As finds, such as the deployment's error and its diagnosis (M.5-D9);
 //   - cancelling the context stops the action between steps, and once step 3 has finished the result is returned beside the error, where upstream can't be cancelled (M.5-D9);
