@@ -111,7 +111,7 @@ func (t *Toolkit) validateOnline(ctx context.Context, sv services, stacks []*clo
 	}
 	// The pass's messages go through a Host whose errors are marked, so that a stack's pass can tell a host's error from the others (M.10-D7).
 	io := sv.io.WithHost(func(h iohost.Host) iohost.Host { return markingHost{h} })
-	prep := newChangeSetPrep(io, p, t.toolkitStackName)
+	prep := newChangeSetPrep(io, p, t)
 	var violations []cloudassembly.PolicyViolation
 	for _, s := range stacks {
 		// Nothing new starts once ctx is done (M.10-D6).
@@ -244,8 +244,8 @@ type changeSetPrep struct {
 }
 
 // newChangeSetPrep returns the preparation of one action, reaching AWS through p, with a publisher of its own for the stacks' templates.
-func newChangeSetPrep(io *iohelper.Helper, p *awsauth.Provider, toolkitStackName string) *changeSetPrep {
-	registry := bootstrap.NewRegistry(toolkitStackName, io)
+func newChangeSetPrep(io *iohelper.Helper, p *awsauth.Provider, t *Toolkit) *changeSetPrep {
+	registry := t.newRegistry(io)
 	access := awsauth.NewAccess(p, io, registry)
 	return &changeSetPrep{io: io, access: access, registry: registry, steps: newAssetSteps(io, access, registry)}
 }

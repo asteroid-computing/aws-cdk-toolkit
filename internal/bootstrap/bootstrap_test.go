@@ -8,6 +8,7 @@ package bootstrap
 import (
 	"errors"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 
@@ -214,6 +215,68 @@ func TestValidateVersionFromToolkitStack(t *testing.T) {
 	x.toolkitStack("CREATE_COMPLETE", []string{"BootstrapVersion", "abc"}, nil)
 	if err := x.env().ValidateVersion(t.Context(), ptr(30), ""); err != nil {
 		t.Errorf("with a non-numeric output: %v", err)
+	}
+}
+
+// recorded is a version a registry's recorder was called with.
+type recorded struct {
+	env     cloudassembly.Environment
+	version int
+	ok      bool
+}
+
+// recording gives the fixture a registry with a recorder, and returns the versions the recorder has been called with.
+func (x *fixture) recording() *[]recorded {
+	var got []recorded
+	x.r = NewRegistry("", iohelper.New(x.rec, iohost.ActionDeploy), WithVersionRecorder(func(env cloudassembly.Environment, version int, ok bool) {
+		got = append(got, recorded{env, version, ok})
+	}))
+	return &got
+}
+
+// A check records the version it read before it can fail, for each way of reading one, and a check with nothing expected reads and records none.
+func TestValidateVersionRecords(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		setup    func(x *fixture)
+		expected *int
+		param    string
+		wantErr  string // the error's code, empty when the check passes
+		want     []recorded
+	}{
+		{"SSM parameter", func(x *fixture) { x.ssmValue("21") }, ptr(21), param, "", []recorded{{env, 21, true}}},
+		{"outdated SSM parameter", func(x *fixture) { x.ssmValue("21") }, ptr(22), param, "OutdatedBootstrapStack", []recorded{{env, 21, true}}},
+		{"toolkit stack output", func(x *fixture) { x.toolkitStack("UPDATE_COMPLETE", []string{"BootstrapVersion", "23"}, nil) }, ptr(23), "", "", []recorded{{env, 23, true}}},
+		{"outdated toolkit stack output", func(x *fixture) { x.toolkitStack("UPDATE_COMPLETE", []string{"BootstrapVersion", "23"}, nil) }, ptr(24), "", "OutdatedBootstrapStack", []recorded{{env, 23, true}}},
+		{"no output", func(x *fixture) { x.toolkitStack("CREATE_COMPLETE", nil, nil) }, ptr(1), "", "OutdatedBootstrapStack", []recorded{{env, 0, true}}},
+		{"output that isn't a number", func(x *fixture) { x.toolkitStack("CREATE_COMPLETE", []string{"BootstrapVersion", "abc"}, nil) }, ptr(30), "", "", []recorded{{env, 0, false}}},
+		{"output after access denied", func(x *fixture) {
+			x.ssmError("AccessDeniedException")
+			x.toolkitStack("UPDATE_COMPLETE", []string{"BootstrapVersion", "4"}, nil)
+		}, ptr(4), param, "", []recorded{{env, 4, true}}},
+		{"output of 5 after access denied", func(x *fixture) {
+			x.ssmError("AccessDeniedException")
+			x.toolkitStack("UPDATE_COMPLETE", []string{"BootstrapVersion", "5"}, nil)
+		}, ptr(6), param, "BootstrapVersionSsmConfirmationFailed", nil},
+		{"SSM parameter that isn't there", func(x *fixture) { x.ssmError("ParameterNotFound") }, ptr(6), param, "SsmParameterNotFound", nil},
+		{"nothing expected", func(x *fixture) {}, nil, param, "", nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			x := newFixture(t, "")
+			got := x.recording()
+			tc.setup(x)
+			err := x.env().ValidateVersion(t.Context(), tc.expected, tc.param)
+			if tc.wantErr == "" {
+				if err != nil {
+					t.Errorf("ValidateVersion = %v, want nil", err)
+				}
+			} else if ce, ok := errors.AsType[*cdkerr.Error](err); !ok || ce.Code != tc.wantErr {
+				t.Errorf("ValidateVersion = %v, want code %s", err, tc.wantErr)
+			}
+			if !slices.Equal(*got, tc.want) {
+				t.Errorf("recorded %+v, want %+v", *got, tc.want)
+			}
+		})
 	}
 }
 

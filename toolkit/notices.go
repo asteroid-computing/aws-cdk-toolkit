@@ -19,6 +19,7 @@ import (
 
 	"github.com/asteroid-computing/aws-cdk-toolkit/cdkerr"
 	"github.com/asteroid-computing/aws-cdk-toolkit/cloudassembly"
+	"github.com/asteroid-computing/aws-cdk-toolkit/internal/bootstrap"
 	"github.com/asteroid-computing/aws-cdk-toolkit/internal/iohelper"
 	"github.com/asteroid-computing/aws-cdk-toolkit/internal/notices"
 	"github.com/asteroid-computing/aws-cdk-toolkit/iohost"
@@ -148,12 +149,17 @@ func (n *Notices) AddBootstrappedEnvironment(e BootstrappedEnvironment) {
 // M.7-D10: a version that isn't a number isn't recorded, a divergence the owner approved (#99): upstream records it, holding it as NaN, and its filter then warns "While filtering notices, could not coerce bootstrap version 'NaN' into semver" and skips that environment.
 // The environment gets no bootstrap component either way; only the warning is never shown.
 //
-// This is the seam for K.3 (#175): the bootstrap registry's recording callback, called before its version check fails, is bound to it.
+// It is the callback of the bootstrap registries that [Toolkit.newRegistry] makes, which call it before a version check can fail.
 func (n *Notices) recordBootstrapVersion(env cloudassembly.Environment, version int, ok bool) {
 	if n == nil || !ok {
 		return
 	}
 	n.add(notices.Environment{Version: strconv.Itoa(version), Environment: env})
+}
+
+// newRegistry returns the bootstrap registry of one action, which records each version its checks read into the toolkit's notices, if it has any.
+func (t *Toolkit) newRegistry(io *iohelper.Helper) *bootstrap.Registry {
+	return bootstrap.NewRegistry(t.toolkitStackName, io, bootstrap.WithVersionRecorder(t.notices.recordBootstrapVersion))
 }
 
 // add records an environment once per version, account, region and name, in the order first recorded, as upstream's map keyed by them does.

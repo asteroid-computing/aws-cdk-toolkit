@@ -21,7 +21,6 @@ import (
 	"github.com/asteroid-computing/aws-cdk-toolkit/cloudassembly"
 	"github.com/asteroid-computing/aws-cdk-toolkit/internal/assets"
 	"github.com/asteroid-computing/aws-cdk-toolkit/internal/awsauth"
-	"github.com/asteroid-computing/aws-cdk-toolkit/internal/bootstrap"
 	"github.com/asteroid-computing/aws-cdk-toolkit/internal/cfnstack"
 	"github.com/asteroid-computing/aws-cdk-toolkit/internal/cfntemplate"
 	"github.com/asteroid-computing/aws-cdk-toolkit/internal/deploy"
@@ -113,7 +112,7 @@ func (t *Toolkit) Orphan(ctx context.Context, src Source, opts OrphanOptions) (*
 		return nil, err
 	}
 	io := sv.io
-	registry := bootstrap.NewRegistry(t.toolkitStackName, io)
+	registry := t.newRegistry(io)
 	access := awsauth.NewAccess(p, io, registry)
 	d := &deployment{t: t, sv: sv, a: a.Assembly, opts: DeployOptions{RoleARN: opts.RoleARN}, stacks: []*cloudassembly.Stack{s}, access: access, registry: registry, steps: newAssetSteps(io, access, registry)}
 	o := &orphaning{d: d, s: s}

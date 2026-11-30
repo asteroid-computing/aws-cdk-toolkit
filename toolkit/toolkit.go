@@ -65,7 +65,7 @@ type Options struct {
 
 	// Notices, when set, records the bootstrap version of every environment whose version the toolkit checks, for notices about bootstrap versions: upstream's Notices.get() (M.7-D2).
 	// An outdated environment is recorded before its check fails.
-	// The actions that check bootstrap versions, deploy and rollback, record into it as they arrive (K.3).
+	// Deploy, rollback, orphan, publish assets, validate and diff record into it, the actions whose checks read a bootstrap version.
 	Notices *Notices
 
 	// ContextProviderPlugins answer the context lookups an app makes with provider "plugin", by the plugin name the query gives; see [ContextProviderPlugin].

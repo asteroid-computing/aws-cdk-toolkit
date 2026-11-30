@@ -71,6 +71,8 @@ type Registry struct {
 	stackName string
 	io        *iohelper.Helper
 
+	record func(env cloudassembly.Environment, version int, ok bool)
+
 	mu    sync.Mutex
 	cache map[string]*environmentCache
 }
@@ -84,12 +86,25 @@ type environmentCache struct {
 	ssm   map[string]int
 }
 
+// RegistryOption is an option of [NewRegistry].
+type RegistryOption func(*Registry)
+
+// WithVersionRecorder makes the registry call record with each bootstrap version that its environments' version checks read, and whether it is a number, before the check can fail: upstream's validateVersion adds each version it reads to the notices, if there are any.
+// The environment is the one the check read; record may be called from several goroutines at once.
+func WithVersionRecorder(record func(env cloudassembly.Environment, version int, ok bool)) RegistryOption {
+	return func(r *Registry) { r.record = record }
+}
+
 // NewRegistry returns a registry for environments whose toolkit stack is named toolkitStackName, or [DefaultToolkitStackName] when it is empty.
-func NewRegistry(toolkitStackName string, io *iohelper.Helper) *Registry {
+func NewRegistry(toolkitStackName string, io *iohelper.Helper, opts ...RegistryOption) *Registry {
 	if toolkitStackName == "" {
 		toolkitStackName = DefaultToolkitStackName
 	}
-	return &Registry{stackName: toolkitStackName, io: io, cache: map[string]*environmentCache{}}
+	r := &Registry{stackName: toolkitStackName, io: io, cache: map[string]*environmentCache{}}
+	for _, opt := range opts {
+		opt(r)
+	}
+	return r
 }
 
 // For returns env, a resolved environment, read with cfg's credentials.
@@ -106,7 +121,7 @@ func (r *Registry) environment(env cloudassembly.Environment, cfn cfnstack.Cloud
 		r.cache[key] = c
 	}
 	r.mu.Unlock()
-	return &Environment{env: env, stackName: r.stackName, io: r.io, cfn: cfn, ssm: ssm, cache: c}
+	return &Environment{env: env, stackName: r.stackName, io: r.io, cfn: cfn, ssm: ssm, cache: c, record: r.record}
 }
 
 // VersionFromSSMParameter reads the bootstrap version in the named SSM parameter of t's environment, with t's credentials, as [awsauth.Access.ForLookup] needs it.
@@ -122,4 +137,5 @@ type Environment struct {
 	cfn       cfnstack.CloudFormation
 	ssm       SSM
 	cache     *environmentCache
+	record    func(env cloudassembly.Environment, version int, ok bool)
 }

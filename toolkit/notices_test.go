@@ -508,7 +508,7 @@ func TestNoticesRefreshCancelled(t *testing.T) {
 	}
 }
 
-// M.7-D2: a toolkit given notices records into them, through the seam K.3's bootstrap registry is bound to.
+// A toolkit given notices records into them, through the callback its bootstrap registries are given.
 func TestToolkitRecordsBootstrapVersions(t *testing.T) {
 	r := &toolkittest.Recorder{}
 	n := refreshed(t, r, "1.0.0", nil, basicBootstrapNotice)

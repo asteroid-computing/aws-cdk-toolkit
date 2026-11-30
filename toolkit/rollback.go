@@ -127,7 +127,7 @@ func (t *Toolkit) rollback(ctx context.Context, sv services, a *cloudassembly.As
 	if err != nil {
 		return nil, err
 	}
-	registry := bootstrap.NewRegistry(t.toolkitStackName, io)
+	registry := t.newRegistry(io)
 	access := awsauth.NewAccess(p, io, registry)
 	anyRollbackable := false
 	for i, s := range selection.Stacks {

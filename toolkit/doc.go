@@ -82,7 +82,7 @@
 // [NewNotices] makes one, [Notices.Refresh] fetches the notices, and [Notices.Filter] and [Notices.Display] pick and show the ones that apply.
 // Upstream's Notices is internal to toolkit-lib, and only its CLI uses it; it is public here, for a Go program that drives the toolkit to do what the CLI does (M.7-D1).
 // Upstream keeps one Notices for the whole process, into which every toolkit records the bootstrap versions it checks; here a toolkit records into the Notices passed as [Options.Notices], if any (M.7-D2).
-// The recording arrives with the actions that check bootstrap versions, deploy and rollback (K.3); until then, [Notices.AddBootstrappedEnvironment] records an environment.
+// Deploy, rollback, orphan, publish assets, validate and diff record the bootstrap version of each environment they check, before the check can fail, so that an outdated environment is recorded too; [Notices.AddBootstrappedEnvironment] records an environment a caller checks itself.
 //
 // A notice names the components it affects and the node-semver ranges of their versions, and it matches when every component of one of its conjunctions matches one the app uses, as upstream's filter decides:
 //

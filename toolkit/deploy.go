@@ -353,7 +353,7 @@ func (t *Toolkit) deploy(ctx context.Context, sv services, a *cloudassembly.Asse
 			return nil, err
 		}
 	}
-	d.registry = bootstrap.NewRegistry(t.toolkitStackName, io)
+	d.registry = t.newRegistry(io)
 	d.access = awsauth.NewAccess(p, io, d.registry)
 	d.steps = newAssetSteps(io, d.access, d.registry)
 	// The published assets are left out for every method, the execute-change-set method's included, as upstream's are.
