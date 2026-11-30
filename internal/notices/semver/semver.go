@@ -11,15 +11,15 @@
 //
 // The regular expressions are node-semver's, from its re.js, in the safeRe form node-semver matches with, which allows one white-space character where re.js allows any number.
 // The range rewriting follows its classes/range.js step by step, so that each range desugars to the comparators node-semver's does; the tests hold it to node-semver 7.8.6's range fixtures.
+// The one exception to the regular expressions is the removal of the white space after operators, which is a linear scan with node-semver's bounds on digits and identifiers, as node-semver 7.8.6's internal/trim-comparator-whitespace.js is, so that a range of any length takes time in proportion to its length.
 //
 // These differences remain; none matters for the ASCII ranges and versions notices use:
 //   - White space: a range is split into words, and a version trimmed, with strings.Fields and strings.TrimSpace, which follow unicode.IsSpace, so the regular expressions only ever see ASCII spaces.
 //     node-semver uses JavaScript's \s and trim, which agree with unicode.IsSpace except on two characters: U+FEFF, which JavaScript treats as white space and Go doesn't, so that a range such as "<\uFEFF2.0.0" is invalid here, and U+0085, which Go treats as white space and JavaScript doesn't.
 //   - Lengths are counted in bytes rather than UTF-16 code units.
-//   - safeRe also bounds a run of digits to 256 and of identifier characters to 250, which these regular expressions don't.
+//   - safeRe also bounds a run of digits to 256 and of identifier characters to 250, which these regular expressions don't, apart from the scan that removes white space after operators.
 //     No version within node-semver's 256-character limit reaches either bound, but a range can: "~*." followed by a number of more than 257 digits is any version here and invalid in node-semver.
 //   - node-semver's Range also drops repeated comparators, null-set alternatives among others, and "any version" among other comparators, which this package keeps, since none of them changes what matches.
-//   - Time: the white space after operators is removed with the regular expression node-semver 7.8.6 replaced with a linear scan, its internal/trim-comparator-whitespace.js, and that takes superlinear time on a range with a long run of digits, seconds for ten thousand, which this package accepts because the notices feed it matches is trusted.
 //
 // node-semver is copyright Isaac Z. Schlueter and Contributors, under the ISC licence, which is in the LICENSE file beside this one.
 package semver
@@ -33,50 +33,45 @@ import (
 
 // Limits from node-semver's internal/constants.js.
 const (
-	maxLength      = 256
-	maxSafeInteger = 1<<53 - 1
+	maxLength          = 256
+	maxSafeBuildLength = maxLength - 6 // the longest build identifier, with room for the shortest version, 0.0.0+
+	maxSafeInteger     = 1<<53 - 1
 )
 
 // The pieces of node-semver's regular expressions, from its internal/re.js.
 const (
-	numericIdentifier         = `0|[1-9]\d*`
-	numericIdentifierLoose    = `\d+`
-	nonNumericIdentifier      = `\d*[a-zA-Z-][a-zA-Z0-9-]*`
-	mainVersion               = `(` + numericIdentifier + `)\.(` + numericIdentifier + `)\.(` + numericIdentifier + `)`
-	mainVersionLoose          = `(` + numericIdentifierLoose + `)\.(` + numericIdentifierLoose + `)\.(` + numericIdentifierLoose + `)`
-	prereleaseIdentifier      = `(?:` + nonNumericIdentifier + `|` + numericIdentifier + `)`
-	prereleaseIdentifierLoose = `(?:` + nonNumericIdentifier + `|` + numericIdentifierLoose + `)`
-	prerelease                = `(?:-(` + prereleaseIdentifier + `(?:\.` + prereleaseIdentifier + `)*))`
-	prereleaseLoose           = `(?:-?(` + prereleaseIdentifierLoose + `(?:\.` + prereleaseIdentifierLoose + `)*))`
-	buildIdentifier           = `[a-zA-Z0-9-]+`
-	build                     = `(?:\+(` + buildIdentifier + `(?:\.` + buildIdentifier + `)*))`
-	fullPlain                 = `v?` + mainVersion + prerelease + `?` + build + `?`
-	loosePlain                = `[v=\s]*` + mainVersionLoose + prereleaseLoose + `?` + build + `?`
-	gtlt                      = `((?:<|>)?=?)`
-	xRangeIdentifier          = numericIdentifier + `|x|X|\*`
-	xRangePlain               = `[v=\s]*(` + xRangeIdentifier + `)(?:\.(` + xRangeIdentifier + `)(?:\.(` + xRangeIdentifier + `)(?:` + prerelease + `)?` + build + `?)?)?`
-	loneTilde                 = `(?:~>?)`
-	loneCaret                 = `(?:\^)`
+	numericIdentifier    = `0|[1-9]\d*`
+	nonNumericIdentifier = `\d*[a-zA-Z-][a-zA-Z0-9-]*`
+	mainVersion          = `(` + numericIdentifier + `)\.(` + numericIdentifier + `)\.(` + numericIdentifier + `)`
+	prereleaseIdentifier = `(?:` + nonNumericIdentifier + `|` + numericIdentifier + `)`
+	prerelease           = `(?:-(` + prereleaseIdentifier + `(?:\.` + prereleaseIdentifier + `)*))`
+	buildIdentifier      = `[a-zA-Z0-9-]+`
+	build                = `(?:\+(` + buildIdentifier + `(?:\.` + buildIdentifier + `)*))`
+	fullPlain            = `v?` + mainVersion + prerelease + `?` + build + `?`
+	gtlt                 = `((?:<|>)?=?)`
+	xRangeIdentifier     = numericIdentifier + `|x|X|\*`
+	xRangePlain          = `[v=\s]*(` + xRangeIdentifier + `)(?:\.(` + xRangeIdentifier + `)(?:\.(` + xRangeIdentifier + `)(?:` + prerelease + `)?` + build + `?)?)?`
+	loneTilde            = `(?:~>?)`
+	loneCaret            = `(?:\^)`
 )
 
 // The regular expressions node-semver matches with, its safeRe, which bounds white space to one character: \s* becomes \s{0,1}, written \s? here, and \s+ becomes \s{1,1}, written \s.
 // The bound matters once build metadata is stripped, which can leave two spaces where node-semver then removes only one.
 var (
-	reFull           = regexp.MustCompile(`^` + fullPlain + `$`)
-	reBuild          = regexp.MustCompile(build) // node-semver's BUILDSTRIPRE, which isn't bounded
-	reComparator     = regexp.MustCompile(`^` + gtlt + `\s?(` + fullPlain + `)$|^$`)
-	reComparatorTrim = regexp.MustCompile(`(\s?)` + gtlt + `\s?(` + loosePlain + `|` + xRangePlain + `)`)
-	reHyphenRange    = regexp.MustCompile(`^\s?(` + xRangePlain + `)\s-\s(` + xRangePlain + `)\s?$`)
-	reTilde          = regexp.MustCompile(`^` + loneTilde + xRangePlain + `$`)
-	reTildeTrim      = regexp.MustCompile(`(\s?)` + loneTilde + `\s`)
-	reCaret          = regexp.MustCompile(`^` + loneCaret + xRangePlain + `$`)
-	reCaretTrim      = regexp.MustCompile(`(\s?)` + loneCaret + `\s`)
-	reXRange         = regexp.MustCompile(`^` + gtlt + `\s?` + xRangePlain + `$`)
-	reStar           = regexp.MustCompile(`(<|>)?=?\s?\*`)
-	reGTE0           = regexp.MustCompile(`^\s?>=\s?0\.0\.0\s?$`)
-	reGTE0Pre        = regexp.MustCompile(`^\s?>=\s?0\.0\.0-0\s?$`)
-	reCoerce         = regexp.MustCompile(`(^|[^\d])(\d{1,16})(?:\.(\d{1,16}))?(?:\.(\d{1,16}))?(?:$|[^\d])`)
-	reSpaces         = regexp.MustCompile(`\s+`)
+	reFull        = regexp.MustCompile(`^` + fullPlain + `$`)
+	reBuild       = regexp.MustCompile(build) // node-semver's BUILDSTRIPRE, which isn't bounded
+	reComparator  = regexp.MustCompile(`^` + gtlt + `\s?(` + fullPlain + `)$|^$`)
+	reHyphenRange = regexp.MustCompile(`^\s?(` + xRangePlain + `)\s-\s(` + xRangePlain + `)\s?$`)
+	reTilde       = regexp.MustCompile(`^` + loneTilde + xRangePlain + `$`)
+	reTildeTrim   = regexp.MustCompile(`(\s?)` + loneTilde + `\s`)
+	reCaret       = regexp.MustCompile(`^` + loneCaret + xRangePlain + `$`)
+	reCaretTrim   = regexp.MustCompile(`(\s?)` + loneCaret + `\s`)
+	reXRange      = regexp.MustCompile(`^` + gtlt + `\s?` + xRangePlain + `$`)
+	reStar        = regexp.MustCompile(`(<|>)?=?\s?\*`)
+	reGTE0        = regexp.MustCompile(`^\s?>=\s?0\.0\.0\s?$`)
+	reGTE0Pre     = regexp.MustCompile(`^\s?>=\s?0\.0\.0-0\s?$`)
+	reCoerce      = regexp.MustCompile(`(^|[^\d])(\d{1,16})(?:\.(\d{1,16}))?(?:\.(\d{1,16}))?(?:$|[^\d])`)
+	reSpaces      = regexp.MustCompile(`\s+`)
 )
 
 // Satisfies reports whether version satisfies rng, as node-semver's satisfies(version, rng, {includePrerelease}) does.
@@ -300,7 +295,7 @@ func parseComparators(r string, includePrerelease bool) ([]comparator, bool) {
 	if m := reHyphenRange.FindStringSubmatch(r); m != nil {
 		r = hyphenReplace(m, includePrerelease)
 	}
-	r = reComparatorTrim.ReplaceAllString(r, "${1}${2}${3}")
+	r = trimComparatorWhitespace(r)
 	r = reTildeTrim.ReplaceAllString(r, "${1}~")
 	r = reCaretTrim.ReplaceAllString(r, "${1}^")
 	var parts []string
