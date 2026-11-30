@@ -1,0 +1,579 @@
+{
+  "AWSTemplateFormatVersion": null,
+  "Description": {
+    "Old": "old",
+    "New": "new",
+    "HasOld": true,
+    "HasNew": true,
+    "Different": true,
+    "Impact": ""
+  },
+  "Transform": {
+    "Old": "AWS::Serverless-2016-10-31",
+    "New": null,
+    "HasOld": true,
+    "HasNew": false,
+    "Different": true,
+    "Impact": ""
+  },
+  "Conditions": {
+    "IsProd": {
+      "Old": {
+        "Fn::Equals": [
+          {
+            "Ref": "Env"
+          },
+          "prod"
+        ]
+      },
+      "New": {
+        "Fn::Equals": [
+          {
+            "Ref": "Env"
+          },
+          "production"
+        ]
+      },
+      "HasOld": true,
+      "HasNew": true,
+      "Different": true,
+      "Impact": ""
+    }
+  },
+  "Mappings": {
+    "Regions": {
+      "Old": {
+        "us-east-1": {
+          "Ami": "ami-1"
+        }
+      },
+      "New": {
+        "us-east-1": {
+          "Ami": "ami-2"
+        }
+      },
+      "HasOld": true,
+      "HasNew": true,
+      "Different": true,
+      "Impact": ""
+    }
+  },
+  "Metadata": {
+    "Owner": {
+      "Old": "team-a",
+      "New": "team-b",
+      "HasOld": true,
+      "HasNew": true,
+      "Different": true,
+      "Impact": ""
+    }
+  },
+  "Outputs": {
+    "BucketName": {
+      "Old": {
+        "Value": {
+          "Ref": "Bucket"
+        }
+      },
+      "New": {
+        "Value": {
+          "Ref": "Bucket"
+        },
+        "Export": {
+          "Name": "bucket"
+        }
+      },
+      "HasOld": true,
+      "HasNew": true,
+      "Different": true,
+      "Impact": ""
+    }
+  },
+  "Parameters": {
+    "Env": {
+      "Old": {
+        "Type": "String",
+        "Default": "dev"
+      },
+      "New": {
+        "Type": "String",
+        "Default": "dev"
+      },
+      "HasOld": true,
+      "HasNew": true,
+      "Different": false,
+      "Impact": ""
+    },
+    "Size": {
+      "Old": null,
+      "New": {
+        "Type": "Number"
+      },
+      "HasOld": false,
+      "HasNew": true,
+      "Different": true,
+      "Impact": ""
+    }
+  },
+  "Unknown": {
+    "Rules": {
+      "Old": {
+        "Check": {
+          "Assertions": [
+            {
+              "Assert": {
+                "Fn::Equals": [
+                  {
+                    "Ref": "Env"
+                  },
+                  "dev"
+                ]
+              }
+            }
+          ]
+        }
+      },
+      "New": {},
+      "HasOld": true,
+      "HasNew": true,
+      "Different": true,
+      "Impact": ""
+    }
+  },
+  "Resources": {
+    "Bucket": {
+      "Old": {
+        "Type": "AWS::S3::Bucket",
+        "Properties": {
+          "BucketName": "old-name",
+          "Tags": [
+            {
+              "Key": "a",
+              "Value": "1"
+            }
+          ]
+        }
+      },
+      "New": {
+        "Type": "AWS::S3::Bucket",
+        "Properties": {
+          "BucketName": "new-name",
+          "Tags": [
+            {
+              "Key": "a",
+              "Value": "1"
+            }
+          ]
+        }
+      },
+      "HasOld": true,
+      "HasNew": true,
+      "OldType": "AWS::S3::Bucket",
+      "NewType": "AWS::S3::Bucket",
+      "Properties": {
+        "BucketName": {
+          "Old": "old-name",
+          "New": "new-name",
+          "HasOld": true,
+          "HasNew": true,
+          "Different": true,
+          "Impact": "WILL_REPLACE"
+        },
+        "Tags": {
+          "Old": [
+            {
+              "Key": "a",
+              "Value": "1"
+            }
+          ],
+          "New": [
+            {
+              "Key": "a",
+              "Value": "1"
+            }
+          ],
+          "HasOld": true,
+          "HasNew": true,
+          "Different": false,
+          "Impact": "NO_CHANGE"
+        }
+      },
+      "Other": {
+        "Type": {
+          "Old": "AWS::S3::Bucket",
+          "New": "AWS::S3::Bucket",
+          "HasOld": true,
+          "HasNew": true,
+          "Different": false,
+          "Impact": ""
+        }
+      },
+      "Import": false,
+      "Move": null
+    },
+    "Unchanged": {
+      "Old": {
+        "Type": "AWS::SQS::Queue"
+      },
+      "New": {
+        "Type": "AWS::SQS::Queue"
+      },
+      "HasOld": true,
+      "HasNew": true,
+      "OldType": "AWS::SQS::Queue",
+      "NewType": "AWS::SQS::Queue",
+      "Properties": {},
+      "Other": {
+        "Type": {
+          "Old": "AWS::SQS::Queue",
+          "New": "AWS::SQS::Queue",
+          "HasOld": true,
+          "HasNew": true,
+          "Different": false,
+          "Impact": ""
+        }
+      },
+      "Import": false,
+      "Move": null
+    },
+    "Removed": {
+      "Old": {
+        "Type": "AWS::SNS::Topic",
+        "DeletionPolicy": "Retain"
+      },
+      "New": null,
+      "HasOld": true,
+      "HasNew": false,
+      "OldType": "AWS::SNS::Topic",
+      "NewType": "",
+      "Properties": {},
+      "Other": {},
+      "Import": false,
+      "Move": null
+    },
+    "Group": {
+      "Old": {
+        "Type": "AWS::EC2::SecurityGroup",
+        "Properties": {
+          "GroupDescription": "g",
+          "SecurityGroupEgress": [
+            {
+              "IpProtocol": "tcp",
+              "FromPort": 443,
+              "ToPort": 443,
+              "CidrIp": "0.0.0.0/0"
+            }
+          ]
+        }
+      },
+      "New": {
+        "Type": "AWS::EC2::SecurityGroup",
+        "Properties": {
+          "GroupDescription": "g",
+          "SecurityGroupIngress": [
+            {
+              "IpProtocol": "tcp",
+              "FromPort": 22,
+              "ToPort": 22,
+              "CidrIp": "10.0.0.0/8"
+            }
+          ]
+        }
+      },
+      "HasOld": true,
+      "HasNew": true,
+      "OldType": "AWS::EC2::SecurityGroup",
+      "NewType": "AWS::EC2::SecurityGroup",
+      "Properties": {
+        "GroupDescription": {
+          "Old": "g",
+          "New": "g",
+          "HasOld": true,
+          "HasNew": true,
+          "Different": false,
+          "Impact": "NO_CHANGE"
+        },
+        "SecurityGroupEgress": {
+          "Old": [
+            {
+              "IpProtocol": "tcp",
+              "FromPort": 443,
+              "ToPort": 443,
+              "CidrIp": "0.0.0.0/0"
+            }
+          ],
+          "New": null,
+          "HasOld": true,
+          "HasNew": false,
+          "Different": true,
+          "Impact": "WILL_UPDATE"
+        },
+        "SecurityGroupIngress": {
+          "Old": null,
+          "New": [
+            {
+              "IpProtocol": "tcp",
+              "FromPort": 22,
+              "ToPort": 22,
+              "CidrIp": "10.0.0.0/8"
+            }
+          ],
+          "HasOld": false,
+          "HasNew": true,
+          "Different": true,
+          "Impact": "WILL_UPDATE"
+        }
+      },
+      "Other": {
+        "Type": {
+          "Old": "AWS::EC2::SecurityGroup",
+          "New": "AWS::EC2::SecurityGroup",
+          "HasOld": true,
+          "HasNew": true,
+          "Different": false,
+          "Impact": ""
+        }
+      },
+      "Import": false,
+      "Move": null
+    },
+    "Added": {
+      "Old": null,
+      "New": {
+        "Type": "AWS::SNS::Topic"
+      },
+      "HasOld": false,
+      "HasNew": true,
+      "OldType": "",
+      "NewType": "AWS::SNS::Topic",
+      "Properties": {},
+      "Other": {},
+      "Import": false,
+      "Move": {
+        "Direction": "from",
+        "StackName": "OtherStack",
+        "LogicalID": "OldTopic"
+      }
+    },
+    "Role": {
+      "Old": null,
+      "New": {
+        "Type": "AWS::IAM::Role",
+        "Properties": {
+          "AssumeRolePolicyDocument": {
+            "Version": "2012-10-17",
+            "Statement": [
+              {
+                "Effect": "Allow",
+                "Principal": {
+                  "Service": "lambda.amazonaws.com"
+                },
+                "Action": "sts:AssumeRole"
+              }
+            ]
+          },
+          "ManagedPolicyArns": [
+            "arn:aws:iam::aws:policy/ReadOnlyAccess"
+          ]
+        }
+      },
+      "HasOld": false,
+      "HasNew": true,
+      "OldType": "",
+      "NewType": "AWS::IAM::Role",
+      "Properties": {},
+      "Other": {},
+      "Import": false,
+      "Move": null
+    },
+    "PermissionSet": {
+      "Old": null,
+      "New": {
+        "Type": "AWS::SSO::PermissionSet",
+        "Properties": {
+          "Name": "Admins",
+          "InstanceArn": "arn:aws:sso:::instance/ssoins-1"
+        }
+      },
+      "HasOld": false,
+      "HasNew": true,
+      "OldType": "",
+      "NewType": "AWS::SSO::PermissionSet",
+      "Properties": {},
+      "Other": {},
+      "Import": false,
+      "Move": null
+    },
+    "Assignment": {
+      "Old": null,
+      "New": {
+        "Type": "AWS::SSO::Assignment",
+        "Properties": {
+          "InstanceArn": "arn:aws:sso:::instance/ssoins-1",
+          "PermissionSetArn": {
+            "Fn::GetAtt": [
+              "PermissionSet",
+              "PermissionSetArn"
+            ]
+          },
+          "PrincipalId": "p",
+          "PrincipalType": "GROUP",
+          "TargetId": "111111111111",
+          "TargetType": "AWS_ACCOUNT"
+        }
+      },
+      "HasOld": false,
+      "HasNew": true,
+      "OldType": "",
+      "NewType": "AWS::SSO::Assignment",
+      "Properties": {},
+      "Other": {},
+      "Import": false,
+      "Move": null
+    },
+    "ACAConfig": {
+      "Old": null,
+      "New": {
+        "Type": "AWS::SSO::InstanceAccessControlAttributeConfiguration",
+        "Properties": {
+          "InstanceArn": "arn:aws:sso:::instance/ssoins-1",
+          "AccessControlAttributes": [
+            {
+              "Key": "team",
+              "Value": {
+                "Source": [
+                  "${path:enterprise.team}"
+                ]
+              }
+            }
+          ]
+        }
+      },
+      "HasOld": false,
+      "HasNew": true,
+      "OldType": "",
+      "NewType": "AWS::SSO::InstanceAccessControlAttributeConfiguration",
+      "Properties": {},
+      "Other": {},
+      "Import": false,
+      "Move": null
+    }
+  },
+  "IAM": {
+    "Statements": {
+      "Additions": [
+        {
+          "SID": "",
+          "Effect": "Allow",
+          "Resources": {
+            "Values": [
+              "${Role.Arn}"
+            ],
+            "Not": false
+          },
+          "Actions": {
+            "Values": [
+              "sts:AssumeRole"
+            ],
+            "Not": false
+          },
+          "Principals": {
+            "Values": [
+              "Service:lambda.amazonaws.com"
+            ],
+            "Not": false
+          },
+          "Condition": null,
+          "Unparsed": ""
+        }
+      ],
+      "Removals": []
+    },
+    "ManagedPolicies": {
+      "Additions": [
+        {
+          "IdentityARN": "${Role}",
+          "ManagedPolicyARN": "arn:aws:iam::aws:policy/ReadOnlyAccess"
+        }
+      ],
+      "Removals": []
+    },
+    "SSOPermissionSets": {
+      "Additions": [
+        {
+          "LogicalID": "${PermissionSet}",
+          "Name": "Admins",
+          "InstanceARN": "arn:aws:sso:::instance/ssoins-1",
+          "PermissionsBoundary": null,
+          "CustomerManagedPolicyRefs": null
+        }
+      ],
+      "Removals": []
+    },
+    "SSOAssignments": {
+      "Additions": [
+        {
+          "LogicalID": "${Assignment}",
+          "InstanceARN": "arn:aws:sso:::instance/ssoins-1",
+          "PermissionSetARN": "${PermissionSet.PermissionSetArn}",
+          "PrincipalID": "p",
+          "PrincipalType": "GROUP",
+          "TargetID": "111111111111",
+          "TargetType": "AWS_ACCOUNT"
+        }
+      ],
+      "Removals": []
+    },
+    "SSOInstanceACAConfigs": {
+      "Additions": [
+        {
+          "LogicalID": "${ACAConfig}",
+          "InstanceARN": "arn:aws:sso:::instance/ssoins-1",
+          "AccessControlAttributes": [
+            {
+              "Key": "team",
+              "Value": {
+                "Source": [
+                  "${path:enterprise.team}"
+                ]
+              }
+            }
+          ]
+        }
+      ],
+      "Removals": []
+    }
+  },
+  "SecurityGroups": {
+    "Ingress": {
+      "Additions": [
+        {
+          "GroupID": "${Group.GroupId}",
+          "IPProtocol": "tcp",
+          "FromPort": 22,
+          "ToPort": 22,
+          "Peer": {
+            "Kind": "cidr-ip",
+            "Value": "10.0.0.0/8"
+          }
+        }
+      ],
+      "Removals": []
+    },
+    "Egress": {
+      "Additions": [],
+      "Removals": [
+        {
+          "GroupID": "${Group.GroupId}",
+          "IPProtocol": "tcp",
+          "FromPort": 443,
+          "ToPort": 443,
+          "Peer": {
+            "Kind": "cidr-ip",
+            "Value": "0.0.0.0/0"
+          }
+        }
+      ]
+    }
+  }
+}

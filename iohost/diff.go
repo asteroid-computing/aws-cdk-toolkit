@@ -62,7 +62,7 @@ type DestructiveChange struct {
 
 // StackDiffs are a stack's diff and its nested stacks', as they were shown: filtered for display unless the diff was strict, so without the AWS::CDK::Metadata resource, the CheckBootstrapVersion rule, or changes that are likely mangled characters (J.6-D4, J.6-D5).
 //
-// The diffs are Go values: cfndiff's collections have no JSON encoding yet, so a diff encoded as JSON holds no entries in its collections (#76).
+// The diffs encode as JSON as [cfndiff.TemplateDiff] says, with every difference in their collections.
 type StackDiffs struct {
 	// Diff is the stack's own diff.
 	Diff *cfndiff.TemplateDiff
