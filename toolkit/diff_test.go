@@ -31,7 +31,7 @@ import (
 	"github.com/asteroid-computing/aws-cdk-toolkit/iohost"
 )
 
-// The tests of upstream's actions/diff.test.ts, 26 of its 27, against L.1's CloudFormation model rather than mocks of Deployments and createDiffChangeSet, less the move test, which is J.8's (EJ-7); then the corpus goldens, nested stacks, and tests of J.6's decisions (J.6-D12).
+// The tests of upstream's actions/diff.test.ts, 27 of its 31, against the AWS fake's CloudFormation model rather than mocks of Deployments and createDiffChangeSet; the other four are in diffdestructive_test.go and changesettemplates_test.go; then the corpus goldens, nested stacks, and tests of where the diff departs from upstream's.
 // Upstream's spies on readCurrentTemplateWithNestedStacks become stacks set up in the model, and its global mock of the deployed template, empty, becomes no stack deployed.
 
 var update = flag.Bool("update", false, "rewrite the golden files from the current output")
@@ -161,6 +161,20 @@ func TestDiffUpstream(t *testing.T) {
 		e := newDiffEnv(t)
 		res := e.mustDiff(t, fixture("stack-with-bucket"), DiffOptions{Stacks: all()})
 		wantAddition(t, resource(t, res.Stacks[0].Diff, "MyBucketF68F3FF0"), bucketAddition)
+	})
+	t.Run("returns diff augmented with moves", func(t *testing.T) {
+		// Upstream's spy gives the diff a deployed template without Resources, and only its GetTemplate holds the bucket; the model has one template, so the old bucket's removal is marked too.
+		e := newMovesEnv(t)
+		e.m.CreateStackSync(awsfake.StackSetup{Name: "Stack1", TemplateBody: `{"Resources": {"OldLogicalID": {"Type": "AWS::S3::Bucket", "UpdateReplacePolicy": "Retain", "DeletionPolicy": "Retain", "Metadata": {"aws:cdk:path": "Stack1/OldLogicalID/Resource"}}}}`})
+		res := e.mustDiff(t, fixture("stack-with-bucket"), DiffOptions{Stacks: all(), IncludeMoves: true})
+		r := resource(t, res.Stacks[0].Diff, "MyBucketF68F3FF0")
+		wantAddition(t, r, bucketAddition)
+		if want := (cfndiff.Move{Direction: "from", StackName: "Stack1", LogicalID: "OldLogicalID"}); r.Move == nil || *r.Move != want {
+			t.Errorf("move = %+v, want %+v", r.Move, want)
+		}
+		if want := (cfndiff.Move{Direction: "to", StackName: "Stack1", LogicalID: "MyBucketF68F3FF0"}); resource(t, res.Stacks[0].Diff, "OldLogicalID").Move == nil || *resource(t, res.Stacks[0].Diff, "OldLogicalID").Move != want {
+			t.Errorf("removal's move = %+v, want %+v", resource(t, res.Stacks[0].Diff, "OldLogicalID").Move, want)
+		}
 	})
 	t.Run("returns multiple template diffs", func(t *testing.T) {
 		e := newDiffEnv(t)

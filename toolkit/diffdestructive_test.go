@@ -7,6 +7,7 @@ package toolkit
 
 import (
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/asteroid-computing/aws-cdk-toolkit/cfndiff"
@@ -14,7 +15,7 @@ import (
 	"github.com/asteroid-computing/aws-cdk-toolkit/iohost"
 )
 
-// The tests of a stack diff's destructive changes (aws-cdk-cli #2011, #2021): upstream's api/diff/destructive-changes.test.ts, findDestructiveChanges's 7; diff.test.ts's displayedDiffs and constructPaths tests, on the formatter's output, less "displayedDiffs keeps moves when mangled non-ASCII changes are left out", which waits for J.8 (#78); and actions/diff.test.ts's "reports destructive changes per stack".
+// The tests of a stack diff's destructive changes: upstream's api/diff/destructive-changes.test.ts, findDestructiveChanges's 7; diff.test.ts's displayedDiffs and constructPaths tests, on the formatter's output; and actions/diff.test.ts's "reports destructive changes per stack".
 // formatDestructiveChange and describeDestructiveImpact are the CLI's output, which toolkit-lib doesn't export, so their tests aren't ported.
 
 // destructiveOld and destructiveNew are upstream's templates for the first test.
@@ -126,6 +127,19 @@ func TestFormatterDestructiveChangesUpstream(t *testing.T) {
 		wantDestructive(t, stackDiff(t, strict, diffFormatOptions{strict: true}).destructiveChanges,
 			iohost.DestructiveChange{StackName: "test-stack", LogicalID: "Bucket", ResourceType: "AWS::S3::Bucket", Impact: cfndiff.WillReplace},
 		)
+	})
+	t.Run("displayedDiffs keeps moves when mangled non-ASCII changes are left out", func(t *testing.T) {
+		f := &diffFormatter{
+			root:     node(t, "test-stack", `{"Description": "????", "Resources": {"Topic": {"Type": "AWS::SNS::Topic"}}}`, `{"Description": "文字化け", "Resources": {}}`),
+			mappings: map[string]string{"test-stack.Topic": "other-stack.MovedTopic"},
+		}
+		out := stackDiff(t, f, diffFormatOptions{})
+		if !strings.Contains(out.text, "Omitted") {
+			t.Errorf("text:\n%s\nwant the omission", out.text)
+		}
+		if r := resource(t, out.diffs.Diff, "Topic"); r.Move == nil || *r.Move != (cfndiff.Move{Direction: "to", StackName: "other-stack", LogicalID: "MovedTopic"}) {
+			t.Errorf("move of the diff shown = %+v, want to other-stack.MovedTopic", r.Move)
+		}
 	})
 	t.Run("constructPaths has the paths of deployed and new resources", func(t *testing.T) {
 		// Upstream's map isn't exposed; the paths the destructive changes carry are read from it, the new template's over the deployed one's, and the cloud assembly's over both.

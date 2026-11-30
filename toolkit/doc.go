@@ -248,6 +248,8 @@
 // The diffs are rendered by cfndiff's Format and FormatSecurity, without colour, as every toolkit message is; a host that wants colour renders the payload's diffs itself (J.6-D11).
 // The diffs in the result and the payloads are Go values: cfndiff's collections don't encode as JSON yet.
 // Each stack's entry lists the destructive changes of the diffs shown, its nested stacks' included: the resources they replace, may replace, destroy or orphan, without the AWS::CDK::Metadata resource, as upstream's do; the deploy approval's (CDK_TOOLKIT_I5060) arrive with J.7.
+// With [DiffOptions.IncludeMoves], each added or removed resource that is one end of a move between the deployed stacks and the selected ones, as upstream's refactor command detects moves, carries the move, which the text shows as "(OR move from <stack>.<logical ID> via refactoring)" or "(OR move to …)"; nested stacks get their root's moves, which never name them, as upstream's do.
+// The deployed stacks are listed and read with the base credentials of each environment and no role, as upstream's are, so the diff fails for an environment those credentials aren't for, as it does for any other failure to detect the moves.
 // It departs from upstream where upstream is wrong, or where Go idiom differs (#76):
 //
 //   - the result, and the payloads, hold the diffs as a tree of each stack and its nested stacks, in selection order, where upstream's is one map by name, in which names collide (J.6-D2);
@@ -260,10 +262,12 @@
 //   - FormattedDiff.Security is the security diff, empty without security changes, where upstream's is the whole diff (J.6-D10);
 //   - the span ends when the diff fails, where upstream's is left open (K.3-D10);
 //   - a cancelled context stops the diff, after deleting the change set in progress, where upstream can't be cancelled, and a change set cut short by the cancellation doesn't fall back to the templates; one CloudFormation is still computing is left, with a warning naming it, as the Cancellation section says;
-//   - a change set that can't be deleted is a warning naming what is left, as a deployment's is, where upstream's error is hidden by the fallback to the templates.
+//   - a change set that can't be deleted is a warning naming what is left, as a deployment's is, where upstream's error is hidden by the fallback to the templates;
+//   - with IncludeMoves, an environment-agnostic stack's moves are found, by its resolved environment, where upstream looks them up by the manifest's environment, which is never the one they are found in;
+//   - with IncludeMoves, a resource's location is its stack's CloudFormation name and its logical ID, as the moves name it, where upstream's uses the display name, so that a stack in a stage or with its own stack name never has its moves marked; the header still shows the display name.
 //
 // The template the change set's body parameter adds for upload, when a stack without a template asset has a template too large to pass directly, is still discarded, as upstream discards it, so that such a stack's change set fails and the diff falls back; J.6-D9 publishes it, which arrives with K.7's publishing.
-// Resource moves arrive with J.8, and the resource import that migrate.json triggers with G.13.
+// It doesn't read migrate.json, which upstream's reads to diff the resources it names as an import.
 //
 // # Hotswap
 //

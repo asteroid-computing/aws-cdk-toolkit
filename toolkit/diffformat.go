@@ -25,6 +25,9 @@ type diffNode struct {
 	// name is the stack's name in its header: the root's display name, or a nested stack's physical name or, when it isn't deployed, its logical ID.
 	name string
 
+	// stackName is the name its resources' locations start with, which moves are found by: the root's CloudFormation name, or a nested stack's name, as its header shows it.
+	stackName string
+
 	// logicalID and physicalName are a nested stack's; both are empty for the root, and physicalName is empty for a nested stack that isn't deployed.
 	logicalID, physicalName string
 
@@ -61,7 +64,7 @@ func newNestedNodes(generated *cfntemplate.Object, nested map[string]cfnstack.Ne
 		if name == "" {
 			name = id
 		}
-		out = append(out, &diffNode{name: name, logicalID: id, physicalName: n.PhysicalName, old: n.Deployed, new: n.Generated, nested: newNestedNodes(n.Generated, n.Nested)})
+		out = append(out, &diffNode{name: name, stackName: name, logicalID: id, physicalName: n.PhysicalName, old: n.Deployed, new: n.Generated, nested: newNestedNodes(n.Generated, n.Nested)})
 	}
 	return out
 }
@@ -77,6 +80,9 @@ type diffFormatter struct {
 
 	// isImport marks every changed resource of every node as an import, and adds the note to each header, as upstream's does.
 	isImport bool
+
+	// mappings are the moves to mark in every node's diff, from each moved resource's deployed location to its local one, both "<stack name>.<logical ID>"; nil marks none.
+	mappings map[string]string
 }
 
 // diffFormatOptions are the options for [diffFormatter.formatStackDiff]: upstream's FormatStackDiffOptions.
@@ -108,13 +114,44 @@ type securityDiffOutput struct {
 	numStacksWithChanges int
 }
 
-// diff returns n's diff, computing it the first time: upstream's computeDiff, by node rather than by name (J.6-D3).
-// J.8 sets the moves here.
+// diff returns n's diff, with its moves marked, computing it the first time: upstream's computeDiff, by node rather than by name.
 func (f *diffFormatter) diff(n *diffNode) *cfndiff.TemplateDiff {
 	if n.diff == nil {
 		n.diff = cfndiff.FullDiff(n.old, n.new, cfndiff.Options{ChangeSet: n.changeSet, Import: f.isImport})
+		annotateMoves(n.diff, n.stackName, f.mappings)
 	}
 	return n.diff
+}
+
+// annotateMoves sets the Move of each added resource of d whose location, "<stackName>.<logical ID>", is a mapping's destination, from its source, and of each removed resource whose location is a mapping's source, to its destination: upstream's annotateMoves.
+func annotateMoves(d *cfndiff.TemplateDiff, stackName string, mappings map[string]string) {
+	if len(mappings) == 0 {
+		return
+	}
+	// A location has one digest, so it is an end of one mapping at most, and the mappings invert.
+	sources := make(map[string]string, len(mappings))
+	for source, destination := range mappings {
+		sources[destination] = source
+	}
+	for id, r := range d.Resources.Changes() {
+		location := stackName + "." + id
+		switch {
+		case r.IsAddition():
+			if source, ok := sources[location]; ok {
+				r.Move = newMove("from", source)
+			}
+		case r.IsRemoval():
+			if destination, ok := mappings[location]; ok {
+				r.Move = newMove("to", destination)
+			}
+		}
+	}
+}
+
+// newMove returns the move in direction to or from location, "<stack name>.<logical ID>".
+func newMove(direction, location string) *cfndiff.Move {
+	stack, id, _ := strings.Cut(location, ".")
+	return &cfndiff.Move{Direction: direction, StackName: stack, LogicalID: id}
 }
 
 // formatStackDiff writes the diff of the stack and its nested stacks: upstream's formatStackDiff.
@@ -145,6 +182,7 @@ func (f *diffFormatter) stackDiff(n *diffNode, environment string, opts diffForm
 		re := cfndiff.FullDiff(n.old, mangled, cfndiff.Options{ChangeSet: n.changeSet, Import: f.isImport})
 		omitted = max(0, diff.DifferenceCount()-re.DifferenceCount())
 		if omitted > 0 {
+			annotateMoves(re, n.stackName, f.mappings)
 			active = re
 		}
 	}

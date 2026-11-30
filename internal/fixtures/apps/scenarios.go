@@ -14,6 +14,7 @@ import (
 	"github.com/aws/aws-cdk-go/awscdk/v2/awss3assets"
 	"github.com/aws/aws-cdk-go/awscdk/v2/awssqs"
 	"github.com/aws/aws-cdk-go/awscdk/v2/awsssm"
+	"github.com/aws/constructs-go/constructs/v10"
 	"github.com/aws/jsii-runtime-go"
 )
 
@@ -21,6 +22,8 @@ func init() {
 	fixtures["cross-stack-references"] = crossStackReferences
 	fixtures["feature-flags"] = featureFlags
 	fixtures["nested-stack"] = nestedStack
+	fixtures["refactored-before"] = refactoredBefore
+	fixtures["refactored-after"] = refactoredAfter
 	fixtures["stack-with-file-and-image-assets"] = stackWithFileAndImageAssets
 	fixtures["stages"] = stages
 }
@@ -54,6 +57,24 @@ func nestedStack(app awscdk.App) {
 	parent := awscdk.NewStack(app, jsii.String("Parent"), &awscdk.StackProps{Env: env("us-east-1")})
 	nested := awscdk.NewNestedStack(parent, jsii.String("Nested"), nil)
 	awssqs.NewQueue(nested, jsii.String("Queue"), nil)
+}
+
+// refactoredBefore is an app of two stacks, Inventory with a bucket and a queue, and Orders with a parameter, which refactoredAfter refactors.
+func refactoredBefore(app awscdk.App) {
+	inventory := awscdk.NewStack(app, jsii.String("Inventory"), &awscdk.StackProps{Env: env("us-east-1")})
+	awss3.NewBucket(inventory, jsii.String("Bucket"), nil)
+	awssqs.NewQueue(inventory, jsii.String("Queue"), nil)
+	orders := awscdk.NewStack(app, jsii.String("Orders"), &awscdk.StackProps{Env: env("us-east-1")})
+	awsssm.NewStringParameter(orders, jsii.String("Config"), &awsssm.StringParameterProps{StringValue: jsii.String("orders")})
+}
+
+// refactoredAfter is refactoredBefore refactored: Inventory's bucket moves under a construct, which renames its logical ID, and its queue moves to Orders, each otherwise unchanged.
+func refactoredAfter(app awscdk.App) {
+	inventory := awscdk.NewStack(app, jsii.String("Inventory"), &awscdk.StackProps{Env: env("us-east-1")})
+	awss3.NewBucket(constructs.NewConstruct(inventory, jsii.String("Storage")), jsii.String("Bucket"), nil)
+	orders := awscdk.NewStack(app, jsii.String("Orders"), &awscdk.StackProps{Env: env("us-east-1")})
+	awsssm.NewStringParameter(orders, jsii.String("Config"), &awsssm.StringParameterProps{StringValue: jsii.String("orders")})
+	awssqs.NewQueue(orders, jsii.String("Queue"), nil)
 }
 
 // stackWithFileAndImageAssets has a file asset (a directory, zipped) and a container image asset, and so an asset manifest artifact.

@@ -25,10 +25,11 @@ import (
 	"github.com/asteroid-computing/aws-cdk-toolkit/internal/deploy"
 	"github.com/asteroid-computing/aws-cdk-toolkit/internal/diagnose"
 	"github.com/asteroid-computing/aws-cdk-toolkit/internal/iohelper"
+	"github.com/asteroid-computing/aws-cdk-toolkit/internal/refactor"
 	"github.com/asteroid-computing/aws-cdk-toolkit/iohost"
 )
 
-// DiffOptions are the options for [Toolkit.Diff]: upstream's DiffOptions, without includeMoves, which arrives with J.8.
+// DiffOptions are the options for [Toolkit.Diff]: upstream's DiffOptions.
 type DiffOptions struct {
 	// Stacks selects the stacks to diff; the zero Selector selects every stack, those in nested assemblies included, with no expansion.
 	Stacks cloudassembly.Selector
@@ -41,6 +42,11 @@ type DiffOptions struct {
 
 	// ContextLines is the number of unchanged lines shown around a change inside a JSON value; zero means 3, as upstream's does.
 	ContextLines int
+
+	// IncludeMoves marks each added or removed resource that is one end of a move between the deployed stacks and the selected ones, a rename or a move to another stack, as upstream's refactor command detects them: upstream's includeMoves.
+	// The deployed stacks are those with a selected stack's name in its resolved environment, listed and read with that environment's base credentials and no role, so the diff fails for an environment those credentials aren't for, as it does when the moves can't be detected for any other reason.
+	// A diff against a local file ignores it.
+	IncludeMoves bool
 }
 
 // DiffMethod is how a stack's diff is computed: [*ChangeSetDiff], [*TemplateOnlyDiff] or [*LocalFileDiff]: upstream's DiffMethod.
@@ -111,9 +117,11 @@ type DiffResult struct {
 //   - the nested stacks' change sets are described before the stack's change set is deleted, which deletes them, where upstream deletes it first and its descriptions race the deletion;
 //   - the change set gets the parameters a deployment with the same [StackParameters] would send, deployed values kept by default, where upstream's gets the template's defaults, so that a parameter deployed with another value shows as changing back, and one without a default makes the change set fail (J.6-D8);
 //   - FormattedDiff.Security is the security diff, empty without security changes, where upstream's is the whole diff (J.6-D10);
+//   - with IncludeMoves, an environment-agnostic stack's moves are found, by its resolved environment, where upstream looks them up by the manifest's and finds none;
+//   - with IncludeMoves, a resource's location is its stack's CloudFormation name and its logical ID, where upstream's uses the display name, so that a stack in a stage or with its own stack name has its moves marked; the header still shows the display name;
 //   - the span ends when the diff fails, where upstream leaves it open (K.3-D10).
 //
-// Resource moves arrive with J.8, and the resource import that migrate.json triggers with G.13.
+// It doesn't read migrate.json, which upstream's reads to diff the resources it names as an import.
 //
 // Cancelling ctx stops the action before the next stack, after deleting the change set in progress, without falling back to the templates; a change set CloudFormation is still computing can't be deleted, and is left, with a warning naming it, and the REVIEW_IN_PROGRESS stack it created for a new stack, as the toolkit's Cancellation section says.
 // A change set that can't be deleted for another reason is left with the same warning, and the diff goes on.
@@ -222,6 +230,12 @@ func (t *Toolkit) diffInputs(ctx context.Context, sv services, io *iohelper.Help
 	if err != nil {
 		return nil, err
 	}
+	var moves []refactor.EnvMappings
+	if opts.IncludeMoves {
+		if moves, err = detectMoves(ctx, p, stacks); err != nil {
+			return nil, err
+		}
+	}
 	prep := newChangeSetPrep(io, p, t)
 	var out []*diffFormatter
 	for _, s := range stacks {
@@ -229,7 +243,7 @@ func (t *Toolkit) diffInputs(ctx context.Context, sv services, io *iohelper.Help
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		f, err := cloudFormationDiff(ctx, io, prep, s, processed, changeSet)
+		f, err := cloudFormationDiff(ctx, io, prep, s, processed, changeSet, moves)
 		if err != nil {
 			return nil, err
 		}
@@ -271,11 +285,34 @@ func rootNode(s *cloudassembly.Stack, old *cfntemplate.Object) (*diffNode, error
 	if err != nil {
 		return nil, err
 	}
-	return &diffNode{name: cmp.Or(s.DisplayName, s.StackName), old: old, new: template, paths: logicalIDPaths(s, template)}, nil
+	return &diffNode{name: cmp.Or(s.DisplayName, s.StackName), stackName: s.StackName, old: old, new: template, paths: logicalIDPaths(s, template)}, nil
 }
 
-// cloudFormationDiff returns the formatter of stack s against its deployed template and its nested stacks', with its change set when changeSet is set: the body of upstream's cfnDiff loop.
-func cloudFormationDiff(ctx context.Context, io *iohelper.Helper, prep *changeSetPrep, s *cloudassembly.Stack, processed bool, changeSet *ChangeSetDiff) (*diffFormatter, error) {
+// detectMoves returns the moves of stacks between their deployed stacks and their synthesized ones, by the environment each stack resolves to: upstream's mappingsByEnvironment, with modifications ignored.
+func detectMoves(ctx context.Context, p *awsauth.Provider, stacks []*cloudassembly.Stack) ([]refactor.EnvMappings, error) {
+	local := make([]*refactor.Stack, len(stacks))
+	for i, s := range stacks {
+		template, err := cfntemplate.ReadTemplateFile(s.TemplatePath())
+		if err != nil {
+			return nil, err
+		}
+		local[i] = &refactor.Stack{Env: s.Environment, Name: s.StackName, Template: template}
+	}
+	return refactor.MappingsByEnvironment(ctx, p, local, true)
+}
+
+// movesIn returns the moves found in env, a stack's resolved environment, or nil when there are none.
+func movesIn(moves []refactor.EnvMappings, env cloudassembly.Environment) map[string]string {
+	for _, m := range moves {
+		if m.Env == env {
+			return m.Mappings
+		}
+	}
+	return nil
+}
+
+// cloudFormationDiff returns the formatter of stack s against its deployed template and its nested stacks', with its change set when changeSet is set, and the moves found in its environment marked: the body of upstream's cfnDiff loop.
+func cloudFormationDiff(ctx context.Context, io *iohelper.Helper, prep *changeSetPrep, s *cloudassembly.Stack, processed bool, changeSet *ChangeSetDiff, moves []refactor.EnvMappings) (*diffFormatter, error) {
 	target, err := prep.access.ForLookupBestEffort(ctx, s)
 	if err != nil {
 		return nil, err
@@ -311,7 +348,7 @@ func cloudFormationDiff(ctx context.Context, io *iohelper.Helper, prep *changeSe
 			}
 		}
 	}
-	return &diffFormatter{root: root, environment: "aws://" + env.Account + "/" + env.Region}, nil
+	return &diffFormatter{root: root, environment: "aws://" + env.Account + "/" + env.Region, mappings: movesIn(moves, env)}, nil
 }
 
 // diffChangeSet creates and describes the change set of stack s, whose deployed template, which the diff compares against, is deployed, and whose new template is template, and returns it for the caller to clean up, or nil when it couldn't be created and m allows falling back to the templates: upstream's createDiffChangeSet.

@@ -61,6 +61,7 @@ The fixtures:
   - `cross-stack-references`: a stack that reads another's output, and a stack name that differs from its construct ID;
   - `feature-flags`: an app that configures two feature flags, one to its recommended value and one against it, so its feature flag report has user values;
   - `nested-stack`: a stack holding a nested stack;
+  - `refactored-before` and `refactored-after`: an app of two stacks before and after a refactor that renames a bucket and moves a queue to the other stack, for the diff's moves;
   - `stack-with-file-and-image-assets`: a file asset and a container image asset;
   - `stages`: two Stages, which are nested assemblies, in two environments, with a dependency inside each.
 

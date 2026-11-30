@@ -18,7 +18,7 @@ import (
 	"github.com/asteroid-computing/aws-cdk-toolkit/internal/cfntemplate"
 )
 
-// The tests of upstream's api/diff/diff.test.ts, 25 of its 26, on the formatter's tree of nodes rather than a mocked stack artifact, less the move test, which is J.8's (EJ-7); then cloudformation-diff's util-test.ts, and tests of J.6-D3, D4 and D5.
+// The tests of upstream's api/diff/diff.test.ts, 26 of its 29, on the formatter's tree of nodes rather than a mocked stack artifact; the other three are in diffdestructive_test.go; then cloudformation-diff's util-test.ts, and tests of where the formatter departs from upstream's.
 // The text has no colour (J.6-D11), so upstream's stripAnsi isn't needed, and its test that the environment is grey checks that it is plain.
 
 // tpl parses a template written as JSON.
@@ -35,16 +35,16 @@ func tpl(t *testing.T, s string) *cfntemplate.Object {
 	return o
 }
 
-// node returns a root node named name, diffing old against new.
+// node returns a root node named name, which is also its stack name, diffing old against new.
 func node(t *testing.T, name, old, new string, nested ...*diffNode) *diffNode {
-	return &diffNode{name: name, old: tpl(t, old), new: tpl(t, new), nested: nested}
+	return &diffNode{name: name, stackName: name, old: tpl(t, old), new: tpl(t, new), nested: nested}
 }
 
 // nestedNode returns a nested stack's node with the logical ID and physical name, as newNestedNodes makes it.
 func nestedNode(t *testing.T, logicalID, physicalName, old, new string, nested ...*diffNode) *diffNode {
 	n := node(t, physicalName, old, new, nested...)
 	if physicalName == "" {
-		n.name = logicalID
+		n.name, n.stackName = logicalID, logicalID
 	}
 	n.logicalID, n.physicalName = logicalID, physicalName
 	return n
@@ -128,6 +128,12 @@ func TestFormatStackDiffUpstream(t *testing.T) {
 	t.Run("formats differences with isImport", func(t *testing.T) {
 		out := stackDiff(t, &diffFormatter{root: node(t, "test-stack", `{}`, funcTemplate), isImport: true}, diffFormatOptions{})
 		if want := "Stack test-stack\nParameters and rules created during migration do not affect resource configuration.\nResources\n[←] AWS::Lambda::Function Func import"; out.numStacksWithChanges != 1 || strings.TrimSpace(out.text) != want {
+			t.Errorf("text = %q, want %q", out.text, want)
+		}
+	})
+	t.Run("formats differences showing resource moves", func(t *testing.T) {
+		out := stackDiff(t, &diffFormatter{root: node(t, "test-stack", `{}`, funcTemplate), mappings: map[string]string{"test-stack.OldName": "test-stack.Func"}}, diffFormatOptions{})
+		if want := "Stack test-stack\nResources\n[+] AWS::Lambda::Function Func (OR move from test-stack.OldName via refactoring)"; strings.TrimSpace(out.text) != want {
 			t.Errorf("text = %q, want %q", out.text, want)
 		}
 	})
