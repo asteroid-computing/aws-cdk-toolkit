@@ -35,7 +35,7 @@
 // The values of --build-arg and --secret are masked wherever a command line is shown, its failure included, but not in its output, as upstream's are (H.3-D8).
 // A docker CLI that can't be found fails with upstream's advice to install it or set CDK_DOCKER; a working directory that doesn't exist fails with the system's error, where Node reports it as the command's ENOENT, and upstream gives the same advice.
 //
-// The content types come from a table generated from mime 2.6.0's type lists, which `./walle upstream mime` copies from the npm registry and `./walle check` verifies; until it has run, the table is empty, and every file but a zip is uploaded as application/octet-stream.
+// The content types come from a table generated from mime 2.6.0's type lists, which `./walle upstream mime` copies from the npm registry and `./walle check` verifies.
 //
 // Messages are upstream's progress events as toolkit-lib turns them into messages: start, success and fail are CDK_ASSETS_I5270, I5275 and E5279, and the rest CDK_ASSETS_I5271, each "<stack name>: <type>: <text>", in plain text, where upstream's stack name is bold.
 // They are sent with the host's Notify, whose error fails the action, where upstream doesn't wait for them.

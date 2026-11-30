@@ -5,7 +5,8 @@
 
 // Package toolkit synthesizes, diffs, deploys and destroys AWS CDK apps: a Go port of @aws-cdk/toolkit-lib.
 //
-// The package is being built: [Toolkit.Synth], [Toolkit.List], [Toolkit.Bootstrap], [Toolkit.Deploy], [Toolkit.Rollback], [Toolkit.Destroy], [Toolkit.Drift], [Toolkit.PublishAssets], [Toolkit.Validate], [Toolkit.Orphan] and [Toolkit.Diff] are its first actions.
+// Its actions are [Toolkit.Synth], [Toolkit.List], [Toolkit.Bootstrap], [Toolkit.Deploy], [Toolkit.Rollback], [Toolkit.Destroy], [Toolkit.Drift], [Toolkit.PublishAssets], [Toolkit.Validate], [Toolkit.Orphan], [Toolkit.Diff], [Toolkit.Diagnose] and [Toolkit.Flags].
+// Upstream features not ported yet are listed in the README's Status section.
 // Its design, and how it maps upstream's TypeScript API into Go, are recorded in docs/getting-started/adr-0001-port-toolkit-lib-to-go.md.
 //
 // # Toolkit
@@ -97,7 +98,7 @@
 // The caller supplies what upstream reads from its process, because the library never reads process globals (M.7-D5):
 //
 //   - CLIVersion stands in for the CLI's own version, which upstream's caller supplies too (M.7-D3).
-//     The notices' cli ranges describe releases of the TypeScript CLI, and this module follows the TypeScript CLI 2.1148.1, the release cut from the commit it is ported from; a caller that wants the notices that release would see passes "2.1143.0".
+//     The notices' cli ranges describe releases of the TypeScript CLI, and this module follows the TypeScript CLI 2.1148.1, the release cut from the commit it is ported from; a caller that wants the notices that release would see passes "2.1148.1".
 //     Empty matches no range, so no notice about the CLI matches.
 //   - NodeVersion stands in for process.version, the Node that upstream runs in; a Go program has none, though a Go CDK app synthesizes with one through jsii (M.7-D4).
 //     A leading "v", as node --version prints, is removed, as upstream removes it from process.version.
@@ -234,7 +235,7 @@
 //
 //   - the result names the stack, the resources orphaned and the mapping an import of them needs, where upstream's returns nothing and writes the mapping into its final message only (M.5-D1);
 //   - it runs for every caller, where upstream refuses it unless the toolkit enables the unstable feature orphan, since this toolkit has no list of unstable features (K.1-D6);
-//   - the toolkit stack name option names the bootstrap stack the steps read, falling back to the toolkit's, where upstream passes it to deployStack, which never reads it, so that upstream's steps always read the toolkit's (M.5-D1);
+//   - [OrphanOptions] has no toolkit stack name option, where upstream's has one that deployStack never reads, so that upstream's steps always read the toolkit's bootstrap stack, as these do, named by [Options.ToolkitStackName] (M.5-D1);
 //   - the role option is documented as CloudFormation's execution role, which is what upstream passes it as, where upstream documents it as a role to assume (M.5-D7);
 //   - a step's error is "orphan step <n>: " and its cause, which errors.As finds, such as the deployment's error and its diagnosis (M.5-D9);
 //   - cancelling the context stops the action between steps, and once step 3 has finished the result is returned beside the error, where upstream can't be cancelled (M.5-D9);

@@ -13,5 +13,5 @@
 // A Host answers through its Request method, and every request carries a default response the toolkit uses when the Host returns none.
 //
 // This package is a Go port of the IoHost protocol in upstream's toolkit-lib.
-// It is being built: the typed message codes and their payloads come next.
+// Its message codes are [Code] values generated from upstream's registry, such as [ToolkitI5502], each with the Go type of its payload where it has been ported.
 package iohost

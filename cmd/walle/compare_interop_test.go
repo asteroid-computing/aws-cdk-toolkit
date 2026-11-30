@@ -13,7 +13,7 @@ import (
 )
 
 func TestInteropEnv(t *testing.T) {
-	env := interopEnv([]string{"PATH=/bin", "HOME=/home/x", "AWS_PROFILE=spaceport", "AWS_ACCESS_KEY_ID=AKIA", "aws_secret_access_key=x", "AWS_EC2_METADATA_SERVICE_ENDPOINT=http://169.254.169.254", "AWS_EC2_METADATA_DISABLED=false", "CDK_DEFAULT_ACCOUNT=123", "CDK_DEFAULT_REGION=eu-west-2", "CDK_DEBUG=true"}, "/w")
+	env := interopEnv([]string{"PATH=/bin", "HOME=/home/x", "AWS_PROFILE=example", "AWS_ACCESS_KEY_ID=AKIA", "aws_secret_access_key=x", "AWS_EC2_METADATA_SERVICE_ENDPOINT=http://169.254.169.254", "AWS_EC2_METADATA_DISABLED=false", "CDK_DEFAULT_ACCOUNT=123", "CDK_DEFAULT_REGION=eu-west-2", "CDK_DEBUG=true"}, "/w")
 	want := []string{"PATH=/bin", "HOME=/home/x", "CDK_DEBUG=true", "AWS_CONFIG_FILE=/w/aws-empty", "AWS_SHARED_CREDENTIALS_FILE=/w/aws-empty", "AWS_EC2_METADATA_DISABLED=true", "CDK_DISABLE_CLI_TELEMETRY=true", "CDK_DISABLE_VERSION_CHECK=true"}
 	if runtime.GOOS == "windows" {
 		return // the paths are joined with backslashes; the step doesn't run there

@@ -14,6 +14,20 @@ Its API may change in any release before then, and the release notes say what ch
 It follows one pinned upstream commit, which [upstream baseline](docs/getting-started/upstream-baseline.md) records, and translates upstream's behaviour from that commit rather than from upstream's `main`.
 Where the port deliberately behaves differently, the package documentation says so.
 
+These upstream features are not ported yet:
+
+- the diff in the deploy approval, and `RequireApproval`: [#77](https://github.com/asteroid-computing/aws-cdk-toolkit/issues/77).
+- `IncludeMoves` in the diff: [#78](https://github.com/asteroid-computing/aws-cdk-toolkit/issues/78).
+- CloudFormation rollback triggers: [#217](https://github.com/asteroid-computing/aws-cdk-toolkit/issues/217).
+- resource import: [#59](https://github.com/asteroid-computing/aws-cdk-toolkit/issues/59).
+- the CloudTrail sweep of the diagnosis investigations: [#58](https://github.com/asteroid-computing/aws-cdk-toolkit/issues/58).
+- the docker credentials file: [#65](https://github.com/asteroid-computing/aws-cdk-toolkit/issues/65).
+- hotswap beyond Cloud Control resources: [#93](https://github.com/asteroid-computing/aws-cdk-toolkit/issues/93).
+- watch: [#94](https://github.com/asteroid-computing/aws-cdk-toolkit/issues/94).
+- garbage collection's deletion: [#95](https://github.com/asteroid-computing/aws-cdk-toolkit/issues/95).
+- refactor: [#96](https://github.com/asteroid-computing/aws-cdk-toolkit/issues/96).
+- `FromCdkAppDirectory`: [#218](https://github.com/asteroid-computing/aws-cdk-toolkit/issues/218).
+
 ## Install
 
 The library needs Go 1.27 or later.
@@ -73,7 +87,7 @@ The packages are:
 - [ADR 0001: port toolkit-lib to Go](docs/getting-started/adr-0001-port-toolkit-lib-to-go.md) explains why and how.
 - [Upstream baseline](docs/getting-started/upstream-baseline.md) records the upstream commit the port follows.
 - [Development](docs/getting-started/development.md) covers the toolchain and `./walle`.
-- [Contributing](CONTRIBUTING.md) explains how to propose a change, and [security](SECURITY.md) how to report a vulnerability.
+- [Contributing](CONTRIBUTING.md) explains how to propose a change, [security](SECURITY.md) how to report a vulnerability, and the [code of conduct](CODE_OF_CONDUCT.md) how we treat each other.
 
 ## Licence
 
