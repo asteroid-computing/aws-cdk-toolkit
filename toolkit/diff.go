@@ -119,6 +119,7 @@ type DiffResult struct {
 //   - FormattedDiff.Security is the security diff, empty without security changes, where upstream's is the whole diff (J.6-D10);
 //   - with IncludeMoves, an environment-agnostic stack's moves are found, by its resolved environment, where upstream looks them up by the manifest's and finds none;
 //   - with IncludeMoves, a resource's location is its stack's CloudFormation name and its logical ID, where upstream's uses the display name, so that a stack in a stage or with its own stack name has its moves marked; the header still shows the display name;
+//   - a template too large to pass directly, of a stack without a template asset, is uploaded to the staging bucket before the change set is created, as a deployment's is, where upstream adds it to an asset manifest it discards, so that the change set names an object never uploaded, fails, and the diff falls back to the templates;
 //   - the span ends when the diff fails, where upstream leaves it open (K.3-D10).
 //
 // It doesn't read migrate.json, which upstream's reads to diff the resources it names as an import.

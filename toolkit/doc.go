@@ -208,6 +208,7 @@
 //
 //   - the change set gets the parameters a deployment would send, every deployed value kept and the template's defaults for the rest, where upstream's gets the defaults alone, so that an existing stack is validated with its defaults, and one with a parameter without a default can't be validated online at all (M.10-D4);
 //   - an error from the host while a stack is validated online fails the action, as in every other action, where upstream's becomes CDK_TOOLKIT_W9602, sent to the same host (M.10-D7);
+//   - a template too large to pass directly, of a stack without a template asset, is uploaded to the staging bucket before the change set is created, where upstream adds it to an asset manifest it discards, so that the change set names an object never uploaded and the stack can't be validated online;
 //   - a violation's template path is the stack's template file, where upstream's is "<stack name>.template.json", which names no file for a stack in a stage (M.10-D8).
 //
 // It departs from upstream where Go idiom differs: cancelling the context stops the action with an error and no result, after deleting the change set in progress, where upstream can't be cancelled, and a report cut short would conclude in a success it hasn't established (M.10-D6).
@@ -266,7 +267,7 @@
 //   - with IncludeMoves, an environment-agnostic stack's moves are found, by its resolved environment, where upstream looks them up by the manifest's environment, which is never the one they are found in;
 //   - with IncludeMoves, a resource's location is its stack's CloudFormation name and its logical ID, as the moves name it, where upstream's uses the display name, so that a stack in a stage or with its own stack name never has its moves marked; the header still shows the display name.
 //
-// The template the change set's body parameter adds for upload, when a stack without a template asset has a template too large to pass directly, is still discarded, as upstream discards it, so that such a stack's change set fails and the diff falls back; J.6-D9 publishes it, which arrives with K.7's publishing.
+// A stack without a template asset whose template is too large to pass directly has it uploaded to the staging bucket before its change set is created, as a deployment's is, and so does online validation's, where upstream adds it to an asset manifest it discards, so that the change set names an object never uploaded, fails, and the diff falls back to the templates.
 // It doesn't read migrate.json, which upstream's reads to diff the resources it names as an import.
 //
 // # Hotswap
