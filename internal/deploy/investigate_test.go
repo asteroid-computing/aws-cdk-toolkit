@@ -82,6 +82,24 @@ func TestDeployInvestigatesFailures(t *testing.T) {
 			t.Errorf("contexts = %q, want %q", got, want)
 		}
 	})
+	run(t, "a failed function's denied calls are found in CloudTrail", func(t *testing.T, e *env) {
+		// The function is a principal only by its failure event, since the stack holds nothing once it has rolled back.
+		event := `{"eventTime": "2026-06-19T11:59:00Z", "eventSource": "s3.amazonaws.com", "eventName": "CreateBucket", "errorCode": "AccessDenied", "errorMessage": "denied", "userIdentity": {"arn": "arn:aws:sts::123456789:assumed-role/some-role/freshstack-Fn-abc123"}}`
+		body, err := json.Marshal(map[string]any{"Events": []any{map[string]any{"CloudTrailEvent": event}}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		e.f.Handle("LookupEvents", func(awsfake.Call) awsfake.Response {
+			return awsfake.Response{Status: http.StatusOK, Body: string(body)}
+		})
+		failsWith(e, "Fn", "AWS::Lambda::Function", "freshstack-Fn-abc123")
+		stack := writeStack(t, "freshstack", `{"Resources": {"Fn": {"Type": "AWS::Lambda::Function", "Properties": {"Fail": true}}}}`, "")
+		_, err = e.deploy(t, options{stack: stack, exploration: func(context.Context) (aws.Config, error) { return e.f.ConfigFor("bermuda-triangle-1337"), nil }})
+		want := []string{"Fn CloudTrail Errors: AccessDenied on s3.amazonaws.com:CreateBucket — denied"}
+		if got := contextsOf(t, err); !slices.Equal(got, want) {
+			t.Errorf("contexts = %q, want %q", got, want)
+		}
+	})
 	run(t, "without exploration access, nothing is looked into", func(t *testing.T, e *env) {
 		failsWith(e, "Service", "AWS::ECS::Service", "arn:aws:ecs:bermuda-triangle-1337:123456789:service/the-cluster/the-service")
 		stack := writeStack(t, "freshstack", `{"Resources": {"Service": {"Type": "AWS::ECS::Service", "Properties": {"Fail": true}}}}`, "")

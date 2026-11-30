@@ -646,10 +646,11 @@ func (t Target) diagnose(ctx context.Context, stackARN string, res stackevents.R
 		return t.IO.Debugf(ctx, "Could not describe %s to diagnose the failure: %v", stackARN, err)
 	}
 	var errs []stackevents.ResourceError
+	var principals []stackevents.OperationPrincipal
 	if res.Errors != nil {
-		errs = res.Errors.All()
+		errs, principals = res.Errors.All(), res.Errors.Principals()
 	}
-	diag := t.Diagnoser.FromErrors(ctx, errs, out.Stacks[0], diagnose.ErrorsOptions{AllowFallback: true, RollbackEnabled: t.Rollback.enabled(t.Express)})
+	diag := t.Diagnoser.FromErrors(ctx, errs, out.Stacks[0], diagnose.ErrorsOptions{AllowFallback: true, RollbackEnabled: t.Rollback.enabled(t.Express), Principals: principals})
 	return diag.Err()
 }
 
