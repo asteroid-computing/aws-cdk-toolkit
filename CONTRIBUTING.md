@@ -10,6 +10,7 @@ This page covers how to propose a change; [AGENTS.md](AGENTS.md) holds the repos
   When asking how something should behave, read `@aws-cdk/toolkit-lib` at the commit [upstream baseline](docs/getting-started/upstream-baseline.md) records, not upstream's `main`.
   A change that departs from upstream's behaviour is a decision: say so in the issue, with the options and your reasoning, and it is recorded in the package documentation or an ADR once accepted.
 - **Report security problems privately,** as [SECURITY.md](SECURITY.md) describes, not in an issue.
+- **Everyone taking part follows the [code of conduct](CODE_OF_CONDUCT.md).**
 
 ## Making a change
 
