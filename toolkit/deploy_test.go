@@ -205,6 +205,31 @@ func handles(names ...string) map[string]any {
 	return r
 }
 
+// roleWith returns a source of stack-with-role, its template assets removed, with resource added to Stack1's template as logical ID id.
+func roleWith(id string, resource map[string]any) func(t *testing.T) Source {
+	return func(t *testing.T) Source {
+		dir := fixtures.CloudAssembly(t, "stack-with-role")
+		stripTemplateAssets(t, dir)
+		mustEditJSON(t, filepath.Join(dir, "Stack1.template.json"), func(m map[string]any) {
+			m["Resources"].(map[string]any)[id] = resource
+		})
+		return inDir(dir)(t)
+	}
+}
+
+// pausedAfterFailedUpdate sets up Stack1, holding the resource Before, and updates it to stack-with-role with a resource that fails, with rollback disabled, so that it is paused in UPDATE_FAILED with the failed update's template, and rolls back to the one before.
+func pausedAfterFailedUpdate(t *testing.T, e *deployEnv) {
+	t.Helper()
+	e.m.CreateStackSync(awsfake.StackSetup{Name: "Stack1", TemplateBody: `{"Resources": {"Before": {"Type": "AWS::CloudFormation::WaitConditionHandle"}}}`})
+	failing := roleWith("Failing", map[string]any{"Type": "Test::Resource::Type", "Properties": map[string]any{"Fail": true}})
+	if _, err := e.deploy(t, failing, DeployOptions{Rollback: RollbackDisabled}); err == nil {
+		t.Fatal("the failing update succeeded")
+	}
+	if st, _ := e.m.Stack("Stack1"); st.Status != "UPDATE_FAILED" {
+		t.Fatalf("stack is %s, want UPDATE_FAILED", st.Status)
+	}
+}
+
 // paused sets up a stack named name paused in status, with a template other than any fixture's.
 func (e *deployEnv) paused(name, status string) {
 	e.m.CreateStackSync(awsfake.StackSetup{Name: name, Status: status, TemplateBody: `{"Resources": {"Old": {"Type": "Test::Resource::Type"}}}`})
@@ -890,6 +915,22 @@ func TestDeployDecisions(t *testing.T) {
 			t.Errorf("stack is %s, want UPDATE_COMPLETE", st.Status)
 		}
 	})
+	t.Run("an express replacement in a hotswap's fallback change set is approved again, with the deployed template's diff", func(t *testing.T) {
+		e := newDeployEnv(t)
+		e.m.CreateStackSync(awsfake.StackSetup{Name: "Stack1", TemplateBody: `{"Resources": {"Role1ABCC5F0": {"Type": "AWS::IAM::Role"}, "Before": {"Type": "AWS::SQS::Queue"}}}`})
+		e.m.OverrideNextChangeSetChanges([]types.Change{replacement("Role1ABCC5F0")})
+		if _, err := e.deploy(t, stripped("stack-with-role"), DeployOptions{Method: &HotswapDeployment{Fallback: &ChangeSetDeployment{}}, Express: true}); err != nil {
+			t.Fatal(err)
+		}
+		reqs := e.rec.WithCode(iohost.ToolkitI5060.ID)
+		if len(reqs) != 2 {
+			t.Fatalf("%d CDK_TOOLKIT_I5060 requests, want two", len(reqs))
+		}
+		second, _ := iohost.ToolkitI5060.Data(reqs[1])
+		if _, ok := second.TemplateDiffs.Diff.Resources.Get("Before"); !ok || second.ChangeSet == nil {
+			t.Errorf("second CDK_TOOLKIT_I5060 = %+v, want the deployed stack's diff and the new change set", second)
+		}
+	})
 	t.Run("declining the new express change set aborts, leaving no change set", func(t *testing.T) {
 		e := newDeployEnv(t)
 		e.m.CreateStackSync(awsfake.StackSetup{Name: "Stack1", TemplateBody: `{"Resources": {"Role1ABCC5F0": {"Type": "AWS::IAM::Role"}}}`})
@@ -935,18 +976,76 @@ func TestDeployDecisions(t *testing.T) {
 			t.Errorf("calls %v, want no rollback and no execution", got)
 		}
 	})
-	t.Run("the retry after a rollback asks for no second approval (K.3-D6)", func(t *testing.T) {
+	t.Run("the retry after a rollback is approved again, with the rolled-back stack's diff and the new change set", func(t *testing.T) {
 		e := newDeployEnv(t)
-		e.paused("Stack1", "UPDATE_FAILED")
+		pausedAfterFailedUpdate(t, e)
+		asked := len(e.rec.WithCode(iohost.ToolkitI5060.ID))
 		if _, err := e.deploy(t, stripped("stack-with-role"), DeployOptions{}); err != nil {
 			t.Fatal(err)
 		}
-		if n, m := len(e.rec.WithCode(iohost.ToolkitI5060.ID)), len(e.rec.WithCode(iohost.ToolkitI5050.ID)); n != 1 || m != 1 {
-			t.Errorf("%d CDK_TOOLKIT_I5060 and %d CDK_TOOLKIT_I5050 requests, want one of each", n, m)
+		reqs := e.rec.WithCode(iohost.ToolkitI5060.ID)[asked:]
+		if n := len(e.rec.WithCode(iohost.ToolkitI5050.ID)); len(reqs) != 2 || n != 1 {
+			t.Fatalf("%d CDK_TOOLKIT_I5060 and %d CDK_TOOLKIT_I5050 requests, want two and one", len(reqs), n)
 		}
-		reqs := e.rec.WithCode(iohost.ToolkitI5050.ID)
-		if !strings.HasPrefix(reqs[0].Text, `Stack is in a paused fail state (UPDATE_FAILED) and command line arguments do not include "--no-rollback". Perform a deployment with rollback enabled`) {
-			t.Errorf("CDK_TOOLKIT_I5050 = %q, want upstream's question", reqs[0].Text)
+		if r := e.rec.WithCode(iohost.ToolkitI5050.ID)[0]; !strings.HasPrefix(r.Text, `Stack is in a paused fail state (UPDATE_FAILED) and command line arguments do not include "--no-rollback". Perform a deployment with rollback enabled`) {
+			t.Errorf("CDK_TOOLKIT_I5050 = %q, want upstream's question", r.Text)
+		}
+		first, _ := iohost.ToolkitI5060.Data(reqs[0])
+		second, _ := iohost.ToolkitI5060.Data(reqs[1])
+		// The paused stack holds the failed update's template, and the rolled-back one the template before it.
+		if _, ok := first.TemplateDiffs.Diff.Resources.Get("Failing"); !ok {
+			t.Error("the first approval's diff doesn't remove the failed update's resource")
+		}
+		if _, ok := second.TemplateDiffs.Diff.Resources.Get("Before"); !ok {
+			t.Error("the second approval's diff doesn't remove the rolled-back stack's resource")
+		}
+		executed := e.f.CallsTo("ExecuteChangeSet")
+		if second.ChangeSet == nil || len(executed) == 0 || aws.ToString(second.ChangeSet.ChangeSetId) == aws.ToString(first.ChangeSet.ChangeSetId) {
+			t.Fatalf("second CDK_TOOLKIT_I5060 change set %v, want the new one", second.ChangeSet)
+		}
+		awsfake.WantParams(t, executed[len(executed)-1], map[string]string{"ChangeSetName": aws.ToString(second.ChangeSet.ChangeSetId)})
+	})
+	t.Run("declining the approval after a rollback aborts, leaving no change set", func(t *testing.T) {
+		e := newDeployEnv(t)
+		pausedAfterFailedUpdate(t, e)
+		executions := len(e.f.CallsTo("ExecuteChangeSet"))
+		tk := e.toolkitWith(t, &secondDeclined{Recorder: e.rec, code: iohost.ToolkitI5060.ID})
+		var err error
+		synctest.Test(t, func(t *testing.T) {
+			_, err = tk.Deploy(t.Context(), stripped("stack-with-role")(t), DeployOptions{})
+		})
+		if ce, ok := errors.AsType[*cdkerr.Error](err); !ok || ce.Kind != cdkerr.KindAborted || ce.Code != "DeployAborted" {
+			t.Errorf("Deploy() = %v, want DeployAborted", err)
+		}
+		if st, _ := e.m.Stack("Stack1"); len(st.ChangeSets) != 0 || len(e.f.CallsTo("ExecuteChangeSet")) != executions {
+			t.Errorf("change sets %+v, want none left and none executed", st.ChangeSets)
+		}
+	})
+	t.Run("a hotswap's fallback change set after a rollback is approved again, with the rolled-back stack's diff", func(t *testing.T) {
+		e := newDeployEnv(t)
+		pausedAfterFailedUpdate(t, e)
+		asked := len(e.rec.WithCode(iohost.ToolkitI5060.ID))
+		if _, err := e.deploy(t, stripped("stack-with-role"), DeployOptions{Method: &HotswapDeployment{Fallback: &ChangeSetDeployment{}}}); err != nil {
+			t.Fatal(err)
+		}
+		reqs := e.rec.WithCode(iohost.ToolkitI5060.ID)[asked:]
+		if len(reqs) != 2 {
+			t.Fatalf("%d CDK_TOOLKIT_I5060 requests, want two", len(reqs))
+		}
+		second, _ := iohost.ToolkitI5060.Data(reqs[1])
+		if _, ok := second.TemplateDiffs.Diff.Resources.Get("Before"); !ok || second.ChangeSet == nil {
+			t.Errorf("second CDK_TOOLKIT_I5060 = %+v, want the rolled-back stack's diff and the new change set", second)
+		}
+	})
+	t.Run("a direct retry after a rollback isn't approved again", func(t *testing.T) {
+		e := newDeployEnv(t)
+		pausedAfterFailedUpdate(t, e)
+		asked := len(e.rec.WithCode(iohost.ToolkitI5060.ID))
+		if _, err := e.deploy(t, stripped("stack-with-role"), DeployOptions{Method: &DirectDeployment{}}); err != nil {
+			t.Fatal(err)
+		}
+		if n := len(e.rec.WithCode(iohost.ToolkitI5060.ID)) - asked; n != 1 {
+			t.Errorf("%d CDK_TOOLKIT_I5060 requests, want 1", n)
 		}
 	})
 	t.Run("a direct deployment of a paused stack rolls it back first, then deploys", func(t *testing.T) {
@@ -1166,11 +1265,11 @@ func TestDeployDecisions(t *testing.T) {
 			t.Fatal(err)
 		}
 		reqs := e.rec.Requests()
-		if len(reqs) != 1 || reqs[0].Text != "Stack includes updates. Do you wish to deploy these changes?" || reqs[0].Action != iohost.ActionDeploy {
+		if len(reqs) != 1 || !strings.HasSuffix(reqs[0].Text, "\n\nStack includes security-sensitive updates. Do you wish to deploy these changes?") || reqs[0].Action != iohost.ActionDeploy {
 			t.Fatalf("requests %+v, want the approval", reqs)
 		}
 		p, ok := iohost.ToolkitI5060.Data(reqs[0].Message)
-		if !ok || p.Motivation != "Stack includes updates" || p.Concurrency != 3 || p.ChangeSet == nil || len(p.ChangeSet.Changes) == 0 {
+		if !ok || p.Motivation != "Stack includes security-sensitive updates" || p.Concurrency != 3 || p.ChangeSet == nil || len(p.ChangeSet.Changes) == 0 {
 			t.Errorf("approval data %#v, want the motivation, the concurrency and the change set", reqs[0].Data)
 		}
 		start := oneMessage(t, e.rec, iohost.ToolkitI5100.ID)

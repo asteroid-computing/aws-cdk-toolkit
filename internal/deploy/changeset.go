@@ -412,11 +412,10 @@ func DescribeExisting(ctx context.Context, t Target, nameOrARN string, templates
 	return &ChangeSet{t: t, id: uuid.NewV4().String(), description: report.ChangeSet, update: update, noChanges: diagnose.HasNoChanges(diagnose.ChangeSetFromDescription(report.ChangeSet))}, nil
 }
 
-// DeployedTemplate returns the deployed template a change set on stack goes from, which the change set's description is checked against (aws-cdk-cli#2045): the stack's template, or an empty one, without GetTemplate, when the stack doesn't exist, exists only as a REVIEW_IN_PROGRESS shell, or is being deleted.
-// Upstream's deployment reads a REVIEW_IN_PROGRESS shell's with GetTemplate, where the shell has never been deployed, so its deployed template is nothing, as J.7-D6 settles; its validation counts the shell, and a stack being deleted, as none, as this does.
+// DeployedTemplate returns the deployed template a change set on stack goes from, which the change set's description is checked against: the stack's template, as [cfnstack.Stack.Template] reads it, or an empty one, without GetTemplate, when the stack is being deleted.
 // The case of a stack being deleted follows upstream's validation (cfn-api.ts's prepareChangeSetEnv and createValidationChangeSet), not its deployment, which reads such a stack's template.
 func DeployedTemplate(ctx context.Context, stack *cfnstack.Stack) (*cfntemplate.Object, error) {
-	if !newChangeSetEnv(stack).exists {
+	if stack.Status().Name == "DELETE_IN_PROGRESS" {
 		return &cfntemplate.Object{}, nil
 	}
 	return stack.Template(ctx)

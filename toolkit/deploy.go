@@ -21,6 +21,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/cloudformation/types"
 
 	"github.com/asteroid-computing/aws-cdk-toolkit/cdkerr"
+	"github.com/asteroid-computing/aws-cdk-toolkit/cfndiff"
 	"github.com/asteroid-computing/aws-cdk-toolkit/cloudassembly"
 	"github.com/asteroid-computing/aws-cdk-toolkit/internal/assets"
 	"github.com/asteroid-computing/aws-cdk-toolkit/internal/awsauth"
@@ -237,8 +238,11 @@ type DeployedStack struct {
 // Each stack is deployed as upstream's deploy action deploys it.
 // A stack with no resources is skipped, with CDK_TOOLKIT_W5021, or, when it exists, deleted, with CDK_TOOLKIT_W5022, as [Toolkit.Destroy] deletes it, asking CDK_TOOLKIT_I7010, whose decline fails the stack with Code "DestroyAborted"; it is deleted with opts.RoleARN and StackEventPollingInterval, where upstream's polls at the defaults (K.3-D9).
 // Otherwise the stack is looked up with its deploy role assumed, its bootstrap stack's version checked, and deployed with its execution role, or opts.RoleARN, both with their placeholders replaced, by the method opts.Method names.
-// A change set is prepared first, unless the deployment would change nothing, which is skipped, unless forced; then CDK_TOOLKIT_I5060 asks to deploy it, unless it has no changes; its payload carries the change set, but no diff yet.
-// A direct deployment asks before it starts, with no change set, as upstream's does.
+// A change set is prepared first, unless the deployment would change nothing, which is skipped, unless forced; then CDK_TOOLKIT_I5060 asks to deploy it, unless it has no changes.
+// Its question is the stack's diff, its nested stacks' included, through the change set and the change sets it created for them, then the motivation: the security diff and "Stack includes security-sensitive updates" when the diff changes permissions, and the stack diff and "Stack includes updates" otherwise, as upstream's are.
+// Its payload carries the permission change, the diffs shown as a tree, their destructive changes and the change set; a host applies an approval policy, such as the CDK CLI's --require-approval, with [iohost.NeedsApproval].
+// The deployed templates are read through the deploy role, once, after the skip check and before the change set is prepared.
+// A direct deployment asks before it starts, with the diff of the templates, which it reads then, and no change set, as upstream's does.
 // An existing change set, for [ExecuteChangeSetDeployment], is waited for and checked, then CDK_TOOLKIT_I5060 asks to deploy it even when it has no changes, and it is described again when it is executed, failing then unless it can be, as upstream's is.
 // CDK_TOOLKIT_I5060 defaults to yes, so that a host that doesn't answer requests, console.Default() included, deploys without asking, as upstream's non-interactive host does; a decline fails the stack with a [cdkerr.KindAborted] error with Code "DeployAborted".
 //
@@ -248,7 +252,8 @@ type DeployedStack struct {
 // A failed hotswap fails the stack, and isn't deployed by the fallback.
 //
 // The deployment is a span, CDK_TOOLKIT_I5100 to CDK_TOOLKIT_I5001.
-// A stack paused in a failed state is rolled back first, as [Toolkit.Rollback] rolls it back, with opts.RoleARN and the polling interval, once CDK_TOOLKIT_I5050 confirms it, and deployed again with rollback enabled, without asking CDK_TOOLKIT_I5060 again (K.3-D6); a change set that replaces a resource with rollback disabled, in express mode too, asks CDK_TOOLKIT_I5050 too, and a standard one is then executed again, the change set approved, with rollback enabled, where upstream prepares a new one and executes it (K.3-D5).
+// A stack paused in a failed state is rolled back first, as [Toolkit.Rollback] rolls it back, with opts.RoleARN and the polling interval, once CDK_TOOLKIT_I5050 confirms it, and deployed again with rollback enabled: through a new change set, the deployment's or a hotswap's fallback's, which CDK_TOOLKIT_I5060 asks about again, with the rolled-back stack's diff, unless it has no changes, or directly or by a hotswap, without asking again.
+// A change set that replaces a resource with rollback disabled, in express mode too, asks CDK_TOOLKIT_I5050 too, and a standard one is then executed again, the change set approved, with rollback enabled, where upstream prepares a new one and executes it.
 // An express change set's rollback is fixed when it is created, so for one a new change set is prepared with rollback enabled, as upstream's is, and CDK_TOOLKIT_I5060 asks again before it is executed; an existing express change set, for [ExecuteChangeSetDeployment], can't be prepared again, so it fails at once, before CDK_TOOLKIT_I5050, with a [cdkerr.KindToolkit] error with Code "ExpressReplacementRequiresRollback" (K.3-D5, as amended).
 // A stack an express deployment left UPDATE_FAILED refuses a change set that would roll back or replaces a resource, whatever mode is asked for, with upstream's [cdkerr.KindToolkit] error with Code "ExpressStackFailPaused", before anything is executed or rolled back.
 // Declining CDK_TOOLKIT_I5050 fails the stack with Code "RollbackAborted", or "ReplacementRollbackAborted".
@@ -259,12 +264,16 @@ type DeployedStack struct {
 // A stack's error is "<stack name> failed: " and its cause, which errors.Is and errors.As find, as they do a cancellation's (K.3-D11); the errors of stacks that failed together are joined.
 // A change set the deployment prepared and didn't execute is deleted on every way out, and with it a stack that was only its shell.
 //
-// It departs from upstream in twelve places:
+// It departs from upstream in sixteen places:
 //
 //   - a negative Concurrency or AssetBuildConcurrency is refused before synthesis, and an AssetBuildConcurrency of zero means 1, where upstream's work graph never settles for either (G.8-D5, I.1-D4);
 //   - when a stack fails, the stacks deployed until then are returned beside the errors of every stack that failed, joined, where upstream rejects with the last error only (EI-1, EI-4);
 //   - each result's environment is resolved (G.8-D6);
-//   - the CDK_TOOLKIT_I5060 request carries the change set, which upstream's lacks (K.3-D12);
+//   - the CDK_TOOLKIT_I5060 request carries the change set, which upstream's lacks, and its diffs as a tree of the stack and its nested stacks, where upstream's are a map by name;
+//   - the approval's diff of a nested stack goes through the change set the stack's change set created for it, where upstream diffs nested stacks by their templates alone;
+//   - after a rollback the deployment performs first, the new change set is approved again before it is executed, where upstream asks once, before the rollback, so that changes the approved diff didn't show are deployed unasked;
+//   - a REVIEW_IN_PROGRESS stack's deployed template is empty, without a GetTemplate call, where upstream calls it, though such a stack has never been deployed;
+//   - the deployed templates are read through the deploy role, and for a change set after the skip check, where upstream reads them through the lookup role before it;
 //   - a stack's error wraps its cause, so that errors.As finds a deployment's or a bootstrap stack's error directly, where upstream's is a new error naming the cause's code (K.3-D11);
 //   - the outputs file is written once, when Deploy returns, however it returns, where upstream writes it after each stack that gets far enough; a file that can't be written is joined with the deployment's error, or returned beside the result of a deployment that succeeded, where upstream's write error replaces the deployment's; and two selected stacks with one name fail the action before anything is deployed, where upstream writes the outputs of whichever finished last (G.11-D3, G.11-D4, G.11-D6);
 //   - every message of a rollback the deployment performs first carries the deploy action, where upstream's work sends its own with the rollback action (K.3-D8);
@@ -537,6 +546,37 @@ type pass struct {
 
 	// noExecute leaves the change set for someone to execute, as the method that prepared it says: the deployment's, or a hotswap's fallback.
 	noExecute bool
+
+	// approval is what CDK_TOOLKIT_I5060's diff of the pass's change set is computed from, for a change-set deployment, and nil for any other.
+	approval *approval
+}
+
+// approval is what CDK_TOOLKIT_I5060's diff is computed from besides the change set: the stack's deployed template and its CDK-managed nested stacks', deployed and synthesized.
+type approval struct {
+	deployed *cfntemplate.Object
+	nested   map[string]cfnstack.NestedStack
+}
+
+// readApproval reads what CDK_TOOLKIT_I5060's diff is computed from, for deployed, the stack as it was looked up: its deployed template, as a change set's description is checked against it, and its nested stacks', through the deploy role.
+func (st *stackDeployment) readApproval(ctx context.Context, deployed *cfnstack.Stack) (*approval, error) {
+	template, err := deploy.DeployedTemplate(ctx, deployed)
+	if err != nil {
+		return nil, err
+	}
+	nested, err := cfnstack.LoadNested(ctx, st.target.cfn, st.s, st.template)
+	if err != nil {
+		return nil, err
+	}
+	return &approval{deployed: template, nested: nested}, nil
+}
+
+// lookupApproval looks the stack up and reads what CDK_TOOLKIT_I5060's diff is computed from, for an approval whose pass read nothing: a direct or hotswap deployment's, or a hotswap's fallback change set's.
+func (st *stackDeployment) lookupApproval(ctx context.Context) (*approval, error) {
+	existing, err := cfnstack.Lookup(ctx, st.target.cfn, st.s.StackName, false)
+	if err != nil {
+		return nil, err
+	}
+	return st.readApproval(ctx, existing)
 }
 
 // run deploys the stack, which has resources resources.
@@ -556,6 +596,7 @@ func (st *stackDeployment) run(ctx context.Context, resources int) (_ *DeployedS
 	// An existing change set is waited for and checked before approval, and always approved, then described again, without waiting, when it is executed, as upstream's is.
 	var first pass
 	var cs *cloudformation.DescribeChangeSetOutput
+	var a *approval
 	switch m := d.method.(type) {
 	case *ExecuteChangeSetDeployment:
 		// The change set is checked against the deployed template and the stack's, as upstream's is since aws-cdk-cli#2045.
@@ -565,12 +606,11 @@ func (st *stackDeployment) run(ctx context.Context, resources int) (_ *DeployedS
 		if err != nil {
 			return nil, err
 		}
-		deployed, err := deploy.DeployedTemplate(ctx, existing)
-		if err != nil {
+		if a, err = st.readApproval(ctx, existing); err != nil {
 			return nil, err
 		}
-		st.approvedTemplate = deployed
-		r, err := diagnose.NewDescriber(st.target.cfn, d.sv.io, s.StackName, cmp.Or(m.Name, deploy.DefaultChangeSetName), diagnose.Templates{Deployed: deployed, Generated: st.template}).WaitAndCheck(ctx, st.target.diagnoser)
+		st.approvedTemplate = a.deployed
+		r, err := diagnose.NewDescriber(st.target.cfn, d.sv.io, s.StackName, cmp.Or(m.Name, deploy.DefaultChangeSetName), diagnose.Templates{Deployed: a.deployed, Generated: st.template}).WaitAndCheck(ctx, st.target.diagnoser)
 		if err != nil {
 			return nil, err
 		}
@@ -582,10 +622,17 @@ func (st *stackDeployment) run(ctx context.Context, resources int) (_ *DeployedS
 		if first.cs != nil {
 			cs = first.cs.Description()
 		}
+		a = first.approval
+	default:
+		// A direct or hotswap deployment is approved before its first pass is prepared, as upstream's is, since a hotswap's preparation deploys it, so its templates are read through a lookup of their own.
+		var err error
+		if a, err = st.lookupApproval(ctx); err != nil {
+			return nil, err
+		}
 	}
 	unchanged := first.final != nil || (first.cs != nil && first.cs.HasNoChanges())
 	if !unchanged {
-		if err := st.approve(ctx, d.sv.io, cs); err != nil {
+		if err := st.approve(ctx, d.sv.io, a, cs); err != nil {
 			return nil, err
 		}
 	}
@@ -628,12 +675,12 @@ func (st *stackDeployment) deploy(ctx context.Context, sio *iohelper.Helper, fir
 	d := st.d
 	p := first
 	reexecute := false // the pass's change set is executed again, with rollback enabled (K.3-D5)
-	reapprove := false // the pass's new change set is approved before it is executed (K.3-D5 in express mode)
+	reapprove := false // the pass's new change set is approved before it is executed, after the rollback or an express replacement
 	for iteration := 1; ; iteration++ {
 		if iteration > 2 {
 			return nil, &cdkerr.Error{Kind: cdkerr.KindToolkit, Code: "DeployLoopUnstable", Msg: "This loop should have stabilized in 2 iterations, but didn't. If you are seeing this error, please report it at https://github.com/aws/aws-cdk/issues/new/choose"}
 		}
-		// A retry after a rollback starts again from Lookup, since the stack has changed, and creates a new change set, which isn't approved again (K.3-D6).
+		// A retry after a rollback starts again from Lookup, since the stack has changed, and creates a new change set.
 		if !reexecute && (iteration > 1 || p == (pass{})) {
 			var err error
 			if p, err = st.prepare(ctx, rollback); err != nil {
@@ -641,7 +688,14 @@ func (st *stackDeployment) deploy(ctx context.Context, sio *iohelper.Helper, fir
 			}
 		}
 		if reapprove && p.cs != nil && p.final == nil && !p.noExecute && !p.cs.HasNoChanges() {
-			if err := st.approve(ctx, sio, p.cs.Description()); err != nil {
+			a := p.approval
+			if a == nil {
+				var err error
+				if a, err = st.lookupApproval(ctx); err != nil {
+					return nil, err
+				}
+			}
+			if err := st.approve(ctx, sio, a, p.cs.Description()); err != nil {
 				return nil, err
 			}
 		}
@@ -683,6 +737,9 @@ func (st *stackDeployment) deploy(ctx context.Context, sio *iohelper.Helper, fir
 				return nil, err
 			}
 			rollback = deploy.RollbackEnabled
+			// The retry's change set, the deployment's or a hotswap's fallback's, goes from the rolled-back stack, so it can hold changes the approved diff didn't show, and it is approved again, where upstream asks once, before the rollback; a direct retry, and a hotswap the retry attempts again that succeeds, have no change set and aren't asked again, as upstream's aren't, and an existing change set is the one approved.
+			_, existing := d.method.(*ExecuteChangeSetDeployment)
+			reapprove = !existing
 		case *deploy.ReplacementRequiresRollback:
 			// Only a change set can need this, since a direct deployment can't see a replacement.
 			_, existing := d.method.(*ExecuteChangeSetDeployment)
@@ -709,11 +766,37 @@ func (st *stackDeployment) deploy(ctx context.Context, sio *iohelper.Helper, fir
 	}
 }
 
-// approve asks CDK_TOOLKIT_I5060 whether to deploy the stack, with the change set cs, if any, and fails with a [cdkerr.KindAborted] error with Code "DeployAborted" when it is declined.
-func (st *stackDeployment) approve(ctx context.Context, io *iohelper.Helper, cs *cloudformation.DescribeChangeSetOutput) error {
-	concurrency := cmp.Or(st.d.opts.Concurrency, 1)
-	const motivation = "Stack includes updates"
-	answer, err := io.Request(ctx, iohost.ToolkitI5060.Req(motivation+". Do you wish to deploy these changes?", iohost.DeployConfirmationRequest{ConfirmationRequest: iohost.ConfirmationRequest{Motivation: motivation, Concurrency: concurrency}, ChangeSet: cs}))
+// approve asks CDK_TOOLKIT_I5060 whether to deploy the stack, and fails with a [cdkerr.KindAborted] error with Code "DeployAborted" when it is declined, as upstream's deploy does.
+// The question shows the diff of a's deployed templates against the new ones, with the change set cs, if any, and its nested stacks' change sets: the security diff when permissions change, and the stack diff otherwise, without strictness, an environment or moves, as upstream's does.
+func (st *stackDeployment) approve(ctx context.Context, io *iohelper.Helper, a *approval, cs *cloudformation.DescribeChangeSetOutput) error {
+	s := st.s
+	root := &diffNode{name: cmp.Or(s.DisplayName, s.StackName), stackName: s.StackName, old: a.deployed, new: st.template, changeSet: cs, paths: logicalIDPaths(s, st.template), nested: newNestedNodes(st.template, a.nested)}
+	if cs != nil {
+		// The nested stacks' change sets, which the stack's change set created, give their diffs, where upstream diffs nested stacks by their templates alone.
+		if err := attachNested(ctx, io, st.target.cfn, cs, root.nested); err != nil {
+			return err
+		}
+	}
+	f := &diffFormatter{root: root}
+	security, err := f.formatSecurityDiff(false)
+	if err != nil {
+		return err
+	}
+	stack, err := f.formatStackDiff(diffFormatOptions{contextLines: 3})
+	if err != nil {
+		return err
+	}
+	motivation, text := "Stack includes updates", stack.text
+	if security.permissionChange != cfndiff.PermissionChangeNone {
+		motivation, text = "Stack includes security-sensitive updates", security.text
+	}
+	answer, err := io.Request(ctx, iohost.ToolkitI5060.Req(text+"\n\n"+motivation+". Do you wish to deploy these changes?", iohost.DeployConfirmationRequest{
+		ConfirmationRequest:  iohost.ConfirmationRequest{Motivation: motivation, Concurrency: cmp.Or(st.d.opts.Concurrency, 1)},
+		PermissionChangeType: security.permissionChange,
+		TemplateDiffs:        stack.diffs,
+		DestructiveChanges:   stack.destructiveChanges,
+		ChangeSet:            cs,
+	}))
 	if err != nil {
 		return err
 	}
@@ -804,6 +887,13 @@ func (st *stackDeployment) prepare(ctx context.Context, rollback deploy.Rollback
 	if skip != nil {
 		return pass{final: skip}, nil
 	}
+	var a *approval
+	if _, ok := d.method.(*ChangeSetDeployment); ok {
+		// Read after the skip check, which reads the root's template, so that the root costs no call of its own, and before the change set is prepared, which makes a new stack a REVIEW_IN_PROGRESS shell.
+		if a, err = st.readApproval(ctx, deployed); err != nil {
+			return pass{}, err
+		}
+	}
 	added := &assets.Manifest{}
 	lookup := func(ctx context.Context) (cfnstack.ToolkitInfo, error) {
 		return st.target.bootstrap.Toolkit(ctx)
@@ -837,7 +927,7 @@ func (st *stackDeployment) prepare(ctx context.Context, rollback deploy.Rollback
 		return pass{}, err
 	}
 	st.cs = cs
-	return pass{cs: cs, noExecute: opts.NoExecute}, nil
+	return pass{cs: cs, noExecute: opts.NoExecute, approval: a}, nil
 }
 
 // hotswap attempts a hotswap deployment of the stack, deployed as it is, with the parameter values: upstream's deployStack, from its attempt to short-circuit the deployment.

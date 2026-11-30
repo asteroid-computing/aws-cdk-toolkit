@@ -28,10 +28,12 @@ import (
 //
 // Then the toolkit rolls back: the second stack, paused in UPDATE_FAILED again, is rolled back, and a second rollback finds nothing to do; and a third stack is put in UPDATE_ROLLBACK_FAILED on purpose, by a custom resource whose handler fails the rollback's update, which a plain rollback can't recover and a forced one does, skipping it.
 // On that stack it also reports, without judging, whether CloudFormation creates a change set for a stack in UPDATE_ROLLBACK_FAILED, the question open on #47.
+// Along the way GetTemplate must return what the AWS fake's does: a template with no resources for the empty REVIEW_IN_PROGRESS stack while its change set is pending, the failed update's template for the second stack paused in UPDATE_FAILED, and the template from before that update once the stack is rolled back.
 //
 // Then the toolkit destroys an app of two stacks, deployed by the CLI, in which walle-compare-consumer-<random> imports an output that walle-compare-producer-<random> exports, and so depends on it: Toolkit.Destroy, two stacks at once, must delete the consumer first, since CloudFormation refuses to delete an export in use (G.8-D7).
 //
 // Then the toolkit's deploy and rollback actions run on stacks of their own (K.3-D13): Toolkit.Deploy deploys an app like the destroy check's, two stacks at once, writing an outputs file that must parse to what the CLI's --outputs-file writes for the same stacks, and a redeploy reports both unchanged, with no approval asked; a stack, walle-compare-loop-<random>, gets a change that replaces a resource, deployed with rollback disabled, which asks to roll back and deploys with rollback enabled (K.3-D5); and, when the region is bootstrapped at version 23 or later, which rolling back needs, the stack is left UPDATE_FAILED by a deployment with rollback disabled, then deployed with rollback, which asks, rolls back and deploys, left UPDATE_FAILED again and rolled back by Toolkit.Rollback, which a second time finds nothing to roll back; then the stack's template loses its resources, and the deployment deletes it (CDK_TOOLKIT_W5022).
+// The deployment with rollback of the paused stack asks CDK_TOOLKIT_I5060 twice: before the rollback, and again before the change set it then creates is executed.
 // Then, when the region is bootstrapped, the CLI prepares the change set of a stack from the fixture corpus's two-empty-stacks, whose template is an asset, with --method=prepare-change-set, which publishes it, and Toolkit.Deploy executes it with ExecuteChangeSetDeployment.
 // Then Toolkit.Deploy publishes as it deploys (K.3-D13, K.7): Lambda code assets, a re-deploy that publishes nothing, the fixture corpus's default-synthesizer stacks, nested stacks, a template too large to pass directly and, with docker on the PATH and its daemon answering, an image asset, as deployAssets says.
 //
@@ -529,8 +531,14 @@ func (c *compareDeployCmd) rollbackActions(work, loop string, app, ok func(...st
 	if err != nil {
 		return err
 	}
-	if !res.asked("CDK_TOOLKIT_I5050") || len(res.Stacks) != 1 || res.Stacks[0].NoOp {
-		return fmt.Errorf("deploying %s paused gave %+v, want the question whether to roll back, and the stack deployed", loop, res)
+	approvals := 0
+	for _, code := range res.Requests {
+		if code == "CDK_TOOLKIT_I5060" {
+			approvals++
+		}
+	}
+	if !res.asked("CDK_TOOLKIT_I5050") || approvals != 2 || len(res.Stacks) != 1 || res.Stacks[0].NoOp {
+		return fmt.Errorf("deploying %s paused gave %+v, want the question whether to roll back, the approval asked again after the rollback, and the stack deployed", loop, res)
 	}
 	if err := want(third, loop, "UPDATE_COMPLETE", "First", "Second", "Third"); err != nil {
 		return err
@@ -659,6 +667,10 @@ func (c *compareDeployCmd) rollback(work, stack, custom, customFirst string, dep
 	if _, err := deploycheck("-no-rollback", "direct", failing, stack); err == nil {
 		return fmt.Errorf("direct deployment of %s's failing template succeeded, want it to fail", stack)
 	}
+	// A deployment's approval after the rollback rests on GetTemplate returning the failed update's template while the stack is paused, and the one from before it once it is rolled back.
+	if err := want(failing, stack, "UPDATE_FAILED", "First", "Second", "Wait"); err != nil {
+		return err
+	}
 	if err := wantResult("rolled-back", "rollback", second, stack); err != nil {
 		return err
 	}
@@ -786,6 +798,10 @@ func (c *compareDeployCmd) direct(work, stack, first string, deploycheck func(..
 	fmt.Fprintln(os.Stderr, "==> an empty REVIEW_IN_PROGRESS stack (G.2-D3)")
 	shell := func() error {
 		if _, err := deploycheck("prepare", first, stack, "walle-shell"); err != nil {
+			return err
+		}
+		// The toolkit reads no template for a REVIEW_IN_PROGRESS stack, and the AWS fake's GetTemplate returns one with no resources, though the change set holds some.
+		if err := want(first, stack, "REVIEW_IN_PROGRESS", []string{}...); err != nil {
 			return err
 		}
 		_, err := deploycheck("delete-change-set", first, stack, "walle-shell")

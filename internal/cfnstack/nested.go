@@ -55,12 +55,17 @@ func LoadWithNestedStacks(ctx context.Context, cfn CloudFormation, stack *clouda
 	if err != nil {
 		return nil, nil, err
 	}
-	l := nestedLoader{cfn: cfn, dir: stack.Assembly.Dir}
-	nested, err := l.load(ctx, generated, stack.StackName)
+	nested, err := LoadNested(ctx, cfn, stack, generated)
 	if err != nil {
 		return nil, nil, err
 	}
 	return deployed, nested, nil
+}
+
+// LoadNested returns the deployed and synthesized templates of every CDK-managed nested stack in generated, the template stack deploys, at every depth, as [LoadWithNestedStacks] finds them, for a caller that has read the root's deployed template already.
+func LoadNested(ctx context.Context, cfn CloudFormation, stack *cloudassembly.Stack, generated *cfntemplate.Object) (map[string]NestedStack, error) {
+	l := nestedLoader{cfn: cfn, dir: stack.Assembly.Dir}
+	return l.load(ctx, generated, stack.StackName)
 }
 
 type nestedLoader struct {

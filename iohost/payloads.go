@@ -12,6 +12,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/cloudformation"
 	"github.com/aws/aws-sdk-go-v2/service/cloudformation/types"
 
+	"github.com/asteroid-computing/aws-cdk-toolkit/cfndiff"
 	"github.com/asteroid-computing/aws-cdk-toolkit/cloudassembly"
 )
 
@@ -100,12 +101,21 @@ type StackDeployProgress struct {
 	Stack *cloudassembly.Stack
 }
 
-// DeployConfirmationRequest is the payload of the request to confirm a stack's deployment (CDK_TOOLKIT_I5060): upstream's DeployConfirmationRequest, without its template diff and permission change type until the diff is ported (EG-4, K.3-D12).
+// DeployConfirmationRequest is the payload of the request to confirm a stack's deployment (CDK_TOOLKIT_I5060): upstream's DeployConfirmationRequest, with its diffs as a tree rather than a map by name, and the change set.
 type DeployConfirmationRequest struct {
 	ConfirmationRequest
 
+	// PermissionChangeType is what the deployment does to permissions, the most severe of the stack's and its nested stacks'.
+	PermissionChangeType cfndiff.PermissionChange
+
+	// TemplateDiffs are the stack's diff and its nested stacks', as the question shows them.
+	TemplateDiffs StackDiffs
+
+	// DestructiveChanges are the changes in TemplateDiffs that replace, delete or orphan an existing resource, the stack's own then its nested stacks', as [StackDiff]'s are; it is nil when there are none.
+	DestructiveChanges []DestructiveChange
+
 	// ChangeSet is the change set the deployment will execute, as CloudFormation described it, with every page of its changes; it is nil for a direct deployment, which has none.
-	// Upstream's payload has no such field: it carries a template diff instead.
+	// Upstream's payload has no such field.
 	ChangeSet *cloudformation.DescribeChangeSetOutput
 }
 
