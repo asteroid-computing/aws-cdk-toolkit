@@ -358,7 +358,7 @@ func TestClassificationRules(t *testing.T) {
 			t.Error("the cache was written")
 		}
 	})
-	runModes(t, "an expression that can't be evaluated escapes, and leaves the span open", func(t *testing.T, e *env, mode iohost.HotswapMode) {
+	runModes(t, "an expression that can't be evaluated escapes, and ends the span with its error", func(t *testing.T, e *env, mode iohost.HotswapMode) {
 		e.deployed(stackName, `{"Resources": {"NestedStack": `+nestedStack("nested.template.json", "https://www.amazoff.com", `{"P": {"Ref": "Missing"}}`)+`}}`)
 		e.deployed("NestedStack", `{"Resources": {"Machine": `+machineResource(`"old"`)+`}}`)
 		e.resources(stackName, summary("NestedStack", "AWS::CloudFormation::Stack", nestedARN("NestedStack")))
@@ -372,8 +372,12 @@ func TestClassificationRules(t *testing.T) {
 		if got := e.rec.WithCode(iohost.ToolkitI5400.ID); len(got) != 1 {
 			t.Errorf("I5400 messages = %d, want 1", len(got))
 		}
-		if got := e.rec.WithCode(iohost.ToolkitI5410.ID); len(got) != 0 {
-			t.Errorf("I5410 messages = %d, want none", len(got))
+		got := e.rec.WithCode(iohost.ToolkitI5410.ID)
+		if len(got) != 1 {
+			t.Fatalf("I5410 messages = %d, want 1", len(got))
+		}
+		if r, ok := got[0].Data.(iohost.HotswapResult); !ok || !IsEvaluationError(r.Err) || r.Hotswapped {
+			t.Errorf("I5410 payload = %+v, want a result that isn't hotswapped, with the evaluation error", got[0].Data)
 		}
 	})
 }
