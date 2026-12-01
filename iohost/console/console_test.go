@@ -160,26 +160,28 @@ func TestConcurrentMessagesKeepTheirLines(t *testing.T) {
 
 func TestDefault(t *testing.T) {
 	// The variables of the CI systems are cleared first, so that the test runs the same in CI as outside it.
-	for _, v := range []string{"TF_BUILD", "TEAMCITY_VERSION", "GITHUB_ACTION", "CODEBUILD_BUILD_ID", "CIRCLECI", "EXECUTOR_NUMBER", "bamboo_buildKey", "BUILDKITE", "TRAVIS", "HEROKU_TEST_RUN_ID"} {
+	for _, v := range console.CISystemVariables {
 		t.Setenv(v, "")
 		unsetenv(t, v)
 	}
 	tests := []struct {
-		ci     string
-		set    bool
-		system string // a CI system's variable to set to "1", if any
-		wantCI bool
+		ci          string
+		set         bool
+		system      string // a CI system's variable to set, if any
+		systemValue string
+		wantCI      bool
 	}{
-		{"", false, "", false},
-		{"true", true, "", true},
-		{"1", true, "", true},
-		{"", true, "", true},
-		{"false", true, "", false},
-		{"0", true, "", false},
-		{"", false, "GITHUB_ACTION", true},
-		{"", false, "bamboo_buildKey", true},
-		{"", false, "HEROKU_TEST_RUN_ID", true},
-		{"false", true, "GITHUB_ACTION", false},
+		{"", false, "", "", false},
+		{"true", true, "", "", true},
+		{"1", true, "", "", true},
+		{"", true, "", "", true},
+		{"false", true, "", "", false},
+		{"0", true, "", "", false},
+		{"", false, "GITHUB_ACTION", "1", true},
+		{"", false, "bamboo_buildKey", "1", true},
+		{"", false, "HEROKU_TEST_RUN_ID", "1", true},
+		{"", false, "BUILDKITE", "", false},
+		{"false", true, "GITHUB_ACTION", "1", false},
 	}
 	for _, tt := range tests {
 		if tt.set {
@@ -189,20 +191,15 @@ func TestDefault(t *testing.T) {
 			unsetenv(t, "CI")
 		}
 		if tt.system != "" {
-			t.Setenv(tt.system, "1")
+			t.Setenv(tt.system, tt.systemValue)
 		}
 		if got := console.Default().CI; got != tt.wantCI {
-			t.Errorf("CI=%q (set %v), %s set: Default().CI = %v, want %v", tt.ci, tt.set, tt.system, got, tt.wantCI)
+			t.Errorf("CI=%q (set %v), %s=%q: Default().CI = %v, want %v", tt.ci, tt.set, tt.system, tt.systemValue, got, tt.wantCI)
 		}
 		if tt.system != "" {
 			unsetenv(t, tt.system)
 		}
 	}
-	t.Setenv("BUILDKITE", "")
-	if console.Default().CI {
-		t.Error("BUILDKITE empty, CI unset: Default().CI = true, want false")
-	}
-	unsetenv(t, "BUILDKITE")
 
 	terminal := term.IsTerminal(int(os.Stdout.Fd()))
 	t.Setenv("NO_COLOR", "")

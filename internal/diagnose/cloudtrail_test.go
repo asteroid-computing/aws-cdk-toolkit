@@ -369,6 +369,9 @@ func TestCloudTrailCorrelation(t *testing.T) {
 		lookups(t, f, lookupResponse("", handlerEvent(nil)), lookupResponse(""))
 		principals := []stackevents.OperationPrincipal{{StackARN: trailStackARN, LogicalID: "CrHandler", ResourceType: "AWS::Lambda::Function", PhysicalID: crFunctionName}}
 		wantErrors(t, investigate(t, x, principals, trailError(failed)), "CrHandler", `AccessDenied`)
+		if got := len(f.CallsTo("ListStackResources")); got != 2 {
+			t.Errorf("ListStackResources called %d times, want 2", got)
+		}
 	})
 }
 
