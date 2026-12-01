@@ -1,0 +1,19 @@
+{
+  "Resources": {
+    "LogsBucket": {
+      "Type": "AWS::S3::Bucket",
+      "DeletionPolicy": "Retain",
+      "UpdateReplacePolicy": "Retain"
+    }
+  },
+  "Outputs": {
+    "LogsBucketName": {
+      "Value": {
+        "Ref": "LogsBucket"
+      },
+      "Export": {
+        "Name": "Network:LogsBucketName"
+      }
+    }
+  }
+}

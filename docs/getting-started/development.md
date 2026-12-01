@@ -30,6 +30,15 @@ Before committing, run the gate that CI also runs:
 
 It fails at the first problem it finds, in this order: gofmt drift, generated code that is out of date, a Go file without the licence header or a module root without copies of `LICENSE` and `NOTICE` ([ADR 0002](adr-0002-licence-and-upstream-attribution.md)), then for each module `go vet`, `go vet` with `GOOS=windows` (CI runs on Linux, so this is what type-checks the Windows-only files), [staticcheck](https://staticcheck.dev/docs/), `go test -race` and `go mod tidy -diff`.
 
+To read the package documentation as pkg.go.dev shows it, including the examples, serve the working tree with [pkgsite](https://pkg.go.dev/golang.org/x/pkgsite/cmd/pkgsite):
+
+```bash
+./walle docs
+```
+
+It listens on `localhost:8080`; `--addr` changes that, and `--open` opens a browser.
+The tool is pinned by a `tool` directive in `cmd/walle/go.mod`, like staticcheck.
+
 ## Modules
 
 The repository holds three Go modules:

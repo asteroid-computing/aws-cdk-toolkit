@@ -1,0 +1,20 @@
+{
+  "Resources": {
+    "Queue": {
+      "Type": "AWS::SQS::Queue",
+      "Properties": {
+        "QueueName": {
+          "Fn::Join": [
+            "",
+            [
+              "jobs-",
+              {
+                "Fn::ImportValue": "Network:LogsBucketName"
+              }
+            ]
+          ]
+        }
+      }
+    }
+  }
+}
