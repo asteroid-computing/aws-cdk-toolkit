@@ -27,15 +27,15 @@ const (
 
 	// Commit is the full SHA of the pinned upstream commit.
 	// A full SHA, not a tag or branch, so the pinned tree can never move underneath us.
-	Commit = "fcf5e3404c03ffed5c708ee0506a6f9a357de6bf"
+	Commit = "c3b0413b0202cc73f8e8c5f8dd065230858cafac"
 
 	// ToolkitLibVersion is the @aws-cdk/toolkit-lib version at [Commit].
 	// `./walle compare differential` runs this release as its reference, and `./walle upstream differential` pins it (L.4-D1).
-	ToolkitLibVersion = "1.46.1"
+	ToolkitLibVersion = "1.46.2"
 
-	// CLIVersion is the aws-cdk CLI release at [Commit], which the aws-cdk@v2.1148.1 and @aws-cdk/toolkit-lib@v1.46.1 tags both name.
+	// CLIVersion is the aws-cdk CLI release at [Commit], which the aws-cdk@v2.1149.0 and @aws-cdk/toolkit-lib@v1.46.2 tags both name.
 	// `./walle compare` runs this CLI as the reference; mise.toml pins the same version.
-	CLIVersion = "2.1148.1"
+	CLIVersion = "2.1149.0"
 )
 
 // fixturesDir is where toolkit-lib keeps its test fixtures, relative to the upstream repository root.

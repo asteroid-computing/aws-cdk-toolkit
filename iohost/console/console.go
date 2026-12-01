@@ -6,7 +6,7 @@
 // Package console provides hosts that write the toolkit's messages to a terminal or a log stream: a Go port of upstream's NonInteractiveIoHost.
 //
 // [Default] is the host the toolkit uses when its caller passes none.
-// It is the one place in this module that reads the process environment (the standard streams, the CI and NO_COLOR variables, and whether stdout is a terminal), because it stands in for a caller who has not said how output should look.
+// It is the one place in this module that reads the process environment (the standard streams, the CI and NO_COLOR variables and those that CI systems set, and whether stdout is a terminal), because it stands in for a caller who has not said how output should look.
 // Everything it decides can be overridden by building a [NonInteractive] directly.
 package console
 
@@ -63,14 +63,29 @@ type NonInteractive struct {
 
 // Default returns the host the toolkit uses when its caller passes none: a NonInteractive at info level whose CI and Color settings come from the environment.
 //
-// CI is set when the CI environment variable is set to anything but "false" or "0", as upstream detects it.
+// CI is set, as upstream's isCI detects it, when the CI environment variable is set to anything but "false" or "0", or, when CI is unset, when a variable that one of the CI systems upstream knows sets is set and not empty, such as GITHUB_ACTION or CODEBUILD_BUILD_ID.
 // Color is set when stdout is a terminal and NO_COLOR is unset or empty.
 func Default() *NonInteractive {
-	ci, set := os.LookupEnv("CI")
 	return &NonInteractive{
-		CI:    set && ci != "false" && ci != "0",
+		CI:    isCI(),
 		Color: term.IsTerminal(int(os.Stdout.Fd())) && os.Getenv("NO_COLOR") == "",
 	}
+}
+
+// ciSystemVariables are the environment variables that tell the CI systems upstream knows apart, those of its CI_SYSTEMS: Azure DevOps, TeamCity, GitHub Actions, CodeBuild, CircleCI, Jenkins, Atlassian Bamboo, BuildKite, Travis CI and Heroku CI.
+var ciSystemVariables = []string{"TF_BUILD", "TEAMCITY_VERSION", "GITHUB_ACTION", "CODEBUILD_BUILD_ID", "CIRCLECI", "EXECUTOR_NUMBER", "bamboo_buildKey", "BUILDKITE", "TRAVIS", "HEROKU_TEST_RUN_ID"}
+
+// isCI reports whether the process runs in CI: upstream's isCI.
+func isCI() bool {
+	if ci, set := os.LookupEnv("CI"); set {
+		return ci != "false" && ci != "0"
+	}
+	for _, v := range ciSystemVariables {
+		if os.Getenv(v) != "" {
+			return true
+		}
+	}
+	return false
 }
 
 // Notify writes msg, unless its level is below h.Level.

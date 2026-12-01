@@ -224,14 +224,24 @@ var (
 )
 
 // splitDescriptionAndID separates an annotation's rule ID from the rest of its text, and reports whether it had one.
+// A warning's ID has each "::" turned into "_", since "::" separates a rule ID's namespace from its name, except in the "Annotation::" prefix aws-cdk-lib's Validations.addWarning puts on it.
 func splitDescriptionAndID(message string) (string, string, bool) {
-	for _, p := range []*regexp.Regexp{ackPattern, idPattern} {
-		if m := p.FindStringSubmatchIndex(message); m != nil {
-			return strings.TrimSpace(message[:m[0]] + message[m[1]:]), message[m[2]:m[3]], true
+	if m := ackPattern.FindStringSubmatchIndex(message); m != nil {
+		id := message[m[2]:m[3]]
+		prefix := ""
+		if strings.HasPrefix(id, annotationIDPrefix) {
+			prefix = annotationIDPrefix
 		}
+		return strings.TrimSpace(message[:m[0]] + message[m[1]:]), prefix + strings.ReplaceAll(id[len(prefix):], "::", "_"), true
+	}
+	if m := idPattern.FindStringSubmatchIndex(message); m != nil {
+		return strings.TrimSpace(message[:m[0]] + message[m[1]:]), message[m[2]:m[3]], true
 	}
 	return message, "", false
 }
+
+// annotationIDPrefix begins the ID of a warning added with aws-cdk-lib's Validations.addWarning.
+const annotationIDPrefix = "Annotation::"
 
 // dataString returns an annotation's data: the string itself, or the compact JSON of anything else, which aws-cdk-lib never writes and upstream's String would turn into JavaScript's own rendering.
 func dataString(v jsontext.Value) string {
