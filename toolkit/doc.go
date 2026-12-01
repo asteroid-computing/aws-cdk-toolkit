@@ -85,8 +85,8 @@
 //   - [Toolkit.PublishAssets] publishes the stacks' assets without deploying the stacks.
 //   - [Toolkit.Orphan] detaches resources from their stack without deleting them.
 //
-// An action that reaches AWS uses the bootstrap stack's roles in each environment, as the CDK CLI does, and fails with an error of [cdkerr.KindBootstrap] when the environment isn't bootstrapped.
-// Its section below describes what it does and where it departs from upstream.
+// The actions that deploy, publish or read from an environment use the roles of its bootstrap stack, as the CDK CLI does, and fail with an error of [cdkerr.KindBootstrap] when it isn't bootstrapped; Drift, for one, uses the base credentials and assumes no role.
+// Each action's section below describes what it does and where it departs from upstream.
 //
 // # Messages and requests
 //
@@ -115,14 +115,15 @@
 //
 // # Errors
 //
-// Every error an action returns is, or wraps, a [*cdkerr.Error], which has a Kind for its category, a Code for upstream's code of the specific failure, and the details of the failure, such as the environment that isn't bootstrapped.
+// The toolkit's own failures are [*cdkerr.Error] values, which have a Kind for their category, a Code for upstream's code of the specific failure, and the details of the failure, such as the environment that isn't bootstrapped.
 // Test for a category with [errors.Is] and a sentinel such as [cdkerr.ErrBootstrap], and reach the details with [errors.As].
+// An error from the caller's host, from the context, or from an AWS call that the action's documentation says it returns as it is, comes back without one, so check what errors.As reports.
 // An action that fails after it has done part of its work returns the part it did beside the error, as its documentation says.
 // A cancelled context stops an action; see Cancellation.
 //
 // # AWS access
 //
-// The toolkit reaches AWS only when an action needs it, and it resolves credentials and the region as the AWS CLI and the CDK CLI do: from the environment, the shared config files and AWS_PROFILE, and from the instance or container role.
+// The toolkit resolves credentials and the region as the AWS CLI and the CDK CLI do: from the environment, the shared config files and AWS_PROFILE, and from the instance or container role.
 // [AWSOptions] overrides that: a profile, a region, a ready [aws.Config], an HTTP client for proxies and CA bundles, a file that caches the default account, and [CredentialPlugin] values that supply credentials for accounts the default ones aren't for.
 //
 // # Toolkit

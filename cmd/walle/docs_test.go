@@ -25,3 +25,15 @@ func TestDocsArgs(t *testing.T) {
 		})
 	}
 }
+
+func TestDocsURL(t *testing.T) {
+	tests := []struct{ addr, want string }{
+		{"localhost:8080", "http://localhost:8080/github.com/asteroid-computing/aws-cdk-toolkit"},
+		{":9000", "http://localhost:9000/github.com/asteroid-computing/aws-cdk-toolkit"},
+	}
+	for _, tt := range tests {
+		if got := (&docsCmd{Addr: tt.addr}).url(); got != tt.want {
+			t.Errorf("url() with %q = %q, want %q", tt.addr, got, tt.want)
+		}
+	}
+}
