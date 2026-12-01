@@ -72,17 +72,44 @@ func (c *compareDeployCmd) hotswap(work, suffix string, deploycheck func(...stri
 		}
 		return nil
 	}
-	cached := func() error {
-		matches, err := filepath.Glob(filepath.Join(dir, ".hotswap-cache", stack+".*.json"))
-		if err != nil {
-			return err
+	// cached checks that the hotswap cache holds the template whose function returns version, as the last hotswap must have left it.
+	cached := func(version string) func() error {
+		return func() error {
+			matches, err := filepath.Glob(filepath.Join(dir, ".hotswap-cache", stack+".*.json"))
+			if err != nil {
+				return err
+			}
+			if len(matches) != 1 {
+				return fmt.Errorf("the hotswap cache of %s has %d files, want 1", stack, len(matches))
+			}
+			data, err := os.ReadFile(matches[0])
+			if err != nil {
+				return err
+			}
+			var cache struct {
+				DeployedRootTemplate struct {
+					Resources struct {
+						Handler struct {
+							Properties struct {
+								Code struct {
+									ZipFile string
+								}
+							}
+						}
+					}
+				} `json:"deployedRootTemplate"`
+			}
+			if err := json.Unmarshal(data, &cache); err != nil {
+				return fmt.Errorf("reading the hotswap cache of %s: %w", stack, err)
+			}
+			if got := cache.DeployedRootTemplate.Resources.Handler.Properties.Code.ZipFile; got != hotswapCode(version) {
+				return fmt.Errorf("the hotswap cache of %s holds the function's code %q, want the code returning %s", stack, got, version)
+			}
+			return nil
 		}
-		if len(matches) != 1 {
-			return fmt.Errorf("the hotswap cache of %s has %d files, want 1", stack, len(matches))
-		}
-		return nil
 	}
-	toolkitHotswaps := func(version string) error {
+	// toolkitHotswaps hotswaps the function to return version with the toolkit; why says what a no-op would mean.
+	toolkitHotswaps := func(version, why string) error {
 		if err := write(version); err != nil {
 			return err
 		}
@@ -92,7 +119,7 @@ func (c *compareDeployCmd) hotswap(work, suffix string, deploycheck func(...stri
 			return err
 		}
 		if res.Error != "" || len(res.Stacks) != 1 || res.Stacks[0].NoOp {
-			return fmt.Errorf("the toolkit's hotswap of %s to %s gave %+v, want it hotswapped", stack, version, res)
+			return fmt.Errorf("the toolkit's hotswap of %s to %s gave %+v, want it hotswapped%s", stack, version, res, why)
 		}
 		return nil
 	}
@@ -112,6 +139,15 @@ func (c *compareDeployCmd) hotswap(work, suffix string, deploycheck func(...stri
 		return nil
 	}
 	is := func(version string) func() error { return func() error { return returns(version) } }
+	// reverted checks that tool's revert to "v1" took, which it can only have done from other's cache.
+	reverted := func(tool, other string) func() error {
+		return func() error {
+			if err := returns("v1"); err != nil {
+				return fmt.Errorf("%w, so %s didn't read %s's hotswap cache", err, tool, other)
+			}
+			return nil
+		}
+	}
 
 	if err := write("v1"); err != nil {
 		return err
@@ -119,17 +155,17 @@ func (c *compareDeployCmd) hotswap(work, suffix string, deploycheck func(...stri
 	if err := check(func() error { return cli(dir, stack) }, unchanged, is("v1")); err != nil {
 		return err
 	}
-	if err := check(func() error { return toolkitHotswaps("v2") }, is("v2"), unchanged, cached); err != nil {
+	if err := check(func() error { return toolkitHotswaps("v2", "") }, is("v2"), unchanged, cached("v2")); err != nil {
 		return err
 	}
 	fmt.Fprintln(os.Stderr, "walle: the toolkit hotswaps a Lambda function's code, leaving the stack as it was")
 
 	fmt.Fprintln(os.Stderr, "==> the CLI reverts the toolkit's hotswap, from the toolkit's cache")
-	if err := check(func() error { return cliHotswaps("v1") }, is("v1"), unchanged, cached); err != nil {
+	if err := check(func() error { return cliHotswaps("v1") }, reverted("the CLI", "the toolkit"), unchanged, cached("v1")); err != nil {
 		return err
 	}
 	fmt.Fprintln(os.Stderr, "==> the toolkit reverts the CLI's hotswap, from the CLI's cache")
-	if err := check(func() error { return cliHotswaps("v2") }, is("v2"), cached, func() error { return toolkitHotswaps("v1") }, is("v1"), unchanged, cached); err != nil {
+	if err := check(func() error { return cliHotswaps("v2") }, is("v2"), cached("v2"), func() error { return toolkitHotswaps("v1", ", so it didn't read the CLI's hotswap cache") }, reverted("the toolkit", "the CLI"), unchanged, cached("v1")); err != nil {
 		return err
 	}
 	fmt.Fprintln(os.Stderr, "walle: the toolkit and the CLI read each other's hotswap cache")
@@ -148,7 +184,12 @@ func hotswapTemplate(version string) map[string]any {
 			"Handler": "index.handler",
 			"Role":    map[string]any{"Fn::GetAtt": []string{"HandlerRole", "Arn"}},
 			"Timeout": 30,
-			"Code":    map[string]any{"ZipFile": "def handler(event, context):\n    return " + strconv.Quote(version) + "\n"},
+			"Code":    map[string]any{"ZipFile": hotswapCode(version)},
 		}},
 	}
+}
+
+// hotswapCode is the inline code of the hotswap step's function, which returns version.
+func hotswapCode(version string) string {
+	return "def handler(event, context):\n    return " + strconv.Quote(version) + "\n"
 }
