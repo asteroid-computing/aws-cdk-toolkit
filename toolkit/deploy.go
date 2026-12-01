@@ -141,11 +141,40 @@ type ExecuteChangeSetDeployment struct {
 	Name string
 }
 
-// HotswapDeployment deploys a stack's changes by updating the affected resources through their own APIs, short-circuiting CloudFormation, where it can: upstream's HotswapDeployment, without its ECS properties, since ECS services aren't hotswapped yet.
+// HotswapDeployment deploys a stack's changes by updating the affected resources through their own APIs, short-circuiting CloudFormation, where it can: upstream's HotswapDeployment.
 // It deliberately introduces drift, so it is for development only; see the toolkit's Hotswap section.
 type HotswapDeployment struct {
 	// Fallback deploys the stack when a change can't be hotswapped, or the template can't be resolved; nil skips such changes, leaving them undeployed: upstream's fallback.
 	Fallback HotswapFallback
+
+	// ECS is how an ECS service is redeployed when its task definition is hotswapped: upstream's properties.ecs.
+	ECS ECSHotswapProperties
+}
+
+// ECSHotswapProperties are how an ECS service is redeployed when its task definition is hotswapped: upstream's EcsHotswapProperties.
+// Their zero values are upstream's defaults, and a negative value is refused before the app is synthesized.
+type ECSHotswapProperties struct {
+	// MinimumHealthyPercent is the lower limit on the service's running tasks during the deployment, as a percentage of its desired count; zero, upstream's default, replaces every task at once.
+	MinimumHealthyPercent int
+
+	// MaximumHealthyPercent is the upper limit on the service's running and pending tasks during the deployment, as a percentage of its desired count; zero leaves the service's own.
+	MaximumHealthyPercent int
+
+	// StabilizationTimeout is how long each service is waited for to become stable; zero means 600 s.
+	StabilizationTimeout time.Duration
+}
+
+// validate refuses negative properties, with upstream's codes.
+func (p ECSHotswapProperties) validate() error {
+	switch {
+	case p.MinimumHealthyPercent < 0:
+		return &cdkerr.Error{Kind: cdkerr.KindToolkit, Code: "InvalidEcsMinHealthyPercent", Msg: "hotswap-ecs-minimum-healthy-percent can't be a negative number"}
+	case p.MaximumHealthyPercent < 0:
+		return &cdkerr.Error{Kind: cdkerr.KindToolkit, Code: "InvalidEcsMaxHealthyPercent", Msg: "hotswap-ecs-maximum-healthy-percent can't be a negative number"}
+	case p.StabilizationTimeout < 0:
+		return &cdkerr.Error{Kind: cdkerr.KindToolkit, Code: "InvalidEcsStabilizationTimeout", Msg: "hotswap-ecs-stabilization-timeout-seconds can't be a negative number"}
+	}
+	return nil
 }
 
 // HotswapFallback is how a [HotswapDeployment] deploys a stack it can't hotswap: [*ChangeSetDeployment] or [*DirectDeployment] (M.1-D4).
@@ -290,6 +319,11 @@ func (t *Toolkit) Deploy(ctx context.Context, src Source, opts DeployOptions) (*
 	}
 	if opts.AssetBuildConcurrency < 0 {
 		return nil, &cdkerr.Error{Kind: cdkerr.KindToolkit, Msg: fmt.Sprintf("the asset build concurrency must not be negative, got %d", opts.AssetBuildConcurrency)}
+	}
+	if m, ok := opts.Method.(*HotswapDeployment); ok {
+		if err := m.ECS.validate(); err != nil {
+			return nil, err
+		}
 	}
 	start := time.Now()
 	sv := t.services(iohost.ActionDeploy)
@@ -954,6 +988,7 @@ func (st *stackDeployment) hotswap(ctx context.Context, m *HotswapDeployment, de
 		Deployed:    deployed,
 		Parameters:  params,
 		Mode:        mode,
+		ECS:         hotswap.ECSProperties{MinimumHealthyPercent: m.ECS.MinimumHealthyPercent, MaximumHealthyPercent: m.ECS.MaximumHealthyPercent, StabilizationTimeout: m.ECS.StabilizationTimeout},
 		Credentials: func(ctx context.Context) (aws.Config, string, error) {
 			p := d.access.Provider()
 			cfg, _, err := p.ForEnvironment(ctx, env, awsauth.ForWriting, nil)

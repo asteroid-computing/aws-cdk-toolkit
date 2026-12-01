@@ -42,7 +42,7 @@ func (e *env) wantInvokeOnlyInHotswapOnly(t *testing.T, mode iohost.HotswapMode,
 		if res != nil {
 			t.Errorf("Try() = %+v, want nil", res)
 		}
-		e.wantNoLambdaCall(t, "Invoke")
+		e.wantNoCall(t, "Invoke")
 		return
 	}
 	if r, ok := res.(*deploy.Deployed); !ok || r.NoOp {
@@ -64,7 +64,7 @@ func TestS3BucketDeploymentsUpstream(t *testing.T) {
 		e.deployed(stackName, `{"Resources": {"S3Deployment": {"Type": "Custom::NotCDKBucketDeployment", "Properties": {"SourceObjectKeys": ["src-key-old"]}}}}`)
 		res, err := e.try(t, mode, artifact(t, stackName, `{"Resources": {"S3Deployment": {"Type": "Custom::NotCDKBucketDeployment", "Properties": {"SourceObjectKeys": ["src-key-new"]}}}}`, nil), nil)
 		wantSkipped(t, mode, res, err)
-		e.wantNoLambdaCall(t, "Invoke")
+		e.wantNoCall(t, "Invoke")
 	})
 	runModes(t, "does not call the invokeLambda() api if the updated Policy has no Roles in CLASSIC mode but does in HOTSWAP_ONLY mode", func(t *testing.T, e *env, mode iohost.HotswapMode) {
 		template := func(key, param string) string {
@@ -81,7 +81,7 @@ func TestS3BucketDeploymentsUpstream(t *testing.T) {
 		e.deployed(stackName, template("src-key-old"))
 		_, err := e.try(t, mode, artifact(t, stackName, template("src-key-new"), nil), nil)
 		wantErrorContaining(t, err, "Parameter or resource 'BadLamba' could not be found for evaluation")
-		e.wantNoLambdaCall(t, "Invoke")
+		e.wantNoCall(t, "Invoke")
 	})
 
 	// Old-style synthesis: the policy of the deployment's handler refers to the assets directly, so it changes with them.

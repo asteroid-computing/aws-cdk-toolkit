@@ -3,7 +3,7 @@
 
 // Package awsfake is an httptest fake of AWS, for tests: real SDK clients talk to it, so tests need no mocks (ADR 0001, Epic D's ED-3).
 //
-// It speaks the protocols the toolkit's clients use: the JSON protocols (by X-Amz-Target), the query protocols (by the form's Action), the REST-XML protocols of Route 53 and of S3, path style, by method and query (see s3.go), and Lambda's REST-JSON protocol, by method and path (see lambda.go).
+// It speaks the protocols the toolkit's clients use: the JSON protocols (by X-Amz-Target), the Smithy RPC v2 CBOR protocol (by its path, read and answered as JSON; see cbor.go), the query protocols (by the form's Action), the REST-XML protocols of Route 53 and of S3, path style, by method and query (see s3.go), and Lambda's and AppSync's REST-JSON protocols, by method and path (see lambda.go and appsync.go).
 // Each operation is answered with the responses set for it, in turn, repeating the last, or else by the handler set for it with [Server.Handle], and every call is recorded.
 // STS's GetCallerIdentity and AssumeRole, when nothing else is set for them, are answered from a model of identities and roles; see [Server.RegisterUser].
 // CloudFormation can be answered by a model of stacks and change sets; see [NewCloudFormation].
@@ -192,7 +192,14 @@ func (f *Server) serve(w http.ResponseWriter, r *http.Request) {
 		c.Header.Set("Content-Length", strconv.FormatInt(r.ContentLength, 10))
 	}
 	contentType := "text/xml"
+	encode := func(body string) string { return body }
 	switch {
+	case r.Header.Get("Smithy-Protocol") == rpcv2CBOR:
+		var ok bool
+		if c.Op, c.Body, ok = cborCall(r, body); !ok {
+			c.Op = r.Method + " " + r.URL.Path
+		}
+		contentType, encode = "application/cbor", toCBOR
 	case r.Header.Get("X-Amz-Target") != "":
 		_, c.Op, _ = strings.Cut(r.Header.Get("X-Amz-Target"), ".")
 		// The client names the JSON protocol version it speaks, 1.0 or 1.1, and expects the same back.
@@ -201,6 +208,12 @@ func (f *Server) serve(w http.ResponseWriter, r *http.Request) {
 		c.Op, c.Params = "ListHostedZonesByName", r.URL.Query()
 	case strings.HasPrefix(r.URL.Path, "/2013-04-01/hostedzone/"):
 		c.Op, c.Params = "GetHostedZone", url.Values{"Id": {strings.TrimPrefix(r.URL.Path, "/2013-04-01/hostedzone/")}}
+	case strings.HasPrefix(r.URL.Path, appSyncAPIs):
+		var ok bool
+		if c.Op, c.Params, ok = appSyncCall(r); !ok {
+			c.Op = r.Method + " " + r.URL.Path
+		}
+		contentType = "application/json"
 	case strings.HasPrefix(r.URL.Path, lambdaFunctions):
 		var ok bool
 		if c.Op, c.Params, ok = lambdaCall(r); !ok {
@@ -233,8 +246,11 @@ func (f *Server) serve(w http.ResponseWriter, r *http.Request) {
 			w.Header()[k] = v
 		}
 		w.Header().Set("Content-Type", contentType)
+		if contentType == "application/cbor" {
+			w.Header().Set("Smithy-Protocol", rpcv2CBOR)
+		}
 		w.WriteHeader(h.Status)
-		io.WriteString(w, h.Body)
+		io.WriteString(w, encode(h.Body))
 		return
 	}
 	if len(queue) == 0 && f.serveSTS(w, r, c) {
@@ -246,8 +262,11 @@ func (f *Server) serve(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("Content-Type", contentType)
+	if contentType == "application/cbor" {
+		w.Header().Set("Smithy-Protocol", rpcv2CBOR)
+	}
 	w.WriteHeader(resp.status)
-	io.WriteString(w, resp.body)
+	io.WriteString(w, encode(resp.body))
 }
 
 // WantParams checks that c has the parameters in want, among others.

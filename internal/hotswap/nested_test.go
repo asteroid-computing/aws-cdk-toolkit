@@ -265,6 +265,6 @@ func TestNestedStacksUpstream(t *testing.T) {
 		})
 		res, err := e.try(t, mode, root, nil)
 		wantResult(t, res, err, false, false)
-		e.wantLambdaCall(t, "PublishVersion", `{"FunctionName": "my-function"}`)
+		e.wantCall(t, "PublishVersion", `{"FunctionName": "my-function"}`)
 	})
 }

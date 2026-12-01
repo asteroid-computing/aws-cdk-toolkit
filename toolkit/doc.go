@@ -283,7 +283,10 @@
 // A Lambda function's changed Code, Environment or Description is updated through Lambda, each update waited for, for at most 600 s, until the function has finished updating; a version referring to the function is then published, and each alias referring to such a version updated to it.
 // An S3 bucket deployment's change is applied by invoking its handler with the event CloudFormation would send, and a change to an IAM policy used only by bucket deployments' handlers is ignored.
 // Changed resources of the types upstream hotswaps through Cloud Control are updated by a JSON patch of their changed properties, except their create-only ones; changed outputs, resources created, deleted or retyped, and resources of other types can't be hotswapped.
-// ECS services, AppSync resolvers, functions, schemas and API keys, and CodeBuild projects aren't hotswapped yet, so a change to one can't be hotswapped either.
+// An ECS task definition's changed ContainerDefinitions are registered as a new revision, and each ECS service that refers to it is updated to the revision with a forced new deployment and waited for until it is stable, as [HotswapDeployment]'s ECS properties set.
+// An AppSync resolver's, function's or schema's changed mapping templates, code or definition, inline or in S3, and an API key's expiry are updated through AppSync, and a schema's creation waited for.
+// A CodeBuild project's changed Source, Environment or SourceVersion is updated through CodeBuild.
+// The template's values are decoded into the services' typed inputs, matched by name ignoring case, and a value whose type doesn't fit fails its update before it is sent.
 // With a fallback, any change that can't be hotswapped deploys the stack through the fallback instead; without one, such changes are listed, skipped and left undeployed, and the synthesized templates are written to the cache all the same, as upstream writes them (M.1-D9).
 // The deployment is the HOTSWAP span, CDK_TOOLKIT_I5400 to CDK_TOOLKIT_I5410, with the plan in CDK_TOOLKIT_I5401, and CDK_TOOLKIT_I5402 and CDK_TOOLKIT_I5403 around each update.
 // A wait that times out, or whose resource reports a failed update, fails the stack with Code "HotswapWaiterFailed".
@@ -295,7 +298,8 @@
 //   - every update runs to its end before the stack fails, where upstream fails at the first error while the others carry on unwatched;
 //   - a changed nested stack that isn't CDK-managed, one without aws:asset:path metadata, can't be hotswapped, where upstream fails reading it;
 //   - the HOTSWAP span ends, with the error, when the deployment fails before applying any update, such as on a template expression that can't be evaluated, where upstream leaves it open;
-//   - a Lambda function whose update failed fails the stack with Code "HotswapWaiterFailed", where upstream's error has no code and its message is the waiter's result as JSON.
+//   - a Lambda function whose update failed, or an ECS service that is missing, draining or inactive, fails the stack with Code "HotswapWaiterFailed", where upstream's error has no code and its message is the waiter's result as JSON;
+//   - an ECS task definition whose family can't be found, in the template or among the deployed resources, can't be hotswapped, so fall-back mode deploys it through CloudFormation, where upstream fails the stack with a TypeError.
 //
 // A deployment through CloudFormation deletes the cache only once a change set is executed, or a direct deployment changes the stack, where upstream deletes it when the deployment starts, before approval (G.6-D5).
 // So after a hotswap is reverted in the app, a deployment whose change set is empty keeps the cache, since the resources are still as the hotswap left them, and the next deployment isn't skipped either, until one deploys through CloudFormation with --revert-drift or changes the stack.
