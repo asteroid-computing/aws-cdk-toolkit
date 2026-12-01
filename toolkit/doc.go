@@ -98,7 +98,7 @@
 // The caller supplies what upstream reads from its process, because the library never reads process globals (M.7-D5):
 //
 //   - CLIVersion stands in for the CLI's own version, which upstream's caller supplies too (M.7-D3).
-//     The notices' cli ranges describe releases of the TypeScript CLI, and this module follows the TypeScript CLI 2.1148.1, the release cut from the commit it is ported from; a caller that wants the notices that release would see passes "2.1148.1".
+//     The notices' cli ranges describe releases of the TypeScript CLI, and this module follows the TypeScript CLI 2.1149.0, the release cut from the commit it is ported from; a caller that wants the notices that release would see passes "2.1149.0".
 //     Empty matches no range, so no notice about the CLI matches.
 //   - NodeVersion stands in for process.version, the Node that upstream runs in; a Go program has none, though a Go CDK app synthesizes with one through jsii (M.7-D4).
 //     A leading "v", as node --version prints, is removed, as upstream removes it from process.version.

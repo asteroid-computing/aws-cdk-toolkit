@@ -1,4 +1,4 @@
-The file yamlemit.go beside this one is a Go port of parts of yaml (https://github.com/eemeli/yaml), version 2.9.1, the version the pinned aws-cdk-cli commit fcf5e34 depends on and bundles; its licence, as the LICENSE file of that version's tag, commit 1440ecd3d1bff41e4ac399f8f6839e810328bd16, records it, follows.
+The file yamlemit.go beside this one is a Go port of parts of yaml (https://github.com/eemeli/yaml), version 2.9.1, the version the pinned aws-cdk-cli commit c3b0413 depends on and bundles; its licence, as the LICENSE file of that version's tag, commit 1440ecd3d1bff41e4ac399f8f6839e810328bd16, records it, follows.
 
 Copyright Eemeli Aro <eemeli@gmail.com>
 

@@ -42,7 +42,7 @@ type NoticesOptions struct {
 	AssemblyDirectory string
 
 	// CLIVersion is the version of the cli component, which notices about the CDK CLI match; empty matches none (M.7-D3).
-	// The notices' cli ranges describe releases of the TypeScript CLI: this module follows the TypeScript CLI 2.1148.1.
+	// The notices' cli ranges describe releases of the TypeScript CLI: this module follows the TypeScript CLI 2.1149.0.
 	CLIVersion string
 
 	// NodeVersion is the version of the node component, such as the output of node --version, which notices about Node releases match; empty means no node component at all, so none matches (M.7-D4).

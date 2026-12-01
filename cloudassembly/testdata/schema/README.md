@@ -13,4 +13,4 @@ To refresh them after moving the pin, run the command below and review the diff:
 ## Licence
 
 The schemas are part of the AWS Cloud Development Kit (AWS CDK), Copyright 2018-2024 Amazon.com, Inc. or its affiliates, and are licensed under the Apache License, Version 2.0.
-See cloud-assembly-schema's [LICENSE](https://github.com/aws/aws-cdk-cli/blob/fcf5e3404c03ffed5c708ee0506a6f9a357de6bf/packages/%40aws-cdk/cloud-assembly-schema/LICENSE) and [NOTICE](https://github.com/aws/aws-cdk-cli/blob/fcf5e3404c03ffed5c708ee0506a6f9a357de6bf/packages/%40aws-cdk/cloud-assembly-schema/NOTICE) at the pinned commit, and this repository's [NOTICE](../../../NOTICE).
+See cloud-assembly-schema's [LICENSE](https://github.com/aws/aws-cdk-cli/blob/c3b0413b0202cc73f8e8c5f8dd065230858cafac/packages/%40aws-cdk/cloud-assembly-schema/LICENSE) and [NOTICE](https://github.com/aws/aws-cdk-cli/blob/c3b0413b0202cc73f8e8c5f8dd065230858cafac/packages/%40aws-cdk/cloud-assembly-schema/NOTICE) at the pinned commit, and this repository's [NOTICE](../../../NOTICE).

@@ -69,5 +69,5 @@ The fixtures:
 
 The upstream files in `testdata/` are part of the AWS Cloud Development Kit (AWS CDK), Copyright 2018-2025 Amazon.com, Inc. or its affiliates, and are licensed under the Apache License, Version 2.0.
 So are the six TypeScript builders that `apps/upstream.go` translates into Go; that file carries the licence header with the derivation line.
-See toolkit-lib's [LICENSE](https://github.com/aws/aws-cdk-cli/blob/fcf5e3404c03ffed5c708ee0506a6f9a357de6bf/packages/%40aws-cdk/toolkit-lib/LICENSE) and [NOTICE](https://github.com/aws/aws-cdk-cli/blob/fcf5e3404c03ffed5c708ee0506a6f9a357de6bf/packages/%40aws-cdk/toolkit-lib/NOTICE) at the pinned commit.
+See toolkit-lib's [LICENSE](https://github.com/aws/aws-cdk-cli/blob/c3b0413b0202cc73f8e8c5f8dd065230858cafac/packages/%40aws-cdk/toolkit-lib/LICENSE) and [NOTICE](https://github.com/aws/aws-cdk-cli/blob/c3b0413b0202cc73f8e8c5f8dd065230858cafac/packages/%40aws-cdk/toolkit-lib/NOTICE) at the pinned commit.
 This repository is licensed under the Apache License, Version 2.0; see its [LICENSE](../../LICENSE), its [NOTICE](../../NOTICE) and [ADR 0002](../../docs/getting-started/adr-0002-licence-and-upstream-attribution.md).

@@ -358,6 +358,21 @@ func TestCloudTrailCorrelation(t *testing.T) {
 			t.Errorf("debug messages = %q, want %q", got, want)
 		}
 	})
+	t.Run("still uses the operation's principals when a later page of ListStackResources fails", func(t *testing.T) {
+		f, x, _ := newTrail(t)
+		f.Handle("ListStackResources", func(c awsfake.Call) awsfake.Response {
+			if c.Params.Get("NextToken") != "" {
+				return awsfake.Response{Status: http.StatusBadRequest, Body: `<ErrorResponse><Error><Type>Sender</Type><Code>ValidationError</Code><Message>Invalid token</Message></Error><RequestId>1</RequestId></ErrorResponse>`}
+			}
+			return awsfake.Response{Status: http.StatusOK, Body: awsfake.QueryResponse("ListStackResources", &cloudformation.ListStackResourcesOutput{StackResourceSummaries: []types.StackResourceSummary{summary("Queue", "AWS::SQS::Queue", "MyStack-Queue-ABCDEF123456")}, NextToken: aws.String("1")})}
+		})
+		lookups(t, f, lookupResponse("", handlerEvent(nil)), lookupResponse(""))
+		principals := []stackevents.OperationPrincipal{{StackARN: trailStackARN, LogicalID: "CrHandler", ResourceType: "AWS::Lambda::Function", PhysicalID: crFunctionName}}
+		wantErrors(t, investigate(t, x, principals, trailError(failed)), "CrHandler", `AccessDenied`)
+		if got := len(f.CallsTo("ListStackResources")); got != 2 {
+			t.Errorf("ListStackResources called %d times, want 2", got)
+		}
+	})
 }
 
 func TestCloudTrailPresentation(t *testing.T) {

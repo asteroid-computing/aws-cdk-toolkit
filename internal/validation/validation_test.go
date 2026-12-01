@@ -159,6 +159,29 @@ func TestAnnotationReport(t *testing.T) {
 	}
 }
 
+// The test below is upstream's cloud-assembly-api loading.test.ts, "extracts the rule name from %s".
+func TestAnnotationReportRuleName(t *testing.T) {
+	tests := []struct{ name, level, message, wantRule, wantDescription string }{
+		{"an [ack: id] tag in a warning", "warning", "be careful [ack: my-rule]", "my-rule", "be careful"},
+		{"an [ack: id::with::double::colons] tag in a warning", "warning", "be careful [ack: id::with::double::colons]", "id_with_double_colons", "be careful"},
+		{"an Annotation:: tag in a warning", "warning", "be careful [ack: Annotation::woop]", "Annotation::woop", "be careful"},
+		{"a trailing (ns::id) in an error", "error", "very bad (ns::my-rule)", "ns::my-rule", "very bad"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			data, err := json.Marshal(tt.message)
+			if err != nil {
+				t.Fatal(err)
+			}
+			a := writeAssembly(t, `{"/Stack1/B": [{"type": "aws:cdk:`+tt.level+`", "data": `+string(data)+`}]}`, "")
+			vs := annotationReport(a.Stacks()).Violations
+			if len(vs) != 1 || vs[0].RuleName != tt.wantRule || vs[0].Description != tt.wantDescription {
+				t.Errorf("violations = %+v, want one with rule %q and description %q", vs, tt.wantRule, tt.wantDescription)
+			}
+		})
+	}
+}
+
 // The tests below are upstream's cloud-assembly-api loading.test.ts, "stack traces".
 func TestAnnotationReportStackTraces(t *testing.T) {
 	traces := func(a *cloudassembly.Assembly) [][]string {
