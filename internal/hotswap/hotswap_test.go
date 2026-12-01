@@ -29,7 +29,7 @@ import (
 	"github.com/asteroid-computing/aws-cdk-toolkit/toolkittest"
 )
 
-// The harness of upstream's hotswap-test-setup.ts: a deployed stack in L.1's CloudFormation model, its resources as ListStackResources lists them, set by each test as upstream's pushStackResourceSummaries sets them, Cloud Control's requests in awsfake's model, the services' calls answered as upstream's mock clients answer them, and the stack to deploy in an assembly written by hand.
+// The harness of upstream's hotswap-test-setup.ts: a deployed stack in awsfake's CloudFormation model, its resources as ListStackResources lists them, set by each test as upstream's pushStackResourceSummaries sets them, Cloud Control's requests in awsfake's model, the services' calls answered as upstream's mock clients answer them, and the stack to deploy in an assembly written by hand.
 
 // stackName is upstream's STACK_NAME.
 const stackName = "withouterrors"

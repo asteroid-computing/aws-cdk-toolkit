@@ -200,7 +200,8 @@ func waitForServiceStable(ctx context.Context, client *ecs.Client, cluster *stri
 				return waiterFailure, nil
 			}
 		}
-		if !slices.ContainsFunc(out.Services, func(s ecstypes.Service) bool { return len(s.Deployments) != 1 || s.RunningCount != s.DesiredCount }) {
+		// An answer without services isn't stable, as the waiter's all-of match fails on an empty list.
+		if len(out.Services) > 0 && !slices.ContainsFunc(out.Services, func(s ecstypes.Service) bool { return len(s.Deployments) != 1 || s.RunningCount != s.DesiredCount }) {
 			return waiterSuccess, nil
 		}
 		return waiterRetry, nil

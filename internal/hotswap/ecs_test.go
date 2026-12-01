@@ -217,6 +217,17 @@ func TestECSRules(t *testing.T) {
 		_, err := e.try(t, iohost.HotswapOnly, artifact(t, stackName, taskDef(`"Family": "my-task-def", "ContainerDefinitions": [{"Image": "image2"}]`, serviceOfTaskDef), nil), nil)
 		wantErrorContaining(t, err, "[ecs-service] Resource is not in the expected state due to waiter status: FAILURE.")
 	})
+	run(t, "an answer without services isn't stable, and is read again", func(t *testing.T, e *env) {
+		e.deployed(stackName, taskDef(`"Family": "my-task-def", "ContainerDefinitions": [{"Image": "image1"}]`, serviceOfTaskDef))
+		e.resources(stackName, summary("Service", "AWS::ECS::Service", serviceARN))
+		e.registers()
+		e.f.On("DescribeServices", `{"services": [], "failures": [{"reason": "ACCESS_DENIED"}]}`, `{"services": [{"deployments": [{}], "desiredCount": 1, "runningCount": 1}]}`)
+		res, err := e.try(t, iohost.HotswapOnly, artifact(t, stackName, taskDef(`"Family": "my-task-def", "ContainerDefinitions": [{"Image": "image2"}]`, serviceOfTaskDef), nil), nil)
+		wantResult(t, res, err, false, false)
+		if n := len(e.f.CallsTo("DescribeServices")); n != 2 {
+			t.Errorf("DescribeServices calls = %d, want 2", n)
+		}
+	})
 	run(t, "a container definition that doesn't fit the API fails the operation before it is sent", func(t *testing.T, e *env) {
 		e.deployed(stackName, taskDef(`"Family": "my-task-def", "ContainerDefinitions": [{"Image": "image1"}]`, serviceOfTaskDef))
 		e.resources(stackName, summary("Service", "AWS::ECS::Service", serviceARN))
