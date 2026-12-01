@@ -30,6 +30,7 @@
 // Each operation's calls carry the user agent cdk-hotswap/success-<service>, added to its own configuration, where upstream adds it to the configuration every call shares while operations run at once, so their calls carry each other's (M.1-D12).
 // Every operation runs to its end before Try returns, the failed ones' included.
 // A wait that fails or times out, such as Lambda's for a function to finish updating, fails its operation with Code "HotswapWaiterFailed".
+// Evaluated values are decoded into the SDK's typed inputs, members matched by name ignoring case and unknown ones dropped, where upstream passes them to the JavaScript SDK untyped; a value whose type doesn't fit fails its operation before anything is sent.
 // The deployment is the HOTSWAP span, CDK_TOOLKIT_I5400 to CDK_TOOLKIT_I5410, ended with the result before an error applying is returned, and with the error itself when the deployment fails before applying, such as on an expression that can't be evaluated, where upstream leaves it open.
 //
 // # The cache

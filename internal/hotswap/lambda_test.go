@@ -426,6 +426,27 @@ func TestLambdaRules(t *testing.T) {
 		}
 		e.wantLambdaCall(t, "UpdateAlias", `{"FunctionName": "my-function", "Name": "live"}`)
 	})
+	run(t, "the environment is decoded into Lambda's input, an unknown member dropped", func(t *testing.T, e *env) {
+		template := func(value string) string {
+			return function(`"Code": {"S3Bucket": "b", "S3Key": "k"}, "FunctionName": "my-function", "Environment": {"Variables": {"A": `+value+`}, "Unknown": 1}`, "", "")
+		}
+		e.deployed(stackName, template(`"old"`))
+		res, err := e.try(t, iohost.HotswapOnly, artifact(t, stackName, template(`"new"`), nil), nil)
+		wantResult(t, res, err, false, false)
+		e.wantLambdaCall(t, "UpdateFunctionConfiguration", `{"FunctionName": "my-function", "Environment": {"Variables": {"A": "new"}}}`)
+		if calls := e.lambdaCalls(t, "UpdateFunctionConfiguration"); len(calls) != 1 || strings.Contains(jsonOf(calls[0]["Environment"]), "Unknown") {
+			t.Errorf("UpdateFunctionConfiguration calls = %v, want one without the unknown member", calls)
+		}
+	})
+	run(t, "an environment value that isn't text fails the operation before it is sent", func(t *testing.T, e *env) {
+		template := func(value string) string {
+			return function(`"Code": {"S3Bucket": "b", "S3Key": "k"}, "FunctionName": "my-function", "Environment": {"Variables": {"A": `+value+`}}`, "", "")
+		}
+		e.deployed(stackName, template(`"old"`))
+		_, err := e.try(t, iohost.HotswapOnly, artifact(t, stackName, template(`1`), nil), nil)
+		wantErrorContaining(t, err, "[lambda] the template's value doesn't fit the API's input")
+		e.wantNoLambdaCall(t, "UpdateFunctionConfiguration")
+	})
 	run(t, "a change to an alias's other properties can't be hotswapped", func(t *testing.T, e *env) {
 		alias := func(desc string) string {
 			return `{"Resources": {"Alias": {"Type": "AWS::Lambda::Alias", "Properties": {"FunctionName": "f", "FunctionVersion": "1", "Name": "live", "Description": "` + desc + `"}}}}`

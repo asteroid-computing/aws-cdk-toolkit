@@ -92,7 +92,13 @@ func lambdaDetector(ctx context.Context, logicalID string, c *resourceChange, ev
 				}
 			}
 			if fc.configuration != nil {
-				in := &lambda.UpdateFunctionConfigurationInput{FunctionName: aws.String(functionName), Description: fc.configuration.description, Environment: fc.configuration.environment}
+				in := &lambda.UpdateFunctionConfigurationInput{FunctionName: aws.String(functionName), Description: fc.configuration.description}
+				if fc.configuration.environment != nil {
+					in.Environment = &lambdatypes.Environment{}
+					if err := decodeInput(fc.configuration.environment, in.Environment); err != nil {
+						return err
+					}
+				}
 				if _, err := client.UpdateFunctionConfiguration(ctx, in); err != nil {
 					return err
 				}
@@ -147,7 +153,7 @@ type functionCode struct {
 // functionConfiguration is a function's new configuration: upstream's LambdaFunctionConfigurations.
 type functionConfiguration struct {
 	description *string
-	environment *lambdatypes.Environment
+	environment any // evaluated, decoded into Lambda's Environment when applied
 }
 
 // evaluateFunctionChange evaluates the new values of the function's properties named in hotswappable, which are Code, Environment and Description, against the deployed stack: upstream's evaluateLambdaFunctionProps.
@@ -229,7 +235,7 @@ func evaluateFunctionChange(ctx context.Context, c *resourceChange, hotswappable
 			if fc.configuration == nil {
 				fc.configuration = &functionConfiguration{}
 			}
-			fc.configuration.environment = environmentOf(v)
+			fc.configuration.environment = v
 		default:
 			return nil, &cdkerr.Error{Kind: cdkerr.KindToolkit, Code: "UnexpectedHotswapProperty", Msg: "while apply()ing, found a property that cannot be hotswapped. Please report this at github.com/aws/aws-cdk/issues/new/choose"}
 		}
@@ -238,21 +244,6 @@ func evaluateFunctionChange(ctx context.Context, c *resourceChange, hotswappable
 		return nil, nil
 	}
 	return &fc, nil
-}
-
-// environmentOf returns a function's Environment, evaluated, as Lambda's API takes it: its Variables, each written as text.
-func environmentOf(v any) *lambdatypes.Environment {
-	env := &lambdatypes.Environment{}
-	vars, ok := member(v, "Variables").(*cfntemplate.Object)
-	if !ok {
-		return env
-	}
-	env.Variables = map[string]string{}
-	for _, k := range vars.Keys() {
-		x, _ := vars.Get(k)
-		env.Variables[k] = textOf(x)
-	}
-	return env
 }
 
 // waitForFunctionUpdated waits until the function has finished updating, as Lambda's FunctionUpdatedV2 waiter does: until GetFunction reports its last update Successful, or Failed, for at most 600 s.
