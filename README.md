@@ -20,7 +20,6 @@ These upstream features are not ported yet:
 - `IncludeMoves` in the diff: [#78](https://github.com/asteroid-computing/aws-cdk-toolkit/issues/78).
 - CloudFormation rollback triggers: [#217](https://github.com/asteroid-computing/aws-cdk-toolkit/issues/217).
 - resource import: [#59](https://github.com/asteroid-computing/aws-cdk-toolkit/issues/59).
-- the CloudTrail sweep of the diagnosis investigations: [#58](https://github.com/asteroid-computing/aws-cdk-toolkit/issues/58).
 - the docker credentials file: [#65](https://github.com/asteroid-computing/aws-cdk-toolkit/issues/65).
 - hotswap beyond Cloud Control resources: [#93](https://github.com/asteroid-computing/aws-cdk-toolkit/issues/93).
 - watch: [#94](https://github.com/asteroid-computing/aws-cdk-toolkit/issues/94).

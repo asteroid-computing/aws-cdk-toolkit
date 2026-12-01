@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"sync"
 
+	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/cloudformation"
 
 	"github.com/asteroid-computing/aws-cdk-toolkit/cdkerr"
@@ -144,6 +145,7 @@ func diagnoseStack(ctx context.Context, io *iohelper.Helper, access *awsauth.Acc
 		TopLevelStackHierarchicalID: s.HierarchicalID(),
 		ToolkitVersion:              toolkitVersion,
 		FetchHookFailureDetails:     true,
+		Exploration:                 func(context.Context) (aws.Config, error) { return target.Config, nil },
 	}).FromFresh(ctx, s.StackName)
 	if ctx.Err() != nil {
 		return nil, nil
