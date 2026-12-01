@@ -39,6 +39,8 @@ To read the package documentation as pkg.go.dev shows it, including the examples
 It listens on `localhost:8080`; `--addr` changes that, and `--open` opens a browser.
 The tool is pinned by a `tool` directive in `cmd/walle/go.mod`, like staticcheck.
 
+`./walle release check` and `./walle release gorelease` are the two checks the release pull request runs, described in [releasing](releasing.md).
+
 ## Modules
 
 The repository holds three Go modules:
