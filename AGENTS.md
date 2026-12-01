@@ -84,7 +84,8 @@ When asking how something should behave, read the upstream source at that commit
   Read it with `gh issue view N`, with every rules file and upstream file it links to.
   If the brief is not enough to do the work, ask; do not fill the gap yourself.
 - **An issue is ready when a session that has never seen the conversation that planned it could do the work from it alone, and everything it builds on has merged.**
-  The project board's Ready status marks it; only AJ moves an issue to Ready, and a session starts only on a Ready issue (AJ, 2026-11-19).
+  The project board's Ready status marks it, and a session starts only on a Ready issue (AJ, 2026-11-19).
+  AJ moves an issue to Ready, and so does the session that manages the project board, for the issues of a session AJ has started or asked for (AJ, 2026-12-01).
   An issue written before the brief template is rewritten as a brief when it comes up to be worked on, with any decision it cites by number written out in words, or replaced by a link to the rules file and heading that now holds it.
 - **Scope stays the issue's.**
   Anything found along the way becomes a follow-up issue, its body naming the source issue and PR; do not widen the PR.
