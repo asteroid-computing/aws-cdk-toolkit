@@ -18,7 +18,7 @@
 //   - status: print the stack's status and the logical IDs of the resources of the template GetTemplate returns for it, as JSON;
 //   - destroy: delete the stack, if it exists, and wait for it to go, with deploy.Destroy (G.8);
 //   - destroy-app: destroy every stack of the assembly with Toolkit.Destroy, two at once, which takes no stack (G.8-D7);
-//   - deploy-app: deploy every stack of the assembly with Toolkit.Deploy, which takes no stack: -concurrency stacks at once, with rollback disabled by -no-rollback, forced by -force, by the method -method names, change-set (the default), direct or execute-change-set, executing the change set -change-set names, and writing -outputs-file;
+//   - deploy-app: deploy every stack of the assembly with Toolkit.Deploy, which takes no stack: -concurrency stacks at once, with rollback disabled by -no-rollback, forced by -force, by the method -method names, change-set (the default), direct, execute-change-set or hotswap, a hotswap deployment that skips the changes it can't hotswap, executing the change set -change-set names, and writing -outputs-file;
 //     it prints what came of it as JSON, {"stacks": [{"name": ..., "noOp": ...}], "requests": [codes], "codes": [codes], "error": ...}, the requests and messages the host was sent, by code, and the error's Code, or its text, and exits with status 1 when the deployment failed;
 //   - rollback-app: roll back every stack of the assembly with Toolkit.Rollback, which takes no stack, with -force and -orphan as for rollback, and prints {"stacks": [{"name": ..., "result": ...}], "error": ...}, exiting with status 1 when the rollback failed (K.3-D13);
 //   - toolkit-stack: print the status of the bootstrap stack named in place of the assembly directory, and its bootstrap version, as JSON, {"status": ..., "version": ...}, reading it without changing it, which status, whose lookup deletes a stack whose creation failed, can't promise;
@@ -28,6 +28,7 @@
 //   - orphan-app: orphan the resources under the construct path given in place of the stack with Toolkit.Orphan, and print what came of it as JSON, {"stack": ..., "resources": [logical IDs], "mapping": {logical ID: {identifier: value}}, "codes": [codes], "error": ...}, exiting with status 1 when the action failed (M.5-D10);
 //   - bucket: print whether the S3 bucket named in place of the assembly directory exists, from HeadBucket, as JSON, {"exists": true} or false (M.5-D10);
 //   - delete-bucket: delete the empty S3 bucket named in place of the assembly directory;
+//   - invoke: invoke the Lambda function whose logical ID is given in place of the stack, in the deployed stack named in place of the assembly directory, and print what it returned as JSON, {"payload": ...};
 //   - logs: find the log groups of the deployed stack with the log monitor's AddStack, tail them from -since, in milliseconds since the epoch, for -for, and print what came of it as JSON, {"groups": [names], "lines": [I5033 texts], "codes": [codes]}, the log groups the monitor started with and the log lines it sent.
 //
 // For the commands that take a stack, its template must be small enough to send inline, since they publish nothing; deploy-app publishes the assets, as Toolkit.Deploy does (K.7).
@@ -47,6 +48,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/cloudformation"
 	"github.com/aws/aws-sdk-go-v2/service/cloudformation/types"
+	"github.com/aws/aws-sdk-go-v2/service/lambda"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
 	"github.com/aws/aws-sdk-go-v2/service/ssm"
 	"github.com/aws/smithy-go"
@@ -66,7 +68,7 @@ import (
 	"github.com/asteroid-computing/aws-cdk-toolkit/toolkit"
 )
 
-const usage = "usage: deploycheck [-profile name] [-region name] [-no-rollback] [-force] [-orphan ids] [-concurrency n] [-outputs-file path] [-method name] [-change-set name] [-since ms] [-for duration] [-v] <prepare|execute|direct|rollback|skip|delete-change-set|status|destroy|destroy-app|deploy-app|rollback-app|toolkit-stack|drift-app|drift-tamper|validate-app|orphan-app|bucket|delete-bucket|logs> <assembly dir> [stack] [change set]"
+const usage = "usage: deploycheck [-profile name] [-region name] [-no-rollback] [-force] [-orphan ids] [-concurrency n] [-outputs-file path] [-method name] [-change-set name] [-since ms] [-for duration] [-v] <prepare|execute|direct|rollback|skip|delete-change-set|status|destroy|destroy-app|deploy-app|rollback-app|toolkit-stack|drift-app|drift-tamper|validate-app|orphan-app|bucket|delete-bucket|invoke|logs> <assembly dir> [stack] [change set]"
 
 func main() {
 	profile := flag.String("profile", "", "AWS profile to use")
@@ -76,7 +78,7 @@ func main() {
 	orphan := flag.String("orphan", "", "rollback: the comma-separated logical IDs of resources a continued rollback skips")
 	concurrency := flag.Int("concurrency", 0, "deploy-app: how many stacks to deploy at once")
 	outputsFile := flag.String("outputs-file", "", "deploy-app: the file to write the stacks' outputs to")
-	method := flag.String("method", "change-set", "deploy-app: change-set, direct or execute-change-set")
+	method := flag.String("method", "change-set", "deploy-app: change-set, direct, execute-change-set or hotswap")
 	changeSet := flag.String("change-set", "", "deploy-app: the name of the change set to create or execute")
 	since := flag.Int64("since", 0, "logs: when to read the log groups from, in milliseconds since the epoch; 0 means now")
 	tail := flag.Duration("for", 30*time.Second, "logs: how long to tail the log groups")
@@ -103,6 +105,13 @@ func main() {
 	}
 	if len(args) == 2 && (args[0] == "bucket" || args[0] == "delete-bucket") {
 		if err := bucket(context.Background(), args[0] == "delete-bucket", args[1], *profile, *region); err != nil {
+			fmt.Fprintln(os.Stderr, "deploycheck:", err)
+			os.Exit(1)
+		}
+		return
+	}
+	if len(args) == 3 && args[0] == "invoke" {
+		if err := invoke(context.Background(), args[1], args[2], *profile, *region); err != nil {
 			fmt.Fprintln(os.Stderr, "deploycheck:", err)
 			os.Exit(1)
 		}
@@ -138,6 +147,8 @@ func main() {
 				opts.Method = &toolkit.DirectDeployment{}
 			case "execute-change-set":
 				opts.Method = &toolkit.ExecuteChangeSetDeployment{Name: *changeSet}
+			case "hotswap":
+				opts.Method = &toolkit.HotswapDeployment{}
 			default:
 				err = fmt.Errorf("unknown method %q", *method)
 			}
@@ -715,6 +726,44 @@ func driftTamper(ctx context.Context, modify, remove, profile, region string) er
 	}
 	_, err = client.DeleteParameter(ctx, &ssm.DeleteParameterInput{Name: aws.String(remove)})
 	return err
+}
+
+// invoke invokes the Lambda function whose logical ID is logicalID in the deployed stack named stack, in the default environment, and prints what it returned.
+func invoke(ctx context.Context, stack, logicalID, profile, region string) error {
+	io := iohelper.New(console.Default(), iohost.ActionDeploy)
+	p, err := awsauth.NewProvider(ctx, io, awsauth.Options{Profile: profile, Region: region})
+	if err != nil {
+		return err
+	}
+	env, err := p.ResolveEnvironment(ctx, cloudassembly.Environment{Name: "aws://unknown-account/unknown-region", Account: "unknown-account", Region: "unknown-region"})
+	if err != nil {
+		return err
+	}
+	cfg, _, err := p.ForEnvironment(ctx, env, awsauth.ForWriting, nil)
+	if err != nil {
+		return err
+	}
+	r, err := cloudformation.NewFromConfig(cfg).DescribeStackResource(ctx, &cloudformation.DescribeStackResourceInput{StackName: aws.String(stack), LogicalResourceId: aws.String(logicalID)})
+	if err != nil {
+		return err
+	}
+	if r.StackResourceDetail == nil {
+		return fmt.Errorf("stack %s has no resource %s", stack, logicalID)
+	}
+	out, err := lambda.NewFromConfig(cfg).Invoke(ctx, &lambda.InvokeInput{FunctionName: r.StackResourceDetail.PhysicalResourceId})
+	if err != nil {
+		return err
+	}
+	if out.FunctionError != nil {
+		return fmt.Errorf("function %s failed: %s: %s", logicalID, aws.ToString(out.FunctionError), out.Payload)
+	}
+	var payload any
+	if err := json.Unmarshal(out.Payload, &payload); err != nil {
+		return fmt.Errorf("function %s returned %q: %w", logicalID, out.Payload, err)
+	}
+	return printJSON(struct {
+		Payload any `json:"payload"`
+	}{payload}, nil)
 }
 
 // toolkitStack prints the status of the bootstrap stack named name in the default environment, and its BootstrapVersion output, without changing it.

@@ -187,7 +187,11 @@ A test under `./walle check` fails when the files don't match the baseline, and 
 ./walle compare deploy --profile <profile> --region eu-west-2
 ```
 
-- The toolkit prepares a change set that creates a stack named `walle-compare-deploy-<random>`, and the CLI executes it; then the CLI prepares one that updates the stack, and the toolkit executes it.
+- First it checks hotswap on a stack of its own, `walle-compare-hotswap-<random>`, a Lambda function with inline code and its role, which has no permissions:
+  - the CLI deploys the stack, and the toolkit hotswaps the function's code with `HotswapDeployment`, which must change what the function returns while CloudFormation still holds the first template;
+  - then each tool reverts a hotswap the other made, with `cdk deploy --hotswap` and `HotswapDeployment`, from one assembly directory; since CloudFormation's template already matches the reverted one, the function returns to its first answer only if the tool read the other's hotswap cache, in `.hotswap-cache` in the assembly directory;
+  - the stack is deleted at the end of the step, whatever happened.
+- Then the toolkit prepares a change set that creates a stack named `walle-compare-deploy-<random>`, and the CLI executes it; then the CLI prepares one that updates the stack, and the toolkit executes it.
   After each, the stack must be `CREATE_COMPLETE` or `UPDATE_COMPLETE`, with the resources its template declares.
   The toolkit must then find the stack unchanged and skip deploying it again, which checks its reading of the template CloudFormation holds (G.6-D6).
 - Then it checks direct deployment on a second stack, `walle-compare-direct-<random>` (G.2-D6):

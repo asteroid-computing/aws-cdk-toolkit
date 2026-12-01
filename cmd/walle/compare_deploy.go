@@ -21,7 +21,10 @@ import (
 
 // compareDeployCmd checks the toolkit's deployments against a real account, beside the CLI's: G.1's interoperability check, which replaces its sandbox suite (G.1-D11), G.2's checks of direct deployment (G.2-D6), and G.7's of rollback (G.7-D8).
 //
-// First the toolkit prepares a change set that creates a stack and the CLI executes it, with --method=execute-change-set; then the CLI prepares one that updates it, with --method=prepare-change-set, and the toolkit executes it.
+// First the toolkit hotswaps, on a stack of its own, walle-compare-hotswap-<random>, which the CLI deploys: a Lambda function whose inline code the toolkit changes without CloudFormation, which must go on holding the stack's first template.
+// Then each tool reverts a hotswap the other made, from the same assembly directory, which works only if it reads the other's hotswap cache, since CloudFormation's template matches the one it deploys; see hotswap.
+//
+// Then the toolkit prepares a change set that creates a stack and the CLI executes it, with --method=execute-change-set; then the CLI prepares one that updates it, with --method=prepare-change-set, and the toolkit executes it.
 // The toolkit must then find the stack unchanged, and skip deploying it again, reading the template CloudFormation holds (G.6-D6).
 //
 // Then a second stack is deployed directly: the CLI's direct deployment onto an empty REVIEW_IN_PROGRESS stack is reported, without judging, since whether CloudFormation accepts it is the service's choice, and the toolkit's replaces such a stack (G.2-D3); the stack is created, redeployed as a no-op, and updated; an update that fails with rollback disabled leaves it UPDATE_FAILED, which the CLI's direct deployment, with rollback, fails on, and the toolkit's says needs a rollback first (G.2-D2); and an update with rollback disabled then deploys.
@@ -43,6 +46,7 @@ import (
 // After each step, the stack must be in the status the deployment leaves it in, with the resources its template declares.
 // The stacks are named walle-compare-deploy-<random>, walle-compare-direct-<random>, walle-compare-rollback-<random>, walle-compare-producer-<random> and walle-compare-consumer-<random>; the first two hold only wait conditions and their handles, the last two only wait condition handles, and the third a Lambda function, its role, which has no permissions, and the custom resource, all of which cost nothing at rest; and they are deleted at the end, whatever happened.
 // The actions' stacks, walle-compare-app-producer-<random>, walle-compare-app-consumer-<random>, walle-compare-loop-<random> and walle-compare-asset-<random>, hold wait conditions, their handles, a standard SSM parameter and the CDK's metadata resource, and walle-compare-drift-<random> standard SSM parameters, which cost nothing at rest either, and are deleted at the end too.
+// The hotswap step's stack holds a Lambda function and its role, which has no permissions, and is deleted at the end of that step.
 type compareDeployCmd struct {
 	Profile string `help:"AWS profile to use; empty means the default credentials, which may come from instance metadata."`
 	Region  string `help:"AWS region to use; empty means AWS_REGION or AWS_DEFAULT_REGION, one of which must then be set."`
@@ -113,6 +117,29 @@ func (c *compareDeployCmd) Run(r *repo) (err error) {
 			return fmt.Errorf("stack %s is %s with resources %q, want %s with %q", stack, got.Status, got.Resources, status, resources)
 		}
 		return nil
+	}
+
+	// appCmd runs a deploycheck command that prints what came of it as JSON, whether it succeeded or not, and returns what it printed.
+	appCmd := func(args ...string) (appResult, error) {
+		flags := []string{"run", "./internal/tools/deploycheck", "-region", region}
+		if c.Profile != "" {
+			flags = append(flags, "-profile", c.Profile)
+		}
+		cmd := exec.Command("go", append(flags, args...)...)
+		cmd.Dir = r.root
+		cmd.Env = append(os.Environ(), env...)
+		cmd.Stderr = os.Stderr
+		// The exit status says only whether the action failed, which the JSON says too, with why.
+		out, _ := cmd.Output()
+		var res appResult
+		if err := json.Unmarshal(out, &res); err != nil {
+			return res, fmt.Errorf("deploycheck %v printed %q: %w", args, out, err)
+		}
+		return res, nil
+	}
+
+	if err := c.hotswap(work, hex.EncodeToString(suffix), deploycheck, appCmd, cli, want); err != nil {
+		return err
 	}
 
 	first, err := writeDeployAssembly(work, "first", stack, "First")
@@ -220,24 +247,6 @@ func (c *compareDeployCmd) Run(r *repo) (err error) {
 	}
 	fmt.Fprintln(os.Stderr, "walle: the toolkit destroys a stack before the stack it depends on")
 
-	// appCmd runs a deploycheck command that prints what came of it as JSON, whether it succeeded or not, and returns what it printed.
-	appCmd := func(args ...string) (appResult, error) {
-		flags := []string{"run", "./internal/tools/deploycheck", "-region", region}
-		if c.Profile != "" {
-			flags = append(flags, "-profile", c.Profile)
-		}
-		cmd := exec.Command("go", append(flags, args...)...)
-		cmd.Dir = r.root
-		cmd.Env = append(os.Environ(), env...)
-		cmd.Stderr = os.Stderr
-		// The exit status says only whether the action failed, which the JSON says too, with why.
-		out, _ := cmd.Output()
-		var res appResult
-		if err := json.Unmarshal(out, &res); err != nil {
-			return res, fmt.Errorf("deploycheck %v printed %q: %w", args, out, err)
-		}
-		return res, nil
-	}
 	assetcheck := func(args ...string) (string, error) {
 		flags := []string{"run", "./internal/tools/assetcheck", "-region", region}
 		if c.Profile != "" {
