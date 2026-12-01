@@ -16,8 +16,6 @@ Where the port deliberately behaves differently, the package documentation says 
 
 These upstream features are not ported yet:
 
-- the diff in the deploy approval, and `RequireApproval`: [#77](https://github.com/asteroid-computing/aws-cdk-toolkit/issues/77).
-- `IncludeMoves` in the diff: [#78](https://github.com/asteroid-computing/aws-cdk-toolkit/issues/78).
 - CloudFormation rollback triggers: [#217](https://github.com/asteroid-computing/aws-cdk-toolkit/issues/217).
 - resource import: [#59](https://github.com/asteroid-computing/aws-cdk-toolkit/issues/59).
 - the docker credentials file: [#65](https://github.com/asteroid-computing/aws-cdk-toolkit/issues/65).
