@@ -19,6 +19,7 @@ func releaseTree() map[string]string {
 		"NOTICE":                "A port of upstream at commit " + testCommit + ".\n",
 		"README.md":             "A library.\n",
 		"pkg/doc.go":            "// Package pkg does things.\npackage pkg\n",
+		"pkg/other.go":          "package pkg\n\n// A comment that says the image is being built.\nfunc F() {}\n",
 		"cmd/tool/go.mod":       "module example.com/lib/cmd/tool\n\ngo 1.27.0\n\nreplace example.com/lib => ../..\n",
 		"cmd/tool/doc.go":       "// Package main is being built.\npackage main\n",
 		"pkg/testdata/doc.go":   "// being built\npackage testdata\n",
@@ -42,7 +43,11 @@ func TestReleaseChecklist(t *testing.T) {
 		{"README", func(f map[string]string) { f["README.md"] = "There is no usable API yet.\n" }, []string{`README.md says "no usable API"`}},
 		{"package doc", func(f map[string]string) {
 			f["pkg/doc.go"] = "// Package pkg is Being Built.\npackage pkg\n"
-		}, []string{`pkg/doc.go says "being built"`}},
+		}, []string{`pkg/doc.go says "is being built"`}},
+		{"package comment outside doc.go", func(f map[string]string) {
+			f["pkg/other.go"] = "// Package pkg has no usable API.\npackage pkg\n"
+			f["pkg/doc.go"] = "package pkg\n"
+		}, []string{`pkg/other.go says "no usable API"`}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

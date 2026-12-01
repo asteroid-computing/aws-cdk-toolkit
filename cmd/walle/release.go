@@ -8,9 +8,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"go/parser"
+	"go/token"
 	"io/fs"
 	"os"
-	"path"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -24,8 +25,8 @@ import (
 // releaseManifest is release-please's manifest, which the release pull request moves to the version it proposes.
 const releaseManifest = ".release-please-manifest.json"
 
-// notUsablePhrases are phrases, matched without regard to case, that say the library isn't built, in the README and the package documentation.
-var notUsablePhrases = []string{"being built", "no usable API", "not yet usable"}
+// notUsablePhrases are phrases, matched without regard to case, that say the library isn't built, in the README and the package comments.
+var notUsablePhrases = []string{"is being built", "are being built", "no usable API", "not yet usable"}
 
 // releaseCmd holds the checks on the release pull request.
 type releaseCmd struct {
@@ -47,7 +48,7 @@ func (c *releaseCheckCmd) Run(r *repo) error {
 	return nil
 }
 
-// releaseChecklist returns what stands between the library at root and a release, one line for each problem: the checks of L.5's pre-release checklist.
+// releaseChecklist returns what stands between the library at root and a release, one line for each problem.
 func releaseChecklist(root, upstreamCommit string) ([]string, error) {
 	var problems []string
 
@@ -80,29 +81,42 @@ func releaseChecklist(root, upstreamCommit string) ([]string, error) {
 		problems = append(problems, fmt.Sprintf("go.mod has a replace directive for %s, which a consumer's build ignores", rep.Old.Path))
 	}
 
-	docs := []string{"README.md"}
+	readme, err := os.ReadFile(filepath.Join(root, "README.md"))
+	if err != nil {
+		return nil, err
+	}
+	problems = append(problems, notUsable("README.md", string(readme))...)
+
 	files, modules, err := walkGo(root)
 	if err != nil {
 		return nil, err
 	}
 	for _, file := range files {
-		if path.Base(file) == "doc.go" && !inModule(file, modules) {
-			docs = append(docs, file)
+		if strings.HasSuffix(file, "_test.go") || inModule(file, modules) {
+			continue
 		}
-	}
-	for _, doc := range docs {
-		b, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(doc)))
+		// The package comment is the documentation of a package, wherever in the package it is written.
+		parsed, err := parser.ParseFile(token.NewFileSet(), filepath.Join(root, filepath.FromSlash(file)), nil, parser.PackageClauseOnly|parser.ParseComments)
 		if err != nil {
 			return nil, err
 		}
-		text := strings.ToLower(string(b))
-		for _, phrase := range notUsablePhrases {
-			if strings.Contains(text, strings.ToLower(phrase)) {
-				problems = append(problems, fmt.Sprintf("%s says %q", doc, phrase))
-			}
+		if parsed.Doc != nil {
+			problems = append(problems, notUsable(file, parsed.Doc.Text())...)
 		}
 	}
 	return problems, nil
+}
+
+// notUsable returns a problem for each of notUsablePhrases that text, the content of the named document, has.
+func notUsable(name, text string) []string {
+	var problems []string
+	text = strings.ToLower(text)
+	for _, phrase := range notUsablePhrases {
+		if strings.Contains(text, strings.ToLower(phrase)) {
+			problems = append(problems, fmt.Sprintf("%s says %q", name, phrase))
+		}
+	}
+	return problems
 }
 
 // inModule reports whether file, a slash-separated path, is in one of the modules, which are directories relative to the same root.
@@ -122,6 +136,13 @@ func (c *releaseGoreleaseCmd) Run(r *repo) error {
 	if err != nil {
 		return err
 	}
+	shallow, err := output(r.root, "git", "rev-parse", "--is-shallow-repository")
+	if err != nil {
+		return err
+	}
+	if strings.TrimSpace(shallow) == "true" {
+		return errors.New("the repository is a shallow clone, which may lack the tags to compare with; fetch its full history and tags")
+	}
 	tags, err := output(r.root, "git", "tag", "--list", "v*")
 	if err != nil {
 		return err
@@ -129,6 +150,10 @@ func (c *releaseGoreleaseCmd) Run(r *repo) error {
 	version, base, err := releaseVersions(manifest, strings.Fields(tags))
 	if err != nil {
 		return err
+	}
+	if slices.Contains(strings.Fields(tags), version) {
+		fmt.Fprintf(os.Stderr, "walle: %s is already tagged, so there is no release to check\n", version)
+		return nil
 	}
 	if base == "" {
 		fmt.Fprintf(os.Stderr, "walle: %s has no earlier tag to compare with\n", version)

@@ -56,11 +56,11 @@ Both checks are `./walle` commands, so they run on a laptop too.
   - `LICENSE` or `NOTICE` is missing or empty at the repository root;
   - `NOTICE` doesn't name `upstream.Commit`, the upstream commit pinned in [`cmd/walle/internal/upstream`](../../cmd/walle/internal/upstream/upstream.go);
   - the library's `go.mod` has a `replace` directive, which a consumer's build ignores;
-  - `README.md` or a package's `doc.go` still says "being built", "no usable API" or "not yet usable".
+  - `README.md` or a package comment still says "is being built", "are being built", "no usable API" or "not yet usable".
 - **API compatibility,** `./walle release gorelease`, runs [`gorelease`](https://pkg.go.dev/golang.org/x/exp/cmd/gorelease) with the version the release pull request proposes, read from `.release-please-manifest.json`, and the latest earlier `vX.Y.Z` tag as the base.
   It fails when the version is too small for the API change, and says what version it would accept.
   It fetches the base version from the Go module proxy, so it needs the network, and it needs every tag fetched, which the job does with a full checkout.
-  With no earlier tag, as before v0.1.0, it does nothing; with the manifest at the latest tag, as on `main`, it also does nothing.
+  It does nothing when there is no earlier tag, as before v0.1.0, or when the manifest's version is already tagged, as on `main`, and it fails in a shallow clone, which may lack the tags.
 
 ## Mistakes
 
