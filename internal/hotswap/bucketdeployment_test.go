@@ -8,6 +8,7 @@ package hotswap
 import (
 	"testing"
 
+	"github.com/asteroid-computing/aws-cdk-toolkit/internal/deploy"
 	"github.com/asteroid-computing/aws-cdk-toolkit/iohost"
 )
 
@@ -43,6 +44,9 @@ func (e *env) wantInvokeOnlyInHotswapOnly(t *testing.T, mode iohost.HotswapMode,
 		}
 		e.wantNoLambdaCall(t, "Invoke")
 		return
+	}
+	if r, ok := res.(*deploy.Deployed); !ok || r.NoOp {
+		t.Errorf("Try() = %+v, want a result that isn't a no-op", res)
 	}
 	e.wantInvoke(t, functionName, payload)
 }
