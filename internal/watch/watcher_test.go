@@ -172,6 +172,12 @@ func TestEvents(t *testing.T) {
 		{"remove a file", func(t *testing.T, root string) { remove(t, root, "app.ts") }, []Event{ev(Unlink, "app.ts")}},
 		{"add a file", func(t *testing.T, root string) { write(t, root, "src/new.ts", "n") }, []Event{ev(Add, "src/new.ts")}},
 		{"rename a file", func(t *testing.T, root string) { rename(t, root, "app.ts", "renamed.ts") }, []Event{ev(Add, "renamed.ts"), ev(Unlink, "app.ts")}},
+		{"touch", func(t *testing.T, root string) {
+			later := time.Now().Add(time.Hour)
+			if err := os.Chtimes(filepath.Join(root, "app.ts"), later, later); err != nil {
+				t.Fatal(err)
+			}
+		}, []Event{ev(Change, "app.ts")}},
 		{"write an editor's backup", func(t *testing.T, root string) { write(t, root, "app.ts~", "x") }, nil},
 		{"write an excluded file", func(t *testing.T, root string) {
 			write(t, root, "README.md", "x")
@@ -268,5 +274,29 @@ func remove(t *testing.T, root, rel string) {
 	t.Helper()
 	if err := os.Remove(filepath.Join(root, filepath.FromSlash(rel))); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// A directory removed and created again is watched again: what is under it is reported, and a change to it afterwards too.
+func TestRecreatedDirectoryIsWatched(t *testing.T) {
+	root := tree(t, "src/lib.ts")
+	w := start(t, root, nil, nil)
+	if err := os.RemoveAll(filepath.Join(root, "src")); err != nil {
+		t.Fatal(err)
+	}
+	write(t, root, "src/lib.ts", "again")
+	drain(w)
+	write(t, root, "src/lib.ts", "changed after")
+	expect(t, w, ev(Change, "src/lib.ts"))
+}
+
+// drain reads what the watcher reports until it has been quiet for a while.
+func drain(w *Watcher) {
+	for {
+		select {
+		case <-w.Events():
+		case <-time.After(quiet):
+			return
+		}
 	}
 }

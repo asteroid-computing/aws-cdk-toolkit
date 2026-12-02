@@ -50,14 +50,14 @@ var editorTemporary = regexp.MustCompile(`\..*\.(sw[px])$|~$|\.subl.*\.tmp`)
 
 // Watcher observes a directory tree, as chokidar does for upstream's watch: it watches every directory the matcher keeps, follows directories as they are added and removed, and reports chokidar's events for the files and directories the matcher keeps, coalesced as chokidar coalesces them.
 //
-//   - A file written changes once per 50 milliseconds at most, and only when its size or modification time changed, so that a change of its mode alone is no change.
+//   - A file written or touched changes once per 50 milliseconds at most, and only when its size or modification time changed, so that a change of its mode alone is no change.
 //   - A file removed is reported 100 milliseconds later, unless it is back by then, when it is a change instead, as an editor's atomic save is.
 //   - A file added to a directory already watched is reported 100 milliseconds later, if it is still there, so that an editor's temporary file, written and renamed over the file it saves, is never reported; a file found when its directory is added is reported at once.
-//   - A directory removed is reported at once, its subdirectories first, and the files under it as removed files are.
+//   - A directory removed is reported at once, its subdirectories first, and the files under it as removed files are; one created again in its place is added again, with what it holds.
 //   - Editors' temporary files, as chokidar's atomic option ignores them, are never reported.
 //
 // It doesn't follow symbolic links, which it reports as files, where chokidar follows them.
-// It drops the errors the operating system reports, such as an overflow of its event queue, as upstream's watch drops chokidar's error events.
+// It drops the errors the operating system reports, as upstream's watch drops chokidar's error events; after an overflow of the operating system's event queue, changes it lost go unreported until the files change again.
 type Watcher struct {
 	root    string
 	matcher *Matcher
@@ -222,9 +222,6 @@ func sortedDue(held map[string]time.Time, now time.Time) []string {
 // handle turns one of the operating system's events into the watcher's.
 // It looks at the path as it is now, rather than trusting the event's kind, since the platforms report the same change differently.
 func (w *Watcher) handle(ev fsnotify.Event) {
-	if ev.Op == fsnotify.Chmod {
-		return
-	}
 	rel, ok := w.rel(ev.Name)
 	// The root's own events, such as a change to its mode, are about no file or directory under it.
 	if !ok || rel == "" || editorTemporary.MatchString(rel) {
@@ -233,9 +230,20 @@ func (w *Watcher) handle(ev fsnotify.Event) {
 	info, err := os.Lstat(ev.Name)
 	exists := err == nil
 	e, known := w.known[rel]
+	if ev.Op == fsnotify.Chmod {
+		// An attribute changed: a file touched, whose modification time is new, has changed, and one whose mode alone changed hasn't.
+		if known && !e.dir && exists && !info.IsDir() {
+			if now := fileEntry(info); now != e {
+				w.known[rel] = now
+				w.change(rel)
+			}
+		}
+		return
+	}
 	switch {
 	case known && e.dir:
-		if exists && info.IsDir() {
+		// A directory created again where one was removed is a new directory, which the operating system's watch of the old one doesn't cover.
+		if exists && info.IsDir() && !ev.Op.Has(fsnotify.Create) && !ev.Op.Has(fsnotify.Remove) && !ev.Op.Has(fsnotify.Rename) {
 			return
 		}
 		w.removeDir(rel)
