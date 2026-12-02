@@ -186,8 +186,8 @@ func (t *Toolkit) WatchDeploy(ctx context.Context, src Source, opts WatchDeployO
 		Concurrency:                         opts.Concurrency,
 		Express:                             opts.Express,
 		StackEventPollingInterval:           opts.StackEventPollingInterval,
+		TraceLogs:                           opts.TraceLogs,
 	}
-	dopts.TraceLogs = opts.TraceLogs
 	extra := deployExtras{cfn: []func(*cloudformation.Options){watchUserAgent(isHotswap)}}
 	action := watchAction{
 		command:  "cdk deploy",
