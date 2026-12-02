@@ -2,6 +2,7 @@ name: Pull Request
 
 # On every PR to main, run the same gate a developer runs before committing: ./walle check.
 # Keeping the steps in walle rather than in YAML means CI and a laptop cannot drift; this workflow only provisions Go and calls it.
+# The release pull request, which release-please opens from the branch release-please--branches--main, also runs the checks in docs/getting-started/releasing.md.
 # Nothing here touches AWS.
 
 on:
@@ -39,3 +40,30 @@ jobs:
 
       - name: Check
         run: ./walle check
+
+  release:
+    name: Release checks
+    # Only the release pull request.
+    if: github.head_ref == 'release-please--branches--main'
+    runs-on: ubuntu-latest
+    steps:
+      # gorelease reads the tags to find the version the release follows.
+      - name: Checkout
+        # https://github.com/actions/checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+
+      # As in the check job.
+      - name: Setup Go
+        # https://github.com/actions/setup-go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: "1.27"
+          cache-dependency-path: "**/go.sum"
+
+      - name: Pre-release checklist
+        run: ./walle release check
+
+      - name: API compatibility
+        run: ./walle release gorelease
