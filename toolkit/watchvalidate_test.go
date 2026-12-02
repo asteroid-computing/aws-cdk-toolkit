@@ -15,6 +15,7 @@ import (
 	"github.com/asteroid-computing/aws-cdk-toolkit/cloudassembly"
 	"github.com/asteroid-computing/aws-cdk-toolkit/internal/watch"
 	"github.com/asteroid-computing/aws-cdk-toolkit/iohost"
+	"github.com/asteroid-computing/aws-cdk-toolkit/toolkittest"
 )
 
 // Upstream's watch-validate.test.ts, test by test, validating offlineWatch, so that no AWS is reached; online validation is Validate's, which the validate tests cover.
@@ -154,6 +155,33 @@ func TestWatchValidateStops(t *testing.T) {
 		w.stop(t)
 		wantNoLocks(t, outdir)
 	})
+}
+
+// A host's error sending a validation's report ends the watch with that error.
+func TestWatchValidateHostError(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		rec := &toolkittest.Recorder{}
+		tk, err := New(Options{Host: &nthFailingHost{Host: rec, code: iohost.ToolkitI9600.ID, after: 2}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		b := newCountingBuilder(t, "two-empty-stacks")
+		w := startWatchWith(t, tk, rec, watchValidate(countingSource(b, ""), offlineWatch))
+		w.watcher.events <- watch.Event{Op: watch.Change, Path: "app.ts"}
+		if err := <-w.errc; !errors.Is(err, errHost) {
+			t.Errorf("the watch returned %v, want the host's error", err)
+		}
+		w.cancel()
+	})
+}
+
+// A markingHost around another marks a host's error once, so that the code that unwraps a hostFailure gets the host's own error.
+func TestMarkingHostMarksOnce(t *testing.T) {
+	h := markingHost{markingHost{&nthFailingHost{Host: &toolkittest.Recorder{}, code: "X", after: 1}}}
+	err := h.Notify(t.Context(), iohost.Message{Code: "X"})
+	if hf, ok := err.(hostFailure); !ok || hf.err != errHost {
+		t.Errorf("Notify returned %#v, want hostFailure{errHost}", err)
+	}
 }
 
 // A report that concludes in failure is no failed run: it is sent as Validate sends it, and no error message follows.

@@ -153,11 +153,12 @@ func onlineFailure(ctx context.Context, io *iohelper.Helper, s *cloudassembly.St
 }
 
 // markingHost is a Host whose errors are [hostFailure]s, so that the code that turns other errors into warnings can return them.
+// A markingHost around another marks each error once.
 type markingHost struct{ iohost.Host }
 
 func (h markingHost) Notify(ctx context.Context, msg iohost.Message) error {
 	if err := h.Host.Notify(ctx, msg); err != nil {
-		return hostFailure{err}
+		return markHostError(err)
 	}
 	return nil
 }
@@ -165,9 +166,17 @@ func (h markingHost) Notify(ctx context.Context, msg iohost.Message) error {
 func (h markingHost) Request(ctx context.Context, req iohost.Request) (any, error) {
 	resp, err := h.Host.Request(ctx, req)
 	if err != nil {
-		return nil, hostFailure{err}
+		return nil, markHostError(err)
 	}
 	return resp, nil
+}
+
+// markHostError returns err as a [hostFailure], unless it is one already.
+func markHostError(err error) error {
+	if _, ok := err.(hostFailure); ok {
+		return err
+	}
+	return hostFailure{err}
 }
 
 // hostFailure is an error a Host returned, through a [markingHost].
