@@ -121,6 +121,8 @@ For example: `feat(cloudassembly): load nested assemblies`.
 A squash merge makes the title the commit on `main`, and release-please builds the changelog and the next version from those commits, as [releasing](docs/getting-started/releasing.md) explains.
 A pull request body says `Closes #N` only when merging it finishes issue N, because GitHub closes the issue on merge wherever the words appear; otherwise it says `Refs #N`.
 
-A pull request is shipped in one pass: commit, push and open it, run `/code-review high` on it and fix the real findings, and wait for CI to pass, fixing what fails.
-Then ask AJ to confirm the merge, and merge only on that yes, which covers only the pull requests it names: `gh pr ready N`, then `gh pr merge N --squash`.
-A layer of a stack is merged with `gh stack merge N --yes --squash`, since `gh pr merge` can't merge one, and that also merges every unmerged layer below N, so the request names each of them, and each is marked ready first.
+A pull request is shipped in one pass: commit, push and open it as a draft, run `/code-review high` on it and fix the real findings, and wait for CI to pass, fixing what fails.
+Then mark it ready for review with `gh pr ready N`, each layer of a stack included, so that a draft is a pull request still being worked on and a ready one waits only on AJ (AJ, 2026-12-02).
+A pull request that needs another step before it can merge, such as a real-account run, stays a draft until that step passes.
+Then ask AJ to confirm the merge, and merge only on that yes, which covers only the pull requests it names: `gh pr merge N --squash`.
+A layer of a stack is merged with `gh stack merge N --yes --squash`, since `gh pr merge` can't merge one, and that also merges every unmerged layer below N, so the request names each of them.
