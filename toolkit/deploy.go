@@ -332,7 +332,13 @@ func (t *Toolkit) Deploy(ctx context.Context, src Source, opts DeployOptions) (*
 		return nil, err
 	}
 	defer a.Close()
-	return t.deploy(ctx, sv, a.Assembly, time.Since(start), opts)
+	return t.deploy(ctx, sv, a.Assembly, time.Since(start), opts, deployExtras{})
+}
+
+// deployExtras are what a deployment a watch makes adds to [DeployOptions].
+type deployExtras struct {
+	// cfn are options for the CloudFormation clients of the stacks' deployments, such as watch's user agent.
+	cfn []func(*cloudformation.Options)
 }
 
 // deployment is what the deployments of one deploy action's stacks share.
@@ -348,10 +354,11 @@ type deployment struct {
 	steps         *assetSteps
 	outputs       *deploy.OutputsFile // nil without an outputs file
 	synthDuration time.Duration
+	extra         deployExtras
 }
 
 // deploy deploys the selected stacks of a: upstream's _deploy.
-func (t *Toolkit) deploy(ctx context.Context, sv services, a *cloudassembly.Assembly, synthDuration time.Duration, opts DeployOptions) (res *DeployResult, err error) {
+func (t *Toolkit) deploy(ctx context.Context, sv services, a *cloudassembly.Assembly, synthDuration time.Duration, opts DeployOptions, extra deployExtras) (res *DeployResult, err error) {
 	io := sv.io
 	selection, err := selectStacks(a, opts.Stacks)
 	if err != nil {
@@ -360,7 +367,7 @@ func (t *Toolkit) deploy(ctx context.Context, sv services, a *cloudassembly.Asse
 	if err := validation.Check(ctx, io, a, selection.Stacks, t.failAt); err != nil {
 		return nil, err
 	}
-	d := &deployment{t: t, sv: sv, a: a, opts: opts, method: opts.Method, stacks: selection.Stacks, synthDuration: synthDuration}
+	d := &deployment{t: t, sv: sv, a: a, opts: opts, method: opts.Method, stacks: selection.Stacks, synthDuration: synthDuration, extra: extra}
 	if d.method == nil {
 		d.method = &ChangeSetDeployment{}
 	}
@@ -546,7 +553,7 @@ func (d *deployment) target(ctx context.Context, s *cloudassembly.Stack) (stackT
 	if err != nil {
 		return stackTarget{}, err
 	}
-	cfn := cloudformation.NewFromConfig(t.Config, awsauth.CloudFormationOptions)
+	cfn := cloudformation.NewFromConfig(t.Config, append([]func(*cloudformation.Options){awsauth.CloudFormationOptions}, d.extra.cfn...)...)
 	toolkitVersion := func(ctx context.Context) (int, error) {
 		info, err := env.Toolkit(ctx)
 		if err != nil {

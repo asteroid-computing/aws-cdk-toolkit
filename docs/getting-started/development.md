@@ -289,5 +289,16 @@ A test under `./walle check` fails when the files don't match the baseline, and 
 - The bucket is deleted at the end, and the stack too if it is left, whatever happened; if deleting either fails, walle says so, and it must be deleted by hand.
 - The toolkit's steps run through `internal/tools/deploycheck`'s `deploy-app`, `orphan-app`, `status`, `destroy-app`, `bucket` and `delete-bucket`.
 
+`./walle compare watch` checks that the toolkit's `WatchDeploy` picks up a change to an app and hotswaps it; it needs credentials for a real account, and creates and deletes a stack, but doesn't use the CDK CLI:
+
+```bash
+./walle compare watch --profile <profile> --region eu-west-2
+```
+
+- It writes an app directory holding an assembly with one stack, `walle-compare-watch-<random>`, a Lambda function whose inline code returns `v1`, with a role that has no permissions, so none of it costs anything at rest, and a file, `app.txt`, that stands for the app's source.
+- The toolkit deploys the stack, then watches the app directory by a hotswap: the first deployment must be a no-op; then the function's code changes to return `v2` and `app.txt` is written, and the watch must hotswap the change, so that the function returns `v2` while CloudFormation still holds the first template.
+- The stack is deleted at the end, whatever happened; if deleting it fails, walle says so, and it must be deleted by hand.
+- The toolkit's steps run through `internal/tools/deploycheck`'s `deploy-app`, `watch-app`, `invoke`, `skip` and `destroy`.
+
 The content types file assets are uploaded with come from a table, `internal/assets/mime_gen.go`, generated from the type lists of the mime package upstream's cdk-assets-lib uses, at the version its `yarn.lock` resolves.
 `./walle upstream mime` downloads that package from the npm registry, keeps its lists in `cmd/walle/internal/mimetypes`, and regenerates the table, which `./walle check` verifies against them; until it has run, the table is empty, and every file asset but a zip is uploaded as `application/octet-stream`.

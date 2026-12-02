@@ -29,7 +29,8 @@
 //   - bucket: print whether the S3 bucket named in place of the assembly directory exists, from HeadBucket, as JSON, {"exists": true} or false (M.5-D10);
 //   - delete-bucket: delete the empty S3 bucket named in place of the assembly directory;
 //   - invoke: invoke the Lambda function whose logical ID is given in place of the stack, in the deployed stack named in place of the assembly directory, and print what it returned as JSON, {"payload": ...};
-//   - logs: find the log groups of the deployed stack with the log monitor's AddStack, tail them from -since, in milliseconds since the epoch, for -for, and print what came of it as JSON, {"groups": [names], "lines": [I5033 texts], "codes": [codes]}, the log groups the monitor started with and the log lines it sent.
+//   - logs: find the log groups of the deployed stack with the log monitor's AddStack, tail them from -since, in milliseconds since the epoch, for -for, and print what came of it as JSON, {"groups": [names], "lines": [I5033 texts], "codes": [codes]}, the log groups the monitor started with and the log lines it sent;
+//   - watch-app: watch the directory given in place of the assembly directory with Toolkit.WatchDeploy, deploying the assembly in its subdirectory assembly by a hotswap; once the first deployment has finished, copy each template of the assembly directory given in place of the stack over the one of the same name, as the app's synthesis would, and write the file app.txt, as an edit to the app would; once the deployment that change starts has finished, stop, and print what came of it as JSON, {"deployments": n, "stacks": [{"name": ..., "noOp": ...}], "errors": [texts], "codes": [codes], "error": ...}, the deployments finished, each stack deployed with whether it was a no-op, in order, and the error messages the watch sent; each deployment may take -for.
 //
 // For the commands that take a stack, its template must be small enough to send inline, since they publish nothing; deploy-app publishes the assets, as Toolkit.Deploy does (K.7).
 package main
@@ -41,6 +42,7 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -68,7 +70,7 @@ import (
 	"github.com/asteroid-computing/aws-cdk-toolkit/toolkit"
 )
 
-const usage = "usage: deploycheck [-profile name] [-region name] [-no-rollback] [-force] [-orphan ids] [-concurrency n] [-outputs-file path] [-method name] [-change-set name] [-since ms] [-for duration] [-v] <prepare|execute|direct|rollback|skip|delete-change-set|status|destroy|destroy-app|deploy-app|rollback-app|toolkit-stack|drift-app|drift-tamper|validate-app|orphan-app|bucket|delete-bucket|invoke|logs> <assembly dir> [stack] [change set]"
+const usage = "usage: deploycheck [-profile name] [-region name] [-no-rollback] [-force] [-orphan ids] [-concurrency n] [-outputs-file path] [-method name] [-change-set name] [-since ms] [-for duration] [-v] <prepare|execute|direct|rollback|skip|delete-change-set|status|destroy|destroy-app|deploy-app|rollback-app|toolkit-stack|drift-app|drift-tamper|validate-app|orphan-app|bucket|delete-bucket|invoke|logs|watch-app> <assembly dir> [stack] [change set]"
 
 func main() {
 	profile := flag.String("profile", "", "AWS profile to use")
@@ -81,7 +83,7 @@ func main() {
 	method := flag.String("method", "change-set", "deploy-app: change-set, direct, execute-change-set or hotswap")
 	changeSet := flag.String("change-set", "", "deploy-app: the name of the change set to create or execute")
 	since := flag.Int64("since", 0, "logs: when to read the log groups from, in milliseconds since the epoch; 0 means now")
-	tail := flag.Duration("for", 30*time.Second, "logs: how long to tail the log groups")
+	tail := flag.Duration("for", 30*time.Second, "logs: how long to tail the log groups; watch-app: how long each deployment may take")
 	verbose := flag.Bool("v", false, "show debug messages")
 	flag.Parse()
 	args := flag.Args()
@@ -105,6 +107,13 @@ func main() {
 	}
 	if len(args) == 2 && (args[0] == "bucket" || args[0] == "delete-bucket") {
 		if err := bucket(context.Background(), args[0] == "delete-bucket", args[1], *profile, *region); err != nil {
+			fmt.Fprintln(os.Stderr, "deploycheck:", err)
+			os.Exit(1)
+		}
+		return
+	}
+	if len(args) == 3 && args[0] == "watch-app" {
+		if err := watchApp(context.Background(), args[1], args[2], *profile, *region, *tail, *verbose); err != nil {
 			fmt.Fprintln(os.Stderr, "deploycheck:", err)
 			os.Exit(1)
 		}
@@ -435,6 +444,11 @@ func (h *recordingHost) Request(ctx context.Context, req iohost.Request) (any, e
 
 // appToolkit returns a toolkit whose host records what it is sent, and writes every message to standard error.
 func appToolkit(profile, region string, verbose bool) (*toolkit.Toolkit, *recordingHost, error) {
+	return appToolkitOn(profile, region, verbose, func(r *recordingHost) iohost.Host { return r })
+}
+
+// appToolkitOn returns appToolkit's toolkit, its host the one wrap makes of the recording host.
+func appToolkitOn(profile, region string, verbose bool, wrap func(*recordingHost) iohost.Host) (*toolkit.Toolkit, *recordingHost, error) {
 	c := console.Default()
 	// The actions' results, such as CDK_TOOLKIT_I5900, would otherwise go to standard output ahead of the JSON the caller parses.
 	c.Stdout = os.Stderr
@@ -442,7 +456,7 @@ func appToolkit(profile, region string, verbose bool) (*toolkit.Toolkit, *record
 		c.Level = iohost.LevelDebug
 	}
 	host := &recordingHost{Host: c, noOp: map[string]bool{}}
-	tk, err := toolkit.New(toolkit.Options{Host: host, AWS: toolkit.AWSOptions{Profile: profile, Region: region}})
+	tk, err := toolkit.New(toolkit.Options{Host: wrap(host), AWS: toolkit.AWSOptions{Profile: profile, Region: region}})
 	return tk, host, err
 }
 
@@ -817,4 +831,116 @@ func status(ctx context.Context, cfn *cloudformation.Client, s *cfnstack.Stack) 
 		}
 	}
 	return printJSON(out, nil)
+}
+
+// watchHost records what recordingHost does, the error messages, and each stack's CDK_TOOLKIT_I5900 result in order, and signals each deployment finished: each stack's CDK_TOOLKIT_I5001, and each error message, which a deployment that fails before its stack's span sends alone.
+// A stack that fails sends both, so it counts twice, and watch-app stops early; the errors it prints say why.
+type watchHost struct {
+	*recordingHost
+
+	mu       sync.Mutex
+	stacks   []watchStack
+	errors   []string
+	finished chan struct{}
+}
+
+type watchStack struct {
+	Name string `json:"name"`
+	NoOp bool   `json:"noOp"`
+}
+
+func (h *watchHost) Notify(ctx context.Context, msg iohost.Message) error {
+	h.mu.Lock()
+	if r, ok := iohost.ToolkitI5900.Data(msg); ok {
+		// The ARN is arn:<partition>:cloudformation:<region>:<account>:stack/<name>/<id>.
+		parts := strings.Split(r.StackARN, "/")
+		name := r.StackARN
+		if len(parts) == 3 {
+			name = parts[1]
+		}
+		h.stacks = append(h.stacks, watchStack{Name: name, NoOp: r.NoOp})
+	}
+	finished := msg.Code == iohost.ToolkitI5001.ID || (msg.Level == iohost.LevelError && msg.Code == "")
+	if msg.Level == iohost.LevelError {
+		h.errors = append(h.errors, msg.Text)
+	}
+	h.mu.Unlock()
+	err := h.recordingHost.Notify(ctx, msg)
+	if finished {
+		// Only the first two matter; one nobody waits for is dropped, so that it can't hold the watch.
+		select {
+		case h.finished <- struct{}{}:
+		default:
+		}
+	}
+	return err
+}
+
+// watchApp watches dir with Toolkit.WatchDeploy, makes one change to the app once the first deployment has finished, and stops once the deployment it starts has finished.
+func watchApp(ctx context.Context, dir, next, profile, region string, each time.Duration, verbose bool) error {
+	var host *watchHost
+	tk, rec, err := appToolkitOn(profile, region, verbose, func(r *recordingHost) iohost.Host {
+		host = &watchHost{recordingHost: r, finished: make(chan struct{}, 16)}
+		return host
+	})
+	if err != nil {
+		return err
+	}
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	done := make(chan error, 1)
+	go func() {
+		done <- tk.WatchDeploy(ctx, toolkit.FromAssemblyDirectory(filepath.Join(dir, "assembly"), toolkit.AssemblyDirectoryOptions{}), toolkit.WatchDeployOptions{WatchFileOptions: toolkit.WatchFileOptions{WatchDir: dir}})
+	}()
+	deployments := 0
+	wait := func() error {
+		select {
+		case <-host.finished:
+			deployments++
+			return nil
+		case err := <-done:
+			return fmt.Errorf("the watch ended: %w", err)
+		case <-time.After(each):
+			return fmt.Errorf("no deployment finished within %s", each)
+		}
+	}
+	err = wait()
+	if err == nil {
+		err = changeApp(dir, next)
+	}
+	if err == nil {
+		err = wait()
+	}
+	cancel()
+	if werr := <-done; err == nil && !errors.Is(werr, context.Canceled) {
+		err = fmt.Errorf("the watch returned %v, want the cancellation", werr)
+	}
+	host.mu.Lock()
+	defer host.mu.Unlock()
+	out := struct {
+		Deployments int          `json:"deployments"`
+		Stacks      []watchStack `json:"stacks"`
+		Errors      []string     `json:"errors"`
+		Codes       []string     `json:"codes"`
+		Error       string       `json:"error"`
+	}{Deployments: deployments, Stacks: append([]watchStack{}, host.stacks...), Errors: append([]string{}, host.errors...), Codes: rec.codes, Error: errorText(err)}
+	return printJSON(out, err)
+}
+
+// changeApp copies each template in next over the one of the same name in dir's assembly, as a synthesis of the changed app would write it, then writes dir's app.txt, as the edit that changed the app.
+func changeApp(dir, next string) error {
+	templates, err := filepath.Glob(filepath.Join(next, "*.template.json"))
+	if err != nil {
+		return err
+	}
+	for _, t := range templates {
+		b, err := os.ReadFile(t)
+		if err != nil {
+			return err
+		}
+		if err := os.WriteFile(filepath.Join(dir, "assembly", filepath.Base(t)), b, 0o644); err != nil {
+			return err
+		}
+	}
+	return os.WriteFile(filepath.Join(dir, "app.txt"), []byte(time.Now().String()), 0o644)
 }

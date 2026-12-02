@@ -51,6 +51,13 @@ func (f *fakeWatcher) Close() error {
 // change sends a change to path and waits until the watch has handled it, and the run it starts, if any, has finished or is blocked.
 func (f *fakeWatcher) change(path string) {
 	f.events <- watch.Event{Op: watch.Change, Path: path}
+	settle()
+}
+
+// settle waits until every goroutine of the synctest bubble is blocked for good.
+// A goroutine waiting on the network, as a deployment's calls to the AWS fake do, isn't durably blocked, so synctest.Wait alone can return while it waits; time stands still until it is done, so a long sleep in the bubble returns only once every wait on the network, and every poll a deployment sleeps for, is over.
+func settle() {
+	time.Sleep(time.Hour)
 	synctest.Wait()
 }
 
@@ -135,7 +142,7 @@ func startWatchWith(t *testing.T, tk *Toolkit, rec *toolkittest.Recorder, action
 	go func() {
 		w.errc <- action(ctx, tk)
 	}()
-	synctest.Wait()
+	settle()
 	return w
 }
 
@@ -306,7 +313,7 @@ func TestWatchSynthQueuesChangesDuringASynthesis(t *testing.T) {
 		w.watcher.change("file1.ts")
 		w.watcher.change("file2.ts")
 		w.watcher.events <- watch.Event{Op: watch.Unlink, Path: "file3.ts"}
-		synctest.Wait()
+		settle()
 		queued := w.rec.WithCode("CDK_TOOLKIT_I5313")
 		if len(queued) != 2 {
 			t.Fatalf("got %d CDK_TOOLKIT_I5313 messages, want 2", len(queued))
@@ -315,7 +322,7 @@ func TestWatchSynthQueuesChangesDuringASynthesis(t *testing.T) {
 			t.Errorf("CDK_TOOLKIT_I5313 text %q, want %q", queued[1].Text, want)
 		}
 		close(release)
-		synctest.Wait()
+		settle()
 		if got := w.synths(); got != 3 {
 			t.Errorf("synthesized %d times, want 3: the initial one, the first change's, and one for the changes queued", got)
 		}

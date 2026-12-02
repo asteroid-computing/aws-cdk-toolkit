@@ -14,10 +14,14 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 
+	awsmiddleware "github.com/aws/aws-sdk-go-v2/aws/middleware"
+	"github.com/aws/aws-sdk-go-v2/service/cloudformation"
 	"github.com/aws/smithy-go"
 
 	"github.com/asteroid-computing/aws-cdk-toolkit/cdkerr"
+	"github.com/asteroid-computing/aws-cdk-toolkit/cloudassembly"
 	"github.com/asteroid-computing/aws-cdk-toolkit/internal/iohelper"
 	"github.com/asteroid-computing/aws-cdk-toolkit/internal/watch"
 	"github.com/asteroid-computing/aws-cdk-toolkit/iohost"
@@ -45,6 +49,42 @@ type WatchFileOptions struct {
 type WatchSynthOptions struct {
 	WatchFileOptions
 	SynthOptions
+}
+
+// WatchDeployOptions are the options for [Toolkit.WatchDeploy]: upstream's WatchOptions, without traceLogs and reuseAssets.
+// The zero value deploys every stack by a hotswap, without a fallback.
+type WatchDeployOptions struct {
+	WatchFileOptions
+
+	// Stacks selects the stacks to deploy; the zero Selector selects every stack, those in nested assemblies included, with no expansion.
+	Stacks cloudassembly.Selector
+
+	// Method is how each stack is deployed, as [DeployOptions.Method] says; nil means a hotswap without a fallback, &HotswapDeployment{}.
+	Method DeploymentMethod
+
+	// RoleARN is the role CloudFormation deploys the stacks with, as [DeployOptions.RoleARN] says.
+	RoleARN string
+
+	// Force deploys a stack even when nothing changed: upstream's forceDeployment.
+	Force bool
+
+	// Rollback is whether a failed deployment rolls back.
+	Rollback RollbackMode
+
+	// OrphanFailedResourcesDuringRollback skips the resources that fail a rollback the deployment performs first, as [DeployOptions.OrphanFailedResourcesDuringRollback] says.
+	OrphanFailedResourcesDuringRollback bool
+
+	// ForceAssetPublishing publishes every file asset, even those whose destinations have them already: upstream's forceAssetPublishing.
+	ForceAssetPublishing bool
+
+	// Concurrency is how many stacks are deployed at once; zero means 1, and a negative value is refused.
+	Concurrency int
+
+	// Express deploys the stacks in CloudFormation's express mode.
+	Express bool
+
+	// StackEventPollingInterval is how long to wait between reads of a stack's events, and of its status; zero means each one's default.
+	StackEventPollingInterval time.Duration
 }
 
 // watchExcludeDefaults are the files a watch ignores unless WatchFileOptions.Exclude says otherwise: upstream's WATCH_EXCLUDE_DEFAULTS.
@@ -105,6 +145,74 @@ func (t *Toolkit) WatchSynth(ctx context.Context, src Source, opts WatchSynthOpt
 			return t.reportSynth(ctx, sv.io, a, opts.SynthOptions)
 		},
 	})
+}
+
+// WatchDeploy deploys the selected stacks of the cloud assembly src produces, as [Toolkit.Deploy] does, by a hotswap unless opts.Method says otherwise, then deploys them again each time a file under the watch directory changes, until ctx is done: upstream's watchDeploy.
+//
+// How it watches is the toolkit's Watch section.
+// Each deployment's messages, and the loop's, carry the watch action; the first deploys the assembly produced when the watch starts, and each later one produces the assembly again, outside a synthesis span, and counts no synthesis time in its total, as upstream's do.
+// A deployment that fails is sent as an error message of the watch action, with the deployment's error, which carries a failed stack's diagnosis, and the next change deploys again.
+// Each stack's CloudFormation calls carry the user agent cdk-watch/hotswap-on, or cdk-watch/hotswap-off when the method isn't a hotswap.
+//
+// It returns once ctx is done, after the deployment in progress returns, with an error that satisfies errors.Is(err, ctx.Err()); a CloudFormation operation already started goes on, as the toolkit's Cancellation section says.
+// Before it watches, it fails with the errors of src, with a [cdkerr.Error] of Kind [cdkerr.KindToolkit] when a pattern uses an extglob, the watch directory can't be watched, or an option is refused, as [Toolkit.Deploy] refuses it.
+// A host's error ends it with that error.
+func (t *Toolkit) WatchDeploy(ctx context.Context, src Source, opts WatchDeployOptions) error {
+	if opts.Concurrency < 0 {
+		return &cdkerr.Error{Kind: cdkerr.KindToolkit, Msg: fmt.Sprintf("the deploy concurrency must not be negative, got %d", opts.Concurrency)}
+	}
+	method := opts.Method
+	if method == nil {
+		method = &HotswapDeployment{}
+	}
+	hotswap, isHotswap := method.(*HotswapDeployment)
+	if isHotswap {
+		if err := hotswap.ECS.validate(); err != nil {
+			return err
+		}
+	}
+	dopts := DeployOptions{
+		Stacks:                              opts.Stacks,
+		Method:                              method,
+		RoleARN:                             opts.RoleARN,
+		Force:                               opts.Force,
+		Rollback:                            opts.Rollback,
+		OrphanFailedResourcesDuringRollback: opts.OrphanFailedResourcesDuringRollback,
+		ForceAssetPublishing:                opts.ForceAssetPublishing,
+		Concurrency:                         opts.Concurrency,
+		Express:                             opts.Express,
+		StackEventPollingInterval:           opts.StackEventPollingInterval,
+	}
+	extra := deployExtras{cfn: []func(*cloudformation.Options){watchUserAgent(isHotswap)}}
+	return t.watch(ctx, src, opts.WatchFileOptions, watchAction{
+		command:  "cdk deploy",
+		activity: "deployment",
+		run: func(ctx context.Context, initial *Assembly) (err error) {
+			sv := t.servicesOn(markingHost{t.host}, iohost.ActionWatch)
+			a := initial
+			if a == nil {
+				if a, err = src.produce(ctx, sv); err != nil {
+					return err
+				}
+				defer func() {
+					err = errors.Join(err, a.Close())
+				}()
+			}
+			_, err = t.deploy(ctx, sv, a.Assembly, 0, dopts, extra)
+			return err
+		},
+	})
+}
+
+// watchUserAgent returns the option that adds a watch deployment's user agent to a stack's CloudFormation calls: upstream's watch user-agent metadata, which says whether the method is a hotswap.
+func watchUserAgent(hotswap bool) func(*cloudformation.Options) {
+	value := "hotswap-off"
+	if hotswap {
+		value = "hotswap-on"
+	}
+	return func(o *cloudformation.Options) {
+		o.APIOptions = append(slices.Clip(o.APIOptions), awsmiddleware.AddUserAgentKeyValue("cdk-watch", value))
+	}
 }
 
 // fileWatcher is what the watch loop reads its events from: a [*watch.Watcher], or a test's fake.
@@ -280,7 +388,7 @@ func reportWatchRun(ctx context.Context, io *iohelper.Helper, err error) error {
 	return io.Errorf(ctx, "%s", formatErrorMessage(err))
 }
 
-// formatErrorMessage returns err's message as upstream's formatErrorMessage does: a toolkit error's message followed, on the next line, by its cause's, and an AWS error's message without its code.
+// formatErrorMessage returns err's message as upstream's formatErrorMessage does: a toolkit error's message followed, on the next line, by its cause's, and an AWS error's message without its code or the SDK's wrapping.
 // Errors joined, as a deployment's stacks' are, are each formatted, one after another.
 func formatErrorMessage(err error) string {
 	if joined, ok := err.(interface{ Unwrap() []error }); ok {
@@ -293,8 +401,19 @@ func formatErrorMessage(err error) string {
 	if e, ok := err.(*cdkerr.Error); ok && e.Err != nil && e.Msg != "" {
 		return e.Msg + "\n" + formatErrorMessage(e.Err)
 	}
-	if e, ok := errors.AsType[smithy.APIError](err); ok && e.ErrorMessage() != "" {
+	if _, ok := err.(*smithy.OperationError); ok {
+		if e, ok := errors.AsType[smithy.APIError](err); ok && e.ErrorMessage() != "" {
+			return e.ErrorMessage()
+		}
+	}
+	if e, ok := err.(smithy.APIError); ok && e.ErrorMessage() != "" {
 		return e.ErrorMessage()
+	}
+	// An error that adds a prefix to its cause, such as a stack's "<name> failed: ", keeps the prefix before its cause's message.
+	if cause := errors.Unwrap(err); cause != nil {
+		if prefix, ok := strings.CutSuffix(err.Error(), cause.Error()); ok {
+			return prefix + formatErrorMessage(cause)
+		}
 	}
 	return err.Error()
 }
