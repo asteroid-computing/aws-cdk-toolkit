@@ -349,6 +349,8 @@ func TestFromCdkAppDirectory(t *testing.T) {
 		{"app that is not a string", `{"app": ["x"]}`, "CdkJsonInvalid", `"app" in`},
 		{"output that is not a string", `{"app": "x", "output": 1}`, "CdkJsonInvalid", `"output" in`},
 		{"bundlingStacks that are not strings", `{"app": "x", "bundlingStacks": "**"}`, "CdkJsonInvalid", `"bundlingStacks" in`},
+		{"a null bundlingStacks pattern", `{"app": "x", "bundlingStacks": ["A", null]}`, "CdkJsonInvalid", `"bundlingStacks" in`},
+		{"cdk.json that is an array with duplicate names in it", `[{"a": 1, "a": 2}]`, "CdkJsonIncomplete", `missing "app" field`},
 		{"cdk.json that is not an object", `["app"]`, "CdkJsonIncomplete", `missing "app" field`},
 		{"empty app", `{"app": ""}`, "CdkJsonIncomplete", `missing "app" field`},
 	} {

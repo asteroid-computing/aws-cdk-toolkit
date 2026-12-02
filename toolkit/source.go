@@ -347,7 +347,7 @@ func readCdkJSON(dir string, overrides SynthOverrides) (cdkJSON, error) {
 	}
 	// A file that holds JSON but not an object has no settings, as JavaScript reads a member of such a value.
 	settings := &jsonjs.Object{}
-	if v := jsontext.Value(b); v.Kind() == '{' || !v.IsValid() {
+	if v := jsontext.Value(b); v.Kind() == '{' || !v.IsValid(jsontext.AllowDuplicateNames(true), jsontext.AllowInvalidUTF8(true)) {
 		if settings, err = jsonjs.ParseObject(b); err != nil {
 			return cdkJSON{}, cdkJSONInvalid("error reading "+file, err)
 		}
@@ -391,7 +391,8 @@ func readCdkJSON(dir string, overrides SynthOverrides) (cdkJSON, error) {
 		return cdkJSON{}, err
 	}
 	cfg.outdir = output
-	if !filepath.IsAbs(output) {
+	// A path that starts with a separator is rooted, as path.resolve takes it, though on Windows filepath.IsAbs also wants a drive.
+	if !filepath.IsAbs(output) && !(output != "" && os.IsPathSeparator(output[0])) {
 		cfg.outdir = filepath.Join(dir, output)
 	}
 
@@ -414,15 +415,21 @@ func readCdkJSON(dir string, overrides SynthOverrides) (cdkJSON, error) {
 		cfg.synth.DisableValidation = !*overrides.Validation
 	}
 	if overrides.BundlingStacks == nil {
-		var stacks []string
-		set, err := get("bundlingStacks", &stacks)
+		var patterns []*string
+		set, err := get("bundlingStacks", &patterns)
 		if err != nil {
 			return cdkJSON{}, err
 		}
-		if set && stacks == nil {
-			stacks = []string{}
+		if set {
+			stacks := make([]string, len(patterns))
+			for i, p := range patterns {
+				if p == nil {
+					return cdkJSON{}, cdkJSONInvalid(fmt.Sprintf("%q in %s has the wrong type", "bundlingStacks", file), errors.New("a pattern is null"))
+				}
+				stacks[i] = *p
+			}
+			cfg.synth.BundlingStacks = stacks
 		}
-		cfg.synth.BundlingStacks = stacks
 	}
 	return cfg, nil
 }
