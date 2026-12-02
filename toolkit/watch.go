@@ -52,6 +52,12 @@ type WatchSynthOptions struct {
 	SynthOptions
 }
 
+// WatchValidateOptions are the options for [Toolkit.WatchValidate].
+type WatchValidateOptions struct {
+	WatchFileOptions
+	ValidateOptions
+}
+
 // WatchDeployOptions are the options for [Toolkit.WatchDeploy]: upstream's WatchOptions, without reuseAssets.
 // The zero value deploys every stack by a hotswap, without a fallback.
 type WatchDeployOptions struct {
@@ -147,6 +153,36 @@ func (t *Toolkit) WatchSynth(ctx context.Context, src Source, opts WatchSynthOpt
 				}()
 			}
 			return t.reportSynth(ctx, sv.io, a, opts.SynthOptions)
+		},
+	})
+}
+
+// WatchValidate produces the cloud assembly from src and validates it as [Toolkit.Validate] does, online unless opts.Offline is set, then does so again each time a file under the watch directory changes, until ctx is done: upstream's watchValidate.
+// It never deploys, though online validation creates and deletes a change set in each selected stack's account, as Validate's does.
+//
+// How it watches is the toolkit's Watch section; each validation's messages carry the validate action, and the loop's carry the watch action.
+// Each validation's report is sent as CDK_TOOLKIT_I9600 or CDK_TOOLKIT_E9600, as Validate sends it; a report that concludes in failure is no failed run, and only an error of the validation itself is sent as an error message of the watch action.
+//
+// It returns once ctx is done, after the validation in progress returns, with an error that satisfies errors.Is(err, ctx.Err()).
+// Before it watches, it fails with the errors of src, and with a [cdkerr.Error] of Kind [cdkerr.KindToolkit] when a pattern uses an extglob, or the watch directory can't be watched.
+// A host's error ends it with that error.
+func (t *Toolkit) WatchValidate(ctx context.Context, src Source, opts WatchValidateOptions) error {
+	return t.watch(ctx, src, opts.WatchFileOptions, watchAction{
+		command:  "cdk validate",
+		activity: "validation",
+		run: func(ctx context.Context, initial *Assembly) (err error) {
+			sv := t.servicesOn(markingHost{t.host}, iohost.ActionValidate)
+			a := initial
+			if a == nil {
+				if a, err = synthAndMeasure(ctx, sv, src, opts.Stacks); err != nil {
+					return err
+				}
+				defer func() {
+					err = errors.Join(err, a.Close())
+				}()
+			}
+			_, err = t.validate(ctx, sv, a.Assembly, opts.ValidateOptions)
+			return err
 		},
 	})
 }
