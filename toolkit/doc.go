@@ -258,6 +258,7 @@
 // It builds and publishes the stacks' assets first, the template every stack aws-cdk-lib's default synthesizer writes publishes included, through the same glue and publisher as [Toolkit.PublishAssets], leaving out those published already unless forced, and uploads a template too large to pass to CloudFormation directly to the staging bucket, as cdk deploy does, so that either tool finds published what the other published (K.7); with [ExecuteChangeSetDeployment] it publishes nothing, as upstream's doesn't.
 // Before a stack's changes are deployed, CDK_TOOLKIT_I5060 asks to deploy them, with the stack's diff, its nested stacks' included, in the question and the payload, as upstream's does; a host applies an approval policy with [iohost.NeedsApproval], the CDK CLI's rule for its --require-approval, since the toolkit asks whatever the policy, as upstream's does.
 // The approval's diff marks no moved resources, as upstream's doesn't.
+// With [DeployOptions.TraceLogs], each stack's CloudWatch Logs log groups are found once its deployment has started, however it ends, and reported as CDK_TOOLKIT_I5031, as upstream's traceLogs does; Deploy tails none of them, as upstream's doesn't, and [Toolkit.WatchDeploy] tails them between its deployments.
 // It departs from upstream where upstream is wrong or where Go idiom differs:
 //
 //   - a negative stack or asset build concurrency is refused, and an asset build concurrency of zero means 1, where upstream's run never settles;
@@ -435,6 +436,7 @@
 // A change while a run is in progress is CDK_TOOLKIT_I5313, and however many arrive, one more run follows the one in progress, after CDK_TOOLKIT_I5315; each run after the first produces the assembly again from the source.
 // A run that fails is sent as an error message of the watch action, with no code, and the watch goes on, so that an app broken mid-edit is synthesized or deployed again on the next save; a failed deployment's message is its error, which carries a failed stack's diagnosis.
 // WatchDeploy deploys as [Toolkit.Deploy] does, its messages carrying the watch action, by a hotswap without a fallback unless its options name another method, and each stack's CloudFormation calls carry the user agent cdk-watch/hotswap-on, or cdk-watch/hotswap-off for another method.
+// With TraceLogs, one log monitor tails the CloudWatch Logs log groups of the stacks deployed while the watch waits for a change: it is stopped before each batch of deployments, each stack deployed adds its log groups, as [DeployOptions.TraceLogs] finds them, and it is started again after the batch, and stopped once more when the watch is over, as upstream's is; the monitor's rules are in internal/logsmonitor.
 // CDK_TOOLKIT_I5310 gives the settings: the directory, the include patterns, and the exclude patterns, the options' or the defaults, followed by those always ignored.
 //
 // The patterns are picomatch's globs with its dot option, as upstream's are, matched against paths relative to the watch directory, braces expanded; a pattern without "*", "?" or "[" names a directory and everything under it.

@@ -23,6 +23,7 @@ import (
 	"github.com/asteroid-computing/aws-cdk-toolkit/cdkerr"
 	"github.com/asteroid-computing/aws-cdk-toolkit/cloudassembly"
 	"github.com/asteroid-computing/aws-cdk-toolkit/internal/iohelper"
+	"github.com/asteroid-computing/aws-cdk-toolkit/internal/logsmonitor"
 	"github.com/asteroid-computing/aws-cdk-toolkit/internal/watch"
 	"github.com/asteroid-computing/aws-cdk-toolkit/iohost"
 )
@@ -51,7 +52,7 @@ type WatchSynthOptions struct {
 	SynthOptions
 }
 
-// WatchDeployOptions are the options for [Toolkit.WatchDeploy]: upstream's WatchOptions, without traceLogs and reuseAssets.
+// WatchDeployOptions are the options for [Toolkit.WatchDeploy]: upstream's WatchOptions, without reuseAssets.
 // The zero value deploys every stack by a hotswap, without a fallback.
 type WatchDeployOptions struct {
 	WatchFileOptions
@@ -85,6 +86,9 @@ type WatchDeployOptions struct {
 
 	// StackEventPollingInterval is how long to wait between reads of a stack's events, and of its status; zero means each one's default.
 	StackEventPollingInterval time.Duration
+
+	// TraceLogs tails the CloudWatch Logs log groups of the stacks deployed while the watch waits for a change: upstream's traceLogs.
+	TraceLogs bool
 }
 
 // watchExcludeDefaults are the files a watch ignores unless WatchFileOptions.Exclude says otherwise: upstream's WATCH_EXCLUDE_DEFAULTS.
@@ -182,9 +186,10 @@ func (t *Toolkit) WatchDeploy(ctx context.Context, src Source, opts WatchDeployO
 		Concurrency:                         opts.Concurrency,
 		Express:                             opts.Express,
 		StackEventPollingInterval:           opts.StackEventPollingInterval,
+		TraceLogs:                           opts.TraceLogs,
 	}
 	extra := deployExtras{cfn: []func(*cloudformation.Options){watchUserAgent(isHotswap)}}
-	return t.watch(ctx, src, opts.WatchFileOptions, watchAction{
+	action := watchAction{
 		command:  "cdk deploy",
 		activity: "deployment",
 		run: func(ctx context.Context, initial *Assembly) (err error) {
@@ -201,7 +206,14 @@ func (t *Toolkit) WatchDeploy(ctx context.Context, src Source, opts WatchDeployO
 			_, err = t.deploy(ctx, sv, a.Assembly, 0, dopts, extra)
 			return err
 		},
-	})
+	}
+	if opts.TraceLogs {
+		// One monitor for the whole watch, as upstream's: stopped while deployments run, which add their stacks' log groups to it, and started after them.
+		m := logsmonitor.New(iohelper.New(markingHost{t.host}, iohost.ActionWatch), time.Time{})
+		extra.monitor = m
+		action.batchStart, action.batchEnd, action.dispose = m.Stop, m.Start, m.Stop
+	}
+	return t.watch(ctx, src, opts.WatchFileOptions, action)
 }
 
 // watchUserAgent returns the option that adds a watch deployment's user agent to a stack's CloudFormation calls: upstream's watch user-agent metadata, which says whether the method is a hotswap.
@@ -230,6 +242,10 @@ type watchAction struct {
 	// run runs the action once, with the assembly produced when the watch started for the first run, which the loop closes after it, and nil for each later run, which produces its own.
 	// Its messages go through a [markingHost], so that the loop can tell its host's errors from the action's.
 	run func(ctx context.Context, initial *Assembly) error
+
+	// batchStart, batchEnd and dispose, when set, run before the first of each batch of runs, after its last, and once the watch is over: upstream's onBatchStart, onBatchEnd and onDispose.
+	// An error they return ends the watch.
+	batchStart, batchEnd, dispose func(ctx context.Context) error
 }
 
 // watch observes the files opts names and runs a's action on each change, one run at a time, until ctx is done: upstream's _watch.
@@ -318,6 +334,23 @@ func (t *Toolkit) watch(ctx context.Context, src Source, opts WatchFileOptions, 
 		return err
 	}
 
+	hook := func(ctx context.Context, f func(context.Context) error) error {
+		if f == nil {
+			return nil
+		}
+		err := f(ctx)
+		if hf, ok := errors.AsType[hostFailure](err); ok {
+			return hf.err
+		}
+		return err
+	}
+	if a.dispose != nil {
+		defer func() {
+			// After the run in progress has returned; under WithoutCancel, since it is cleanup.
+			err = errors.Join(err, hook(context.WithoutCancel(ctx), a.dispose))
+		}()
+	}
+
 	// Runs are made one at a time, each in a goroutine of its own so that changes are reported while it runs; the loop stops the run in progress, and waits for it, before it returns.
 	runCtx, cancel := context.WithCancel(ctx)
 	done := make(chan error, 1)
@@ -338,6 +371,9 @@ func (t *Toolkit) watch(ctx context.Context, src Source, opts WatchFileOptions, 
 			<-done
 		}
 	}()
+	if err := hook(ctx, a.batchStart); err != nil {
+		return err
+	}
 	first := initial
 	initial = nil
 	run(first)
@@ -348,6 +384,9 @@ func (t *Toolkit) watch(ctx context.Context, src Source, opts WatchFileOptions, 
 		case e := <-w.Events():
 			if !running {
 				if err := io.Notify(ctx, iohost.ToolkitI5312.Msg(fmt.Sprintf("Detected change to '%s' (type: %s). Triggering '%s'", e.Path, e.Op, a.command), fileWatchEvent(e))); err != nil {
+					return err
+				}
+				if err := hook(ctx, a.batchStart); err != nil {
 					return err
 				}
 				run(nil)
@@ -368,6 +407,10 @@ func (t *Toolkit) watch(ctx context.Context, src Source, opts WatchFileOptions, 
 					return err
 				}
 				run(nil)
+				continue
+			}
+			if err := hook(ctx, a.batchEnd); err != nil {
+				return err
 			}
 		}
 	}

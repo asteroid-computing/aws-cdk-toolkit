@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"testing/synctest"
@@ -235,4 +236,70 @@ func TestWatchDeployRefusesOptions(t *testing.T) {
 func isToolkitError(err error) bool {
 	e, ok := err.(*cdkerr.Error)
 	return ok && e.Kind == cdkerr.KindToolkit
+}
+
+// fnSource is stack-with-role with a Lambda function, whose log group the fake's physical ID names, /aws/lambda/stack1-fn-<n>.
+var fnSource = roleWith("Fn", map[string]any{"Type": "AWS::Lambda::Function", "Properties": map[string]any{"Handler": "index.handler"}})
+
+// Upstream's deploy-trace-logs.test.ts: "can trace logs".
+func TestDeployTraceLogs(t *testing.T) {
+	e := newDeployEnv(t)
+	if _, err := e.deploy(t, fnSource, DeployOptions{TraceLogs: true}); err != nil {
+		t.Fatal(err)
+	}
+	m := oneMessage(t, e.rec, iohost.ToolkitI5031.ID)
+	if !strings.HasPrefix(m.Text, "The following log groups are added: /aws/lambda/stack1-fn-") || m.Action != iohost.ActionDeploy || m.Level != iohost.LevelInfo {
+		t.Errorf("CDK_TOOLKIT_I5031 is %s %s %q, want the function's log group", m.Action, m.Level, m.Text)
+	}
+	// Deploy only finds the log groups: it returns once the stacks are deployed, so nothing tails them.
+	if got := len(e.rec.WithCode(iohost.ToolkitI5032.ID)); got != 0 {
+		t.Errorf("CDK_TOOLKIT_I5032 messages = %d, want none", got)
+	}
+}
+
+// Without TraceLogs, no log groups are looked for.
+func TestDeployWithoutTraceLogs(t *testing.T) {
+	e := newDeployEnv(t)
+	if _, err := e.deploy(t, fnSource, DeployOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if got := len(e.rec.WithCode(iohost.ToolkitI5031.ID)); got != 0 {
+		t.Errorf("CDK_TOOLKIT_I5031 messages = %d, want none", got)
+	}
+	if got := len(e.f.CallsTo("ListStackResources")); got != 0 {
+		t.Errorf("ListStackResources calls = %d, want none", got)
+	}
+}
+
+// Upstream's watch.test.ts: "can trace logs".
+// One monitor tails the deployed stacks' log groups while the watch waits for a change: stopped before each batch of deployments, which add their stacks' log groups to it, started after it, and stopped when the watch is over.
+func TestWatchDeployTraceLogs(t *testing.T) {
+	e := newDeployEnv(t)
+	e.f.On("FilterLogEvents", `{"events": [{"message": "hello from the function", "timestamp": 946684800000}]}`, `{"events": []}`)
+	src := fnSource(t)
+	synctest.Test(t, func(t *testing.T) {
+		w := startWatchWith(t, e.tk, e.rec, func(ctx context.Context, tk *Toolkit) error {
+			return tk.WatchDeploy(ctx, src, WatchDeployOptions{Method: &ChangeSetDeployment{}, TraceLogs: true})
+		})
+		w.watcher.change("app.ts")
+		w.stop(t)
+	})
+	var codes []string
+	for _, m := range e.rec.Messages() {
+		switch m.Code {
+		case iohost.ToolkitI5031.ID, iohost.ToolkitI5032.ID, iohost.ToolkitI5034.ID, iohost.ToolkitI5312.ID:
+			codes = append(codes, m.Code)
+			if m.Action != iohost.ActionWatch {
+				t.Errorf("%s has action %s, want watch", m.Code, m.Action)
+			}
+		}
+	}
+	want := []string{"CDK_TOOLKIT_I5034", "CDK_TOOLKIT_I5031", "CDK_TOOLKIT_I5032", "CDK_TOOLKIT_I5312", "CDK_TOOLKIT_I5034", "CDK_TOOLKIT_I5031", "CDK_TOOLKIT_I5032", "CDK_TOOLKIT_I5034"}
+	if !slices.Equal(codes, want) {
+		t.Errorf("the monitor's messages are %q, want %q", codes, want)
+	}
+	lines := e.rec.WithCode(iohost.ToolkitI5033.ID)
+	if len(lines) == 0 || !strings.Contains(lines[0].Text, "hello from the function") || !strings.Contains(lines[0].Text, "/aws/lambda/stack1-fn-") {
+		t.Errorf("CDK_TOOLKIT_I5033 messages %v, want the function's line", lines)
+	}
 }

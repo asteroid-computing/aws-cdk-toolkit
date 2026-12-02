@@ -32,13 +32,14 @@ import (
 	"github.com/asteroid-computing/aws-cdk-toolkit/internal/diagnose"
 	"github.com/asteroid-computing/aws-cdk-toolkit/internal/hotswap"
 	"github.com/asteroid-computing/aws-cdk-toolkit/internal/iohelper"
+	"github.com/asteroid-computing/aws-cdk-toolkit/internal/logsmonitor"
 	"github.com/asteroid-computing/aws-cdk-toolkit/internal/stackevents"
 	"github.com/asteroid-computing/aws-cdk-toolkit/internal/validation"
 	"github.com/asteroid-computing/aws-cdk-toolkit/internal/workgraph"
 	"github.com/asteroid-computing/aws-cdk-toolkit/iohost"
 )
 
-// DeployOptions are the options for [Toolkit.Deploy]: upstream's DeployOptions, without traceLogs and reuseAssets (K.3-D3).
+// DeployOptions are the options for [Toolkit.Deploy]: upstream's DeployOptions, without reuseAssets (K.3-D3).
 type DeployOptions struct {
 	// Stacks selects the stacks to deploy; the zero Selector selects every stack, those in nested assemblies included, with no expansion.
 	// cdk deploy adds the stacks the ones named depend on, ExpandUpstream, which the default doesn't.
@@ -98,6 +99,9 @@ type DeployOptions struct {
 
 	// AssetBuildTime is when the assets are built; the zero value builds every asset before any stack is deployed.
 	AssetBuildTime AssetBuildTime
+
+	// TraceLogs finds the CloudWatch Logs log groups of each stack deployed, once its deployment has started, and reports them as CDK_TOOLKIT_I5031, as upstream's traceLogs does; [Toolkit.WatchDeploy] tails them between deployments.
+	TraceLogs bool
 }
 
 // AssetBuildTime is when [Toolkit.Deploy] builds the assets: upstream's AssetBuildTime.
@@ -339,6 +343,9 @@ func (t *Toolkit) Deploy(ctx context.Context, src Source, opts DeployOptions) (*
 type deployExtras struct {
 	// cfn are options for the CloudFormation clients of the stacks' deployments, such as watch's user agent.
 	cfn []func(*cloudformation.Options)
+
+	// monitor is the watch's log monitor, which TraceLogs adds each stack's log groups to; nil means a monitor of the deployment's own, which is never started.
+	monitor *logsmonitor.Monitor
 }
 
 // deployment is what the deployments of one deploy action's stacks share.
@@ -368,6 +375,9 @@ func (t *Toolkit) deploy(ctx context.Context, sv services, a *cloudassembly.Asse
 		return nil, err
 	}
 	d := &deployment{t: t, sv: sv, a: a, opts: opts, method: opts.Method, stacks: selection.Stacks, synthDuration: synthDuration, extra: extra}
+	if opts.TraceLogs && d.extra.monitor == nil {
+		d.extra.monitor = logsmonitor.New(io, time.Time{})
+	}
 	if d.method == nil {
 		d.method = &ChangeSetDeployment{}
 	}
@@ -693,6 +703,12 @@ func (st *stackDeployment) run(ctx context.Context, resources int) (_ *DeployedS
 	var deployDuration time.Duration
 	if err == nil {
 		deployDuration, err = st.report(ctx, span, result)
+	}
+	// The log groups are found however the deployment ended, as upstream finds them in its finally; a failure to find them is reported, and never the stack's result.
+	if d.opts.TraceLogs {
+		if terr := d.extra.monitor.AddStack(ctx, d.access, s); terr != nil && err == nil {
+			err = terr
+		}
 	}
 	endCtx := ctx
 	if err != nil {
