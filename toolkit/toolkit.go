@@ -16,6 +16,7 @@ import (
 	"github.com/asteroid-computing/aws-cdk-toolkit/internal/contextprovider"
 	"github.com/asteroid-computing/aws-cdk-toolkit/internal/iohelper"
 	"github.com/asteroid-computing/aws-cdk-toolkit/internal/validation"
+	"github.com/asteroid-computing/aws-cdk-toolkit/internal/watch"
 	"github.com/asteroid-computing/aws-cdk-toolkit/iohost"
 	"github.com/asteroid-computing/aws-cdk-toolkit/iohost/console"
 	"github.com/aws/aws-sdk-go-v2/aws"
@@ -37,6 +38,8 @@ type Toolkit struct {
 
 	mu       sync.Mutex
 	provider *awsauth.Provider // the AWS access, once an action has needed it
+
+	startWatcher func(root string, m *watch.Matcher) (fileWatcher, error) // nil starts a [watch.Watcher]; tests replace it
 }
 
 // Options are the options for [New].
@@ -150,7 +153,12 @@ func New(opts Options) (*Toolkit, error) {
 
 // services returns what a source needs to produce an assembly for an action.
 func (t *Toolkit) services(action iohost.Action) services {
-	io := iohelper.New(t.host, action)
+	return t.servicesOn(t.host, action)
+}
+
+// servicesOn returns the services of [Toolkit.services], whose messages and requests go to host.
+func (t *Toolkit) servicesOn(host iohost.Host, action iohost.Action) services {
+	io := iohelper.New(host, action)
 	aws := func(ctx context.Context) (*awsauth.Provider, error) {
 		return t.awsProvider(ctx, io)
 	}

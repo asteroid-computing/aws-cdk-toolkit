@@ -245,26 +245,26 @@ var AssetsE5279 = Code[PublishAssetEvent]{ID: "CDK_ASSETS_E5279", Level: LevelEr
 // ToolkitI5310 is CDK_TOOLKIT_I5310: The computed settings used for file watching
 //
 // It is sent at debug level.
-// Its payload is upstream's WatchSettings, which is not ported yet, so Data is untyped.
-var ToolkitI5310 = Code[any]{ID: "CDK_TOOLKIT_I5310", Level: LevelDebug, Description: "The computed settings used for file watching"}
+// Its payload is [WatchSettings].
+var ToolkitI5310 = Code[WatchSettings]{ID: "CDK_TOOLKIT_I5310", Level: LevelDebug, Description: "The computed settings used for file watching"}
 
 // ToolkitI5311 is CDK_TOOLKIT_I5311: File watching started
 //
 // It is sent at info level.
-// Its payload is upstream's FileWatchEvent, which is not ported yet, so Data is untyped.
-var ToolkitI5311 = Code[any]{ID: "CDK_TOOLKIT_I5311", Level: LevelInfo, Description: "File watching started"}
+// Its payload is [FileWatchEvent].
+var ToolkitI5311 = Code[FileWatchEvent]{ID: "CDK_TOOLKIT_I5311", Level: LevelInfo, Description: "File watching started"}
 
 // ToolkitI5312 is CDK_TOOLKIT_I5312: File event detected, starting deployment
 //
 // It is sent at info level.
-// Its payload is upstream's FileWatchEvent, which is not ported yet, so Data is untyped.
-var ToolkitI5312 = Code[any]{ID: "CDK_TOOLKIT_I5312", Level: LevelInfo, Description: "File event detected, starting deployment"}
+// Its payload is [FileWatchEvent].
+var ToolkitI5312 = Code[FileWatchEvent]{ID: "CDK_TOOLKIT_I5312", Level: LevelInfo, Description: "File event detected, starting deployment"}
 
 // ToolkitI5313 is CDK_TOOLKIT_I5313: File event detected during active deployment, changes are queued
 //
 // It is sent at info level.
-// Its payload is upstream's FileWatchEvent, which is not ported yet, so Data is untyped.
-var ToolkitI5313 = Code[any]{ID: "CDK_TOOLKIT_I5313", Level: LevelInfo, Description: "File event detected during active deployment, changes are queued"}
+// Its payload is [FileWatchEvent].
+var ToolkitI5313 = Code[FileWatchEvent]{ID: "CDK_TOOLKIT_I5313", Level: LevelInfo, Description: "File event detected during active deployment, changes are queued"}
 
 // ToolkitI5314 is CDK_TOOLKIT_I5314: Initial watch deployment started
 //

@@ -1,0 +1,304 @@
+// Copyright 2026 Asteroid Computing
+// SPDX-License-Identifier: Apache-2.0
+//
+// Portions derived from the AWS CDK (github.com/aws/aws-cdk-cli), Copyright Amazon.com, Inc. or its affiliates, licensed under the Apache License 2.0, and modified; see NOTICE.
+
+package toolkit
+
+import (
+	"context"
+	"encoding/json/v2"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+
+	"github.com/aws/smithy-go"
+
+	"github.com/asteroid-computing/aws-cdk-toolkit/cdkerr"
+	"github.com/asteroid-computing/aws-cdk-toolkit/internal/iohelper"
+	"github.com/asteroid-computing/aws-cdk-toolkit/internal/watch"
+	"github.com/asteroid-computing/aws-cdk-toolkit/iohost"
+)
+
+// WatchFileOptions say which files a watch action observes: upstream's WatchFileOptions.
+// The zero value observes every file under the process's working directory but the default excludes.
+type WatchFileOptions struct {
+	// Include are glob patterns of the files to observe, relative to WatchDir; empty means every file, "**".
+	Include []string
+
+	// Exclude are glob patterns of the files and directories to ignore, relative to WatchDir, in place of the default excludes; empty means the defaults.
+	// The defaults name files that are seldom an app's source in any language CDK supports, such as README.md, cdk*.json, package*.json, go.mod, go.sum and **/*test.go, and they may change from one release to the next, as upstream's do.
+	// Whatever Exclude says, the assembly's output directory, when it is under WatchDir, files and directories whose names start with ".", and node_modules directories are ignored.
+	Exclude []string
+
+	// NoDefaultExcludes ignores none of the default excludes when Exclude is empty, as upstream's empty exclude list does.
+	NoDefaultExcludes bool
+
+	// WatchDir is the directory observed; empty means the process's working directory.
+	WatchDir string
+}
+
+// WatchSynthOptions are the options for [Toolkit.WatchSynth].
+type WatchSynthOptions struct {
+	WatchFileOptions
+	SynthOptions
+}
+
+// watchExcludeDefaults are the files a watch ignores unless WatchFileOptions.Exclude says otherwise: upstream's WATCH_EXCLUDE_DEFAULTS.
+var watchExcludeDefaults = []string{
+	// CDK
+	"README.md",
+	"cdk*.json",
+	// JavaScript
+	"package*.json",
+	"yarn.lock",
+	"pnpm-lock.yaml",
+	"bun.lockb",
+	"bun.lock",
+	"deno.lock",
+	// TypeScript
+	"tsconfig*.json",
+	"**/*.d.ts",
+	"test",
+	// Python
+	"requirements*.txt",
+	"source.bat",
+	"**/__init__.py",
+	"**/__pycache__",
+	"tests",
+	// C# and F#
+	"**/*.sln",
+	"**/*.csproj",
+	"**/*.fsproj",
+	// Go
+	"go.mod",
+	"go.sum",
+	"**/*test.go",
+}
+
+// WatchSynth produces the cloud assembly from src and reports it as [Toolkit.Synth] does, then does so again each time a file under the watch directory changes, until ctx is done: upstream's watchSynth.
+// It never deploys.
+//
+// How it watches is the toolkit's Watch section; each synthesis's messages carry the synth action, and the loop's carry the watch action.
+//
+// It returns once ctx is done, after the synthesis in progress returns, with an error that satisfies errors.Is(err, ctx.Err()).
+// Before it watches, it fails with the errors of src, and with a [cdkerr.Error] of Kind [cdkerr.KindToolkit] when a pattern uses an extglob, or the watch directory can't be watched.
+// A host's error ends it with that error.
+func (t *Toolkit) WatchSynth(ctx context.Context, src Source, opts WatchSynthOptions) error {
+	return t.watch(ctx, src, opts.WatchFileOptions, watchAction{
+		command:  "cdk synth",
+		activity: "synthesis",
+		run: func(ctx context.Context, initial *Assembly) (err error) {
+			sv := t.servicesOn(markingHost{t.host}, iohost.ActionSynth)
+			a := initial
+			if a == nil {
+				if a, err = synthAndMeasure(ctx, sv, src, opts.Stacks); err != nil {
+					return err
+				}
+				defer func() {
+					err = errors.Join(err, a.Close())
+				}()
+			}
+			return t.reportSynth(ctx, sv.io, a, opts.SynthOptions)
+		},
+	})
+}
+
+// fileWatcher is what the watch loop reads its events from: a [*watch.Watcher], or a test's fake.
+type fileWatcher interface {
+	Initial() []watch.Event
+	Events() <-chan watch.Event
+	Close() error
+}
+
+// watchAction is what a watch action runs on each change: upstream's _watch props.
+type watchAction struct {
+	command  string // the CLI command named in the loop's messages, such as "cdk synth"
+	activity string // what a run is called in the loop's messages, such as "synthesis"
+
+	// run runs the action once, with the assembly produced when the watch started for the first run, which the loop closes after it, and nil for each later run, which produces its own.
+	// Its messages go through a [markingHost], so that the loop can tell its host's errors from the action's.
+	run func(ctx context.Context, initial *Assembly) error
+}
+
+// watch observes the files opts names and runs a's action on each change, one run at a time, until ctx is done: upstream's _watch.
+func (t *Toolkit) watch(ctx context.Context, src Source, opts WatchFileOptions, a watchAction) (err error) {
+	for _, patterns := range [][]string{opts.Include, opts.Exclude} {
+		if err := watch.ValidatePatterns(patterns); err != nil {
+			return err
+		}
+	}
+	sv := t.services(iohost.ActionWatch)
+	io := sv.io
+	root := opts.WatchDir
+	if root == "" {
+		if root, err = os.Getwd(); err != nil {
+			return &cdkerr.Error{Kind: cdkerr.KindToolkit, Msg: "finding the working directory to watch", Err: err}
+		}
+	}
+	absRoot, err := filepath.Abs(root)
+	if err != nil {
+		return &cdkerr.Error{Kind: cdkerr.KindToolkit, Msg: "resolving the watch directory " + root, Err: err}
+	}
+
+	// The assembly produced now gives the output directory to ignore, and is the first run's, since no file has changed yet.
+	initial, err := src.produce(ctx, sv)
+	if err != nil {
+		return err
+	}
+	defer func() {
+		if initial != nil {
+			err = errors.Join(err, initial.Close())
+		}
+	}()
+
+	includes := slices.Clone(opts.Include)
+	if len(includes) == 0 {
+		includes = []string{"**"}
+	}
+	excludes := slices.Clone(opts.Exclude)
+	if len(excludes) == 0 && !opts.NoDefaultExcludes {
+		excludes = slices.Clone(watchExcludeDefaults)
+	}
+	if outdir, err := filepath.Abs(initial.Dir); err == nil {
+		// As upstream's check, which keeps an output directory that is the watch directory's parent, as "../**", a pattern that matches nothing.
+		if rel, err := filepath.Rel(absRoot, outdir); err == nil && rel != "." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) && !filepath.IsAbs(rel) {
+			excludes = append(excludes, filepath.ToSlash(rel)+"/**")
+		}
+	}
+	excludes = append(excludes, ".*", "**/.*", "**/.*/**", "**/node_modules/**")
+	includesJSON, _ := json.Marshal(includes)
+	excludesJSON, _ := json.Marshal(excludes)
+	settings := fmt.Sprintf("root directory used for 'watch' is: %s\n'include' patterns for 'watch': %s\n'exclude' patterns for 'watch': %s", root, includesJSON, excludesJSON)
+	if err := io.Notify(ctx, iohost.ToolkitI5310.Msg(settings, iohost.WatchSettings{WatchDir: root, Includes: includes, Excludes: excludes})); err != nil {
+		return err
+	}
+
+	m, err := watch.NewMatcher(includes, excludes)
+	if err != nil {
+		return err
+	}
+	start := t.startWatcher
+	if start == nil {
+		start = func(root string, m *watch.Matcher) (fileWatcher, error) {
+			return watch.Start(root, m)
+		}
+	}
+	w, err := start(absRoot, m)
+	if err != nil {
+		return err
+	}
+	defer func() {
+		err = errors.Join(err, w.Close())
+	}()
+	for _, e := range w.Initial() {
+		kind := "the file"
+		if e.Op == watch.AddDir {
+			kind = "directory"
+		}
+		if err := io.Notify(ctx, iohost.ToolkitI5311.Msg(fmt.Sprintf("'watch' is observing %s '%s' for changes", kind, e.Path), fileWatchEvent(e))); err != nil {
+			return err
+		}
+	}
+	if err := io.Debugf(ctx, "'watch' received the 'ready' event. From now on, all file changes will trigger a %s", a.activity); err != nil {
+		return err
+	}
+	if err := io.Notify(ctx, iohost.ToolkitI5314.Msg(fmt.Sprintf("Triggering initial '%s'", a.command), nil)); err != nil {
+		return err
+	}
+
+	// Runs are made one at a time, each in a goroutine of its own so that changes are reported while it runs; the loop stops the run in progress, and waits for it, before it returns.
+	runCtx, cancel := context.WithCancel(ctx)
+	done := make(chan error, 1)
+	running, queued := false, false
+	run := func(assembly *Assembly) {
+		running = true
+		go func() {
+			err := a.run(runCtx, assembly)
+			if assembly != nil {
+				err = errors.Join(err, assembly.Close())
+			}
+			done <- err
+		}()
+	}
+	defer func() {
+		cancel()
+		if running {
+			<-done
+		}
+	}()
+	first := initial
+	initial = nil
+	run(first)
+	for {
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case e := <-w.Events():
+			if !running {
+				if err := io.Notify(ctx, iohost.ToolkitI5312.Msg(fmt.Sprintf("Detected change to '%s' (type: %s). Triggering '%s'", e.Path, e.Op, a.command), fileWatchEvent(e))); err != nil {
+					return err
+				}
+				run(nil)
+				continue
+			}
+			queued = true
+			if err := io.Notify(ctx, iohost.ToolkitI5313.Msg(fmt.Sprintf("Detected change to '%s' (type: %s) while '%s' is still running. Will queue for another %s after this one finishes", e.Path, e.Op, a.command, a.activity), fileWatchEvent(e))); err != nil {
+				return err
+			}
+		case runErr := <-done:
+			running = false
+			if err := reportWatchRun(ctx, io, runErr); err != nil {
+				return err
+			}
+			if queued {
+				queued = false
+				if err := io.Notify(ctx, iohost.ToolkitI5315.Msg(fmt.Sprintf("Detected file changes during %s. Invoking '%s' again", a.activity, a.command), nil)); err != nil {
+					return err
+				}
+				run(nil)
+			}
+		}
+	}
+}
+
+// reportWatchRun sends the error of a run that failed as an error message, as upstream's invokeSafe does, so that the watch goes on.
+// It returns the error that ends the watch instead: ctx's, once ctx is done, whatever the run returned, and a host's, from the run or from sending the message.
+func reportWatchRun(ctx context.Context, io *iohelper.Helper, err error) error {
+	if err == nil {
+		return nil
+	}
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	if hf, ok := errors.AsType[hostFailure](err); ok {
+		return hf.err
+	}
+	return io.Errorf(ctx, "%s", formatErrorMessage(err))
+}
+
+// formatErrorMessage returns err's message as upstream's formatErrorMessage does: a toolkit error's message followed, on the next line, by its cause's, and an AWS error's message without its code.
+// Errors joined, as a deployment's stacks' are, are each formatted, one after another.
+func formatErrorMessage(err error) string {
+	if joined, ok := err.(interface{ Unwrap() []error }); ok {
+		msgs := make([]string, 0, len(joined.Unwrap()))
+		for _, e := range joined.Unwrap() {
+			msgs = append(msgs, formatErrorMessage(e))
+		}
+		return strings.Join(msgs, "\n")
+	}
+	if e, ok := err.(*cdkerr.Error); ok && e.Err != nil && e.Msg != "" {
+		return e.Msg + "\n" + formatErrorMessage(e.Err)
+	}
+	if e, ok := errors.AsType[smithy.APIError](err); ok && e.ErrorMessage() != "" {
+		return e.ErrorMessage()
+	}
+	return err.Error()
+}
+
+func fileWatchEvent(e watch.Event) iohost.FileWatchEvent {
+	return iohost.FileWatchEvent{Event: string(e.Op), Path: e.Path}
+}

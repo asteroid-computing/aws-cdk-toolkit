@@ -1,0 +1,9 @@
+{
+  "name": "watch-matcher-oracle",
+  "private": true,
+  "description": "picomatch at the version toolkit-lib 1.46.2 installs, for oracle.mjs.",
+  "license": "Apache-2.0",
+  "dependencies": {
+    "picomatch": "4.0.7"
+  }
+}
