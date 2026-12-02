@@ -444,6 +444,11 @@ func (h *recordingHost) Request(ctx context.Context, req iohost.Request) (any, e
 
 // appToolkit returns a toolkit whose host records what it is sent, and writes every message to standard error.
 func appToolkit(profile, region string, verbose bool) (*toolkit.Toolkit, *recordingHost, error) {
+	return appToolkitOn(profile, region, verbose, func(r *recordingHost) iohost.Host { return r })
+}
+
+// appToolkitOn returns appToolkit's toolkit, its host the one wrap makes of the recording host.
+func appToolkitOn(profile, region string, verbose bool, wrap func(*recordingHost) iohost.Host) (*toolkit.Toolkit, *recordingHost, error) {
 	c := console.Default()
 	// The actions' results, such as CDK_TOOLKIT_I5900, would otherwise go to standard output ahead of the JSON the caller parses.
 	c.Stdout = os.Stderr
@@ -451,7 +456,7 @@ func appToolkit(profile, region string, verbose bool) (*toolkit.Toolkit, *record
 		c.Level = iohost.LevelDebug
 	}
 	host := &recordingHost{Host: c, noOp: map[string]bool{}}
-	tk, err := toolkit.New(toolkit.Options{Host: host, AWS: toolkit.AWSOptions{Profile: profile, Region: region}})
+	tk, err := toolkit.New(toolkit.Options{Host: wrap(host), AWS: toolkit.AWSOptions{Profile: profile, Region: region}})
 	return tk, host, err
 }
 
@@ -828,7 +833,8 @@ func status(ctx context.Context, cfn *cloudformation.Client, s *cfnstack.Stack) 
 	return printJSON(out, nil)
 }
 
-// watchHost records what recordingHost does, the error messages, and each stack's CDK_TOOLKIT_I5900 result in order, and counts the deployments finished: each stack's CDK_TOOLKIT_I5001, and each error message, which a deployment that fails before its stack's span sends alone.
+// watchHost records what recordingHost does, the error messages, and each stack's CDK_TOOLKIT_I5900 result in order, and signals each deployment finished: each stack's CDK_TOOLKIT_I5001, and each error message, which a deployment that fails before its stack's span sends alone.
+// A stack that fails sends both, so it counts twice, and watch-app stops early; the errors it prints say why.
 type watchHost struct {
 	*recordingHost
 
@@ -861,19 +867,22 @@ func (h *watchHost) Notify(ctx context.Context, msg iohost.Message) error {
 	h.mu.Unlock()
 	err := h.recordingHost.Notify(ctx, msg)
 	if finished {
-		h.finished <- struct{}{}
+		// Only the first two matter; one nobody waits for is dropped, so that it can't hold the watch.
+		select {
+		case h.finished <- struct{}{}:
+		default:
+		}
 	}
 	return err
 }
 
 // watchApp watches dir with Toolkit.WatchDeploy, makes one change to the app once the first deployment has finished, and stops once the deployment it starts has finished.
 func watchApp(ctx context.Context, dir, next, profile, region string, each time.Duration, verbose bool) error {
-	_, rec, err := appToolkit(profile, region, verbose)
-	if err != nil {
-		return err
-	}
-	host := &watchHost{recordingHost: rec, finished: make(chan struct{}, 16)}
-	tk, err := toolkit.New(toolkit.Options{Host: host, AWS: toolkit.AWSOptions{Profile: profile, Region: region}})
+	var host *watchHost
+	tk, rec, err := appToolkitOn(profile, region, verbose, func(r *recordingHost) iohost.Host {
+		host = &watchHost{recordingHost: r, finished: make(chan struct{}, 16)}
+		return host
+	})
 	if err != nil {
 		return err
 	}
