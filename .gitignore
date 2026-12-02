@@ -5,3 +5,4 @@
 /.claude/worktrees/
 .claude/settings.local.json
 # cdk.out is deliberately NOT ignored: the fixture corpus under internal/fixtures/testdata is made of cdk.out directories.
+/internal/watch/testdata/picomatch/node_modules/

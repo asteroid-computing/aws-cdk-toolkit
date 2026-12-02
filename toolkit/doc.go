@@ -85,6 +85,10 @@
 //   - [Toolkit.PublishAssets] publishes the stacks' assets without deploying the stacks.
 //   - [Toolkit.Orphan] detaches resources from their stack without deleting them.
 //
+// To work on an app as it changes:
+//
+//   - [Toolkit.WatchSynth] synthesizes it again each time one of its files changes.
+//
 // The actions that deploy, publish or read from an environment use the roles of its bootstrap stack, as the CDK CLI does, and fail with an error of [cdkerr.KindBootstrap] when it isn't bootstrapped; Drift, for one, uses the base credentials and assumes no role.
 // Each action's section below describes what it does and where it departs from upstream.
 //
@@ -422,4 +426,28 @@
 // So after a hotswap is reverted in the app, a deployment whose change set is empty keeps the cache, since the resources are still as the hotswap left them, and the next deployment isn't skipped either, until one deploys through CloudFormation with --revert-drift or changes the stack.
 //
 // Cancelling the context stops the waits, and the deployment, with no cache written and no fallback started; an update already sent goes on.
+//
+// # Watch
+//
+// [Toolkit.WatchSynth] synthesizes an app again each time one of its files changes, until its context is done, as cdk watch does with deployments.
+// It produces the assembly once, which gives the output directory to ignore and is the first run's, then observes the watch directory: each file and directory found is CDK_TOOLKIT_I5311, CDK_TOOLKIT_I5314 starts the first run, and each change after that is CDK_TOOLKIT_I5312 and a run.
+// A change while a run is in progress is CDK_TOOLKIT_I5313, and however many arrive, one more run follows the one in progress, after CDK_TOOLKIT_I5315; each run after the first produces the assembly again from the source.
+// A run that fails is sent as an error message of the watch action, with no code, and the watch goes on, so that an app broken mid-edit is synthesized again on the next save.
+// CDK_TOOLKIT_I5310 gives the settings: the directory, the include patterns, and the exclude patterns, the options' or the defaults, followed by those always ignored.
+//
+// The patterns are picomatch's globs with its dot option, as upstream's are, matched against paths relative to the watch directory, braces expanded; a pattern without "*", "?" or "[" names a directory and everything under it.
+// The watch directory is observed through the operating system's notifications, each directory the patterns keep watched on its own, and directories added and removed followed; on macOS every file and directory watched takes a file descriptor, so a large tree wants its excludes.
+// Changes are reported as chokidar reports them to upstream: a file written changes once per 50 milliseconds at most, and a file removed and written again within 100 milliseconds, as an editor's atomic save does, is one change.
+//
+// It departs from upstream in seven places:
+//
+//   - the action blocks until its context is done, and returns its error, where upstream returns a watcher at once, to be disposed; cancelling the context also stops the run in progress, as it stops any action, where upstream's dispose waits for the run to finish;
+//   - a pattern with an extglob, such as "!(test)/**", is refused with a [cdkerr.Error] of Kind [cdkerr.KindToolkit] naming the pattern, before anything is produced, where picomatch matches it;
+//   - an empty Exclude means the defaults, and NoDefaultExcludes means none, where upstream tells a missing list from an empty one; and the options' lists are copied, where upstream appends to the caller's own;
+//   - a host's error ends the watch with that error, as it ends any action, where upstream reports it as a failed run and goes on;
+//   - a change to a file's mode alone is no change, where chokidar reports one for a file not read since it was last written;
+//   - a file added to a directory already watched is reported 100 milliseconds later, if it is still there, so that an editor's temporary file, written and renamed over the file it saves, is never reported, where chokidar reports what it finds when it next reads the directory;
+//   - symbolic links are reported as files and not followed, where chokidar follows them.
+//
+// No goroutine the watch starts outlives it, as the toolkit's Cancellation section says.
 package toolkit

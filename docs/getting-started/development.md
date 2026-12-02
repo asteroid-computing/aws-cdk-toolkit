@@ -89,6 +89,18 @@ When the fixtures change, regenerate it too:
 node internal/refactor/testdata/digest/digest.mjs
 ```
 
+A test checks that the watch actions' glob matcher agrees with upstream's on picomatch 4.0.7, against `internal/watch/testdata/picomatch/matcher.golden.json`, which `oracle.mjs` beside it writes with upstream's own matcher code.
+picomatch is pinned in the `package.json` and `package-lock.json` beside it, and installed there, outside the repository's history, before the oracle runs.
+When the cases change, or toolkit-lib moves to another picomatch, regenerate it from the repository root:
+
+```bash
+npm ci --prefix internal/watch/testdata/picomatch
+```
+
+```bash
+node internal/watch/testdata/picomatch/oracle.mjs
+```
+
 ## Upstream releases
 
 `./walle upstream report` compares each toolkit-lib release since the [upstream baseline](upstream-baseline.md) with the release before it, the first with the pinned commit, and prints the issue it would open for each:
