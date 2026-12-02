@@ -47,13 +47,20 @@ Pull requests are squash-merged, so each lands as one commit whose subject is th
 v0.1.0 waits for the open MVP stacks to merge, for L.6's licence files (#104), and for `main` to be green (L.5-D6).
 Until then the release pull request stays open and unmerged.
 
-## Planned checks on the release pull request
+## Checks on the release pull request
 
-Two checks the owner approved on #91 are not built yet:
+The Release checks job in [`pull-request.yaml`](../../.github/workflows/pull-request.yaml) runs only on the release pull request, whose head branch is `release-please--branches--main`, beside the checks every pull request runs.
+Both checks are `./walle` commands, so they run on a laptop too.
 
-- **API compatibility (L.5-D4).** After v0.1.0 exists to compare against, a job on the release pull request (head branch `release-please--branches--main`) runs `gorelease` with the previous tag as the base and the proposed version, and fails when the version bump is too small for the API change.
-  Fetching the base of this private module needs `GOPRIVATE` and a token, which the job's first run will settle.
-- **The pre-release checklist (L.5-D5).** Once L.6's licence files (#104) and K.6's README and package docs (#85) land, the checklist becomes a job on the release pull request: `LICENSE` and `NOTICE` in place, `NOTICE` naming `upstream.Commit`, no `replace` in `go.mod`, and no doc still saying the API isn't usable.
+- **The pre-release checklist,** `./walle release check`, fails when:
+  - `LICENSE` or `NOTICE` is missing or empty at the repository root;
+  - `NOTICE` doesn't name `upstream.Commit`, the upstream commit pinned in [`cmd/walle/internal/upstream`](../../cmd/walle/internal/upstream/upstream.go);
+  - the library's `go.mod` has a `replace` directive, which a consumer's build ignores;
+  - `README.md` or a package comment still says "is being built", "are being built", "no usable API" or "not yet usable".
+- **API compatibility,** `./walle release gorelease`, runs [`gorelease`](https://pkg.go.dev/golang.org/x/exp/cmd/gorelease) with the version the release pull request proposes, read from `.release-please-manifest.json`, and the latest earlier `vX.Y.Z` tag as the base.
+  It fails when the version is too small for the API change, and says what version it would accept.
+  It fetches the base version from the Go module proxy, so it needs the network, and it needs every tag fetched, which the job does with a full checkout.
+  It does nothing when there is no earlier tag, as before v0.1.0, or when the manifest's version is already tagged, as on `main`, and it fails in a shallow clone, which may lack the tags.
 
 ## Mistakes
 

@@ -1,0 +1,24 @@
+{
+  "version": "55.0.0",
+  "artifacts": {
+    "Network": {
+      "type": "aws:cloudformation:stack",
+      "environment": "aws://123456789012/us-east-1",
+      "properties": {
+        "templateFile": "Network.template.json"
+      },
+      "displayName": "Network"
+    },
+    "Service": {
+      "type": "aws:cloudformation:stack",
+      "environment": "aws://123456789012/us-east-1",
+      "properties": {
+        "templateFile": "Service.template.json"
+      },
+      "dependencies": [
+        "Network"
+      ],
+      "displayName": "Service"
+    }
+  }
+}
