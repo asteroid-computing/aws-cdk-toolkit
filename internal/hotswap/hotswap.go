@@ -21,8 +21,7 @@
 //
 // Nested stacks' results come first, then the detectors', each in the template's order.
 // The detectors are the extension point for each service: a detector returns the operations that hotswap a change and the changes it rejects, and an operation's apply gets the configuration to make its clients from.
-// There are Lambda's, for functions, versions and aliases; S3 bucket deployments', with AWS::IAM::Policy's, which ignores a change to a policy used only by bucket deployments; Cloud Control's, for the types upstream hotswaps through it; and AWS::CDK::Metadata's, which ignores every change.
-// ECS task definitions, AppSync resolvers, functions, schemas and API keys, and CodeBuild projects have no detector yet, so a change to one can't be hotswapped.
+// There are Lambda's, for functions, versions and aliases; AppSync's, for resolvers, functions, schemas and API keys; ECS's, for task definitions and the services that use them; CodeBuild's, for projects; S3 bucket deployments', with AWS::IAM::Policy's, which ignores a change to a policy used only by bucket deployments; Cloud Control's, for the types upstream hotswaps through it; and AWS::CDK::Metadata's, which ignores every change.
 //
 // # Applying
 //
@@ -57,6 +56,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	awsmiddleware "github.com/aws/aws-sdk-go-v2/aws/middleware"
@@ -108,6 +108,21 @@ type Options struct {
 
 	// Mode is whether changes that can't be hotswapped are skipped, or make the deployment go through CloudFormation instead.
 	Mode iohost.HotswapMode
+
+	// ECS is how an ECS service whose task definition is hotswapped is redeployed.
+	ECS ECSProperties
+}
+
+// ECSProperties are how an ECS service whose task definition is hotswapped is redeployed: upstream's EcsHotswapProperties.
+type ECSProperties struct {
+	// MinimumHealthyPercent is the service's minimum healthy percent during the deployment.
+	MinimumHealthyPercent int
+
+	// MaximumHealthyPercent is the service's maximum percent during the deployment; zero leaves the service's own.
+	MaximumHealthyPercent int
+
+	// StabilizationTimeout is how long the service is waited for to become stable; zero means 600 s.
+	StabilizationTimeout time.Duration
 }
 
 // Try attempts a hotswap deployment of opts.Stack: upstream's tryHotswapDeployment.
@@ -177,6 +192,7 @@ func hotswapDeployment(ctx context.Context, io *iohelper.Helper, opts Options) (
 		cfn:        cfn,
 		cc:         cloudcontrol.NewFromConfig(cfg),
 		nested:     nested,
+		ecs:        opts.ECS,
 	})
 	ops, rejected, err := classify(ctx, cfndiff.FullDiff(deployedRoot, opts.Template, cfndiff.Options{}), ev, nested)
 	if err != nil {
@@ -264,11 +280,17 @@ type rejection struct {
 // An [*EvaluationError] it returns escapes the deployment.
 type detector func(ctx context.Context, logicalID string, c *resourceChange, ev *evaluator) ([]operation, []rejection, error)
 
-// detectors are the detectors by resource type: upstream's RESOURCE_DETECTORS, without ECS's, AppSync's and CodeBuild's.
+// detectors are the detectors by resource type: upstream's RESOURCE_DETECTORS.
 var detectors = map[string]detector{
 	lambdaFunction:     lambdaDetector,
 	lambdaVersion:      lambdaDetector,
 	lambdaAlias:        lambdaDetector,
+	appSyncResolver:    appSyncDetector,
+	appSyncFunction:    appSyncDetector,
+	appSyncSchema:      appSyncDetector,
+	appSyncAPIKey:      appSyncDetector,
+	ecsTaskDefinition:  ecsDetector,
+	codeBuildProject:   codeBuildDetector,
 	bucketDeployment:   bucketDeploymentDetector,
 	"AWS::IAM::Policy": iamPolicyDetector,
 

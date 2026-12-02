@@ -24,19 +24,22 @@ import (
 // The tests of upstream's lambda-functions-hotswap-deployments.test.ts, lambda-functions-docker-hotswap-deployments.test.ts, lambda-functions-inline-hotswap-deployments.test.ts and lambda-versions-aliases-hotswap-deployments.test.ts, each in both modes.
 // Upstream mocks the SDK's FunctionUpdatedV2 waiter and checks the delays it is called with; here the wait reads awsfake's GetFunction, and the tests check that it does, and how long it waits.
 
-// lambdaDefaults answers Lambda's calls as upstream's mock client answers them: every update accepted, and GetFunction reporting the function's last update successful, so that each wait ends at its first read.
-func (e *env) lambdaDefaults() {
+// serviceDefaults answers the services' calls as upstream's mock clients answer them by default: every update accepted, GetFunction reporting the function's last update successful, and DescribeServices a stable service, so that each wait ends at its first read.
+func (e *env) serviceDefaults() {
 	ok := func(awsfake.Call) awsfake.Response { return awsfake.Response{Status: 200, Body: "{}"} }
-	for _, op := range []string{"UpdateFunctionCode", "UpdateFunctionConfiguration", "PublishVersion", "UpdateAlias", "Invoke"} {
+	for _, op := range []string{"UpdateFunctionCode", "UpdateFunctionConfiguration", "PublishVersion", "UpdateAlias", "Invoke", "RegisterTaskDefinition", "UpdateProject", "UpdateResolver", "UpdateFunction", "ListFunctions", "StartSchemaCreation", "GetSchemaCreationStatus", "UpdateApiKey"} {
 		e.f.Handle(op, ok)
 	}
-	e.f.Handle("GetFunction", func(awsfake.Call) awsfake.Response {
-		return awsfake.Response{Status: 200, Body: `{"Configuration": {"LastUpdateStatus": "Successful"}}`}
-	})
+	answer := func(body string) func(awsfake.Call) awsfake.Response {
+		return func(awsfake.Call) awsfake.Response { return awsfake.Response{Status: 200, Body: body} }
+	}
+	e.f.Handle("GetFunction", answer(`{"Configuration": {"LastUpdateStatus": "Successful"}}`))
+	e.f.Handle("UpdateService", answer(`{"service": {"clusterArn": "arn:aws:ecs:region:account:service/my-cluster", "serviceArn": "arn:aws:ecs:region:account:service/my-cluster/my-service"}}`))
+	e.f.Handle("DescribeServices", answer(`{"services": [{"deployments": [{"desiredCount": 1, "runningCount": 1}]}]}`))
 }
 
-// lambdaCalls returns the calls to the Lambda operation op, each as its body's members, with FunctionName, and an alias's Name, from its path.
-func (e *env) lambdaCalls(t *testing.T, op string) []map[string]any {
+// serviceCalls returns the calls to op, each as its JSON body's members, with the parameters of its path, such as a Lambda function's FunctionName.
+func (e *env) serviceCalls(t *testing.T, op string) []map[string]any {
 	t.Helper()
 	var out []map[string]any
 	for _, c := range e.f.CallsTo(op) {
@@ -46,23 +49,22 @@ func (e *env) lambdaCalls(t *testing.T, op string) []map[string]any {
 				t.Fatal(err)
 			}
 		}
-		m["FunctionName"] = c.Params.Get("FunctionName")
-		if name := c.Params.Get("Name"); name != "" {
-			m["Name"] = name
+		for k := range c.Params {
+			m[k] = c.Params.Get(k)
 		}
 		out = append(out, m)
 	}
 	return out
 }
 
-// wantLambdaCall checks that some call to op had every member of want, as JSON, among others: upstream's toHaveReceivedCommandWith.
-func (e *env) wantLambdaCall(t *testing.T, op, want string) {
+// wantCall checks that some call to op had every member of want, as JSON, among others: upstream's toHaveReceivedCommandWith.
+func (e *env) wantCall(t *testing.T, op, want string) {
 	t.Helper()
 	var w map[string]any
 	if err := json.Unmarshal([]byte(want), &w); err != nil {
 		t.Fatal(err)
 	}
-	calls := e.lambdaCalls(t, op)
+	calls := e.serviceCalls(t, op)
 	for _, c := range calls {
 		if hasMembers(c, w) {
 			return
@@ -71,8 +73,8 @@ func (e *env) wantLambdaCall(t *testing.T, op, want string) {
 	t.Errorf("%s calls = %v, want one with %s", op, calls, want)
 }
 
-// wantNoLambdaCall checks that op wasn't called.
-func (e *env) wantNoLambdaCall(t *testing.T, op string) {
+// wantNoCall checks that op wasn't called.
+func (e *env) wantNoCall(t *testing.T, op string) {
 	t.Helper()
 	if calls := e.f.CallsTo(op); len(calls) != 0 {
 		t.Errorf("%s calls = %d, want none", op, len(calls))
@@ -120,13 +122,13 @@ func TestLambdaFunctionsUpstream(t *testing.T) {
 	runModes(t, "returns undefined when a new Lambda function is added to the Stack", func(t *testing.T, e *env, mode iohost.HotswapMode) {
 		res, err := e.try(t, mode, artifact(t, stackName, `{"Resources": {"Func": {"Type": "AWS::Lambda::Function"}}}`, nil), nil)
 		wantSkipped(t, mode, res, err)
-		e.wantNoLambdaCall(t, "UpdateFunctionCode")
+		e.wantNoCall(t, "UpdateFunctionCode")
 	})
 	runModes(t, "calls the updateLambdaCode() API when it receives only a code difference in a Lambda function", func(t *testing.T, e *env, mode iohost.HotswapMode) {
 		e.deployed(stackName, function(`"Code": {"S3Bucket": "current-bucket", "S3Key": "current-key"}, "FunctionName": "my-function"`, "old-path", ""))
 		res, err := e.try(t, mode, artifact(t, stackName, function(`"Code": {"S3Bucket": "current-bucket", "S3Key": "new-key"}, "FunctionName": "my-function"`, "new-path", ""), nil), nil)
 		wantResult(t, res, err, false, false)
-		e.wantLambdaCall(t, "UpdateFunctionCode", `{"FunctionName": "my-function", "S3Bucket": "current-bucket", "S3Key": "new-key"}`)
+		e.wantCall(t, "UpdateFunctionCode", `{"FunctionName": "my-function", "S3Bucket": "current-bucket", "S3Key": "new-key"}`)
 	})
 	runModes(t, "correctly evaluates the function's name when it references a different resource from the template", func(t *testing.T, e *env, mode iohost.HotswapMode) {
 		name := `"FunctionName": {"Fn::Join": ["-", ["lambda", {"Ref": "Bucket"}, "function"]]}`
@@ -135,7 +137,7 @@ func TestLambdaFunctionsUpstream(t *testing.T) {
 		e.resources(stackName, summary("Bucket", "AWS::S3::Bucket", "mybucket"))
 		res, err := e.try(t, mode, artifact(t, stackName, function(`"Code": {"S3Bucket": "current-bucket", "S3Key": "new-key"}, `+name, "old-path", bucket), nil), nil)
 		wantResult(t, res, err, false, false)
-		e.wantLambdaCall(t, "UpdateFunctionCode", `{"FunctionName": "lambda-mybucket-function", "S3Bucket": "current-bucket", "S3Key": "new-key"}`)
+		e.wantCall(t, "UpdateFunctionCode", `{"FunctionName": "lambda-mybucket-function", "S3Bucket": "current-bucket", "S3Key": "new-key"}`)
 	})
 	runModes(t, "correctly falls back to taking the function's name from the current stack if it can't evaluate it in the template", func(t *testing.T, e *env, mode iohost.HotswapMode) {
 		template := func(key, path string) string {
@@ -145,7 +147,7 @@ func TestLambdaFunctionsUpstream(t *testing.T) {
 		e.resources(stackName, summary("Func", "AWS::Lambda::Function", "my-function"))
 		res, err := e.try(t, mode, artifact(t, stackName, template("new-key", "new-path"), nil), map[string]string{"AssetBucketParam": "asset-bucket"})
 		wantResult(t, res, err, false, false)
-		e.wantLambdaCall(t, "UpdateFunctionCode", `{"FunctionName": "my-function", "S3Bucket": "asset-bucket", "S3Key": "new-key"}`)
+		e.wantCall(t, "UpdateFunctionCode", `{"FunctionName": "my-function", "S3Bucket": "asset-bucket", "S3Key": "new-key"}`)
 	})
 	runModes(t, "will not perform a hotswap deployment if it cannot find a Ref target (outside the function's name)", func(t *testing.T, e *env, mode iohost.HotswapMode) {
 		template := func(key, path string) string {
@@ -170,24 +172,24 @@ func TestLambdaFunctionsUpstream(t *testing.T) {
 		e.resources(stackName, summary("Func", "AWS::Lambda::Function", "mock-function-resource-id"))
 		res, err := e.try(t, mode, artifact(t, stackName, function(`"Code": {"S3Bucket": "current-bucket", "S3Key": "new-key"}`, "current-path", ""), nil), nil)
 		wantResult(t, res, err, false, false)
-		e.wantLambdaCall(t, "UpdateFunctionCode", `{"FunctionName": "mock-function-resource-id", "S3Bucket": "current-bucket", "S3Key": "new-key"}`)
+		e.wantCall(t, "UpdateFunctionCode", `{"FunctionName": "mock-function-resource-id", "S3Bucket": "current-bucket", "S3Key": "new-key"}`)
 	})
 	runModes(t, "does not call the updateLambdaCode() API when it receives a change that is not a code difference in a Lambda function", func(t *testing.T, e *env, mode iohost.HotswapMode) {
 		e.deployed(stackName, function(`"Code": {"S3Bucket": "current-bucket", "S3Key": "current-key"}, "PackageType": "Zip"`, "", ""))
 		res, err := e.try(t, mode, artifact(t, stackName, function(`"Code": {"S3Bucket": "current-bucket", "S3Key": "current-key"}, "PackageType": "Image"`, "", ""), nil), nil)
 		wantSkipped(t, mode, res, err)
-		e.wantNoLambdaCall(t, "UpdateFunctionCode")
+		e.wantNoCall(t, "UpdateFunctionCode")
 	})
 	runModes(t, "when it receives a non-hotswappable change that includes a code difference in a Lambda function, it does not call the updateLambdaCode() API in CLASSIC mode but does in HOTSWAP_ONLY mode", func(t *testing.T, e *env, mode iohost.HotswapMode) {
 		e.deployed(stackName, function(`"Code": {"S3Bucket": "current-bucket", "S3Key": "current-key"}, "FunctionName": "my-function", "PackageType": "Zip"`, "", ""))
 		res, err := e.try(t, mode, artifact(t, stackName, function(`"Code": {"S3Bucket": "current-bucket", "S3Key": "new-key"}, "FunctionName": "my-function", "PackageType": "Image"`, "", ""), nil), nil)
 		if mode == iohost.HotswapFallBack {
 			wantResult(t, res, err, true, false)
-			e.wantNoLambdaCall(t, "UpdateFunctionCode")
+			e.wantNoCall(t, "UpdateFunctionCode")
 			return
 		}
 		wantResult(t, res, err, false, false)
-		e.wantLambdaCall(t, "UpdateFunctionCode", `{"FunctionName": "my-function", "S3Bucket": "current-bucket", "S3Key": "new-key"}`)
+		e.wantCall(t, "UpdateFunctionCode", `{"FunctionName": "my-function", "S3Bucket": "current-bucket", "S3Key": "new-key"}`)
 	})
 	runModes(t, "does not call the updateLambdaCode() API when a resource with type that is not AWS::Lambda::Function but has the same properties is changed", func(t *testing.T, e *env, mode iohost.HotswapMode) {
 		notFunction := func(key string) string {
@@ -196,7 +198,7 @@ func TestLambdaFunctionsUpstream(t *testing.T) {
 		e.deployed(stackName, notFunction("current-key"))
 		res, err := e.try(t, mode, artifact(t, stackName, notFunction("new-key"), nil), nil)
 		wantSkipped(t, mode, res, err)
-		e.wantNoLambdaCall(t, "UpdateFunctionCode")
+		e.wantNoCall(t, "UpdateFunctionCode")
 	})
 	for _, c := range []struct{ name, updated string }{
 		{"calls waiter after function code is updated with delay 1", "{}"},
@@ -208,34 +210,34 @@ func TestLambdaFunctionsUpstream(t *testing.T) {
 			e.deployed(stackName, function(`"Code": {"S3Bucket": "current-bucket", "S3Key": "current-key"}, "FunctionName": "my-function"`, "old-path", ""))
 			res, err := e.try(t, mode, artifact(t, stackName, function(`"Code": {"S3Bucket": "current-bucket", "S3Key": "new-key"}, "FunctionName": "my-function"`, "new-path", ""), nil), nil)
 			wantResult(t, res, err, false, false)
-			e.wantLambdaCall(t, "UpdateFunctionCode", `{"FunctionName": "my-function"}`)
-			e.wantLambdaCall(t, "GetFunction", `{"FunctionName": "my-function"}`)
+			e.wantCall(t, "UpdateFunctionCode", `{"FunctionName": "my-function"}`)
+			e.wantCall(t, "GetFunction", `{"FunctionName": "my-function"}`)
 		})
 	}
 	runModes(t, "calls the updateLambdaConfiguration() API when it receives difference in Description field of a Lambda function", func(t *testing.T, e *env, mode iohost.HotswapMode) {
 		e.deployed(stackName, function(`"Code": {"S3Bucket": "s3-bucket", "S3Key": "s3-key"}, "FunctionName": "my-function", "Description": "Old Description"`, "asset-path", ""))
 		res, err := e.try(t, mode, artifact(t, stackName, function(`"Code": {"S3Bucket": "s3-bucket", "S3Key": "s3-key"}, "FunctionName": "my-function", "Description": "New Description"`, "asset-path", ""), nil), nil)
 		wantResult(t, res, err, false, false)
-		e.wantLambdaCall(t, "UpdateFunctionConfiguration", `{"FunctionName": "my-function", "Description": "New Description"}`)
+		e.wantCall(t, "UpdateFunctionConfiguration", `{"FunctionName": "my-function", "Description": "New Description"}`)
 	})
 	runModes(t, "calls the updateLambdaConfiguration() API when a Lambda function Description is changed to an empty string", func(t *testing.T, e *env, mode iohost.HotswapMode) {
 		e.deployed(stackName, function(`"Code": {"S3Bucket": "s3-bucket", "S3Key": "s3-key"}, "FunctionName": "my-function", "Description": "Old Description"`, "asset-path", ""))
 		res, err := e.try(t, mode, artifact(t, stackName, function(`"Code": {"S3Bucket": "s3-bucket", "S3Key": "s3-key"}, "FunctionName": "my-function", "Description": ""`, "asset-path", ""), nil), nil)
 		wantResult(t, res, err, false, false)
-		e.wantLambdaCall(t, "UpdateFunctionConfiguration", `{"FunctionName": "my-function", "Description": ""}`)
+		e.wantCall(t, "UpdateFunctionConfiguration", `{"FunctionName": "my-function", "Description": ""}`)
 	})
 	runModes(t, "calls the updateLambdaConfiguration() API when it receives difference in Environment field of a Lambda function", func(t *testing.T, e *env, mode iohost.HotswapMode) {
 		e.deployed(stackName, function(`"Code": {"S3Bucket": "s3-bucket", "S3Key": "s3-key"}, "FunctionName": "my-function", "Environment": {"Variables": {"Key1": "Value1", "Key2": "Value2"}}`, "asset-path", ""))
 		res, err := e.try(t, mode, artifact(t, stackName, function(`"Code": {"S3Bucket": "s3-bucket", "S3Key": "s3-key"}, "FunctionName": "my-function", "Environment": {"Variables": {"Key1": "Value1", "Key2": "Value2", "NewKey": "NewValue"}}`, "asset-path", ""), nil), nil)
 		wantResult(t, res, err, false, false)
-		e.wantLambdaCall(t, "UpdateFunctionConfiguration", `{"FunctionName": "my-function", "Environment": {"Variables": {"Key1": "Value1", "Key2": "Value2", "NewKey": "NewValue"}}}`)
+		e.wantCall(t, "UpdateFunctionConfiguration", `{"FunctionName": "my-function", "Environment": {"Variables": {"Key1": "Value1", "Key2": "Value2", "NewKey": "NewValue"}}}`)
 	})
 	runModes(t, "calls both updateLambdaCode() and updateLambdaConfiguration() API when it receives both code and configuration change", func(t *testing.T, e *env, mode iohost.HotswapMode) {
 		e.deployed(stackName, function(`"Code": {"S3Bucket": "current-bucket", "S3Key": "current-key"}, "FunctionName": "my-function", "Description": "Old Description"`, "asset-path", ""))
 		res, err := e.try(t, mode, artifact(t, stackName, function(`"Code": {"S3Bucket": "new-bucket", "S3Key": "new-key"}, "FunctionName": "my-function", "Description": "New Description"`, "asset-path", ""), nil), nil)
 		wantResult(t, res, err, false, false)
-		e.wantLambdaCall(t, "UpdateFunctionConfiguration", `{"FunctionName": "my-function", "Description": "New Description"}`)
-		e.wantLambdaCall(t, "UpdateFunctionCode", `{"FunctionName": "my-function", "S3Bucket": "new-bucket", "S3Key": "new-key"}`)
+		e.wantCall(t, "UpdateFunctionConfiguration", `{"FunctionName": "my-function", "Description": "New Description"}`)
+		e.wantCall(t, "UpdateFunctionCode", `{"FunctionName": "my-function", "S3Bucket": "new-bucket", "S3Key": "new-key"}`)
 	})
 	runModes(t, "Lambda hotswap works properly with changes of environment variables and description with tokens", func(t *testing.T, e *env, mode iohost.HotswapMode) {
 		bus := `"EventBus": {"Type": "AWS::Events::EventBus", "Properties": {"Name": "my-event-bus"}}`
@@ -246,13 +248,13 @@ func TestLambdaFunctionsUpstream(t *testing.T) {
 		e.resources(stackName, summary("EventBus", "AWS::Events::EventBus", "my-event-bus"))
 		res, err := e.try(t, mode, artifact(t, stackName, function(props("newValue"), "asset-path", bus), nil), nil)
 		wantResult(t, res, err, false, false)
-		e.wantLambdaCall(t, "UpdateFunctionConfiguration", `{"FunctionName": "my-function", "Environment": {"Variables": {"token": "arn:swa:events:here:123456789012:event-bus/my-event-bus", "literal": "newValue"}}, "Description": "newValuearn:swa:events:here:123456789012:event-bus/my-event-bus"}`)
+		e.wantCall(t, "UpdateFunctionConfiguration", `{"FunctionName": "my-function", "Environment": {"Variables": {"token": "arn:swa:events:here:123456789012:event-bus/my-event-bus", "literal": "newValue"}}, "Description": "newValuearn:swa:events:here:123456789012:event-bus/my-event-bus"}`)
 	})
 	runModes(t, "S3ObjectVersion is hotswappable", func(t *testing.T, e *env, mode iohost.HotswapMode) {
 		e.deployed(stackName, function(`"Code": {"S3Key": "current-key", "S3ObjectVersion": "current-obj"}, "FunctionName": "my-function"`, "", ""))
 		res, err := e.try(t, mode, artifact(t, stackName, function(`"Code": {"S3Key": "new-key", "S3ObjectVersion": "new-obj"}, "FunctionName": "my-function"`, "", ""), nil), nil)
 		wantResult(t, res, err, false, false)
-		e.wantLambdaCall(t, "UpdateFunctionCode", `{"FunctionName": "my-function", "S3Key": "new-key", "S3ObjectVersion": "new-obj"}`)
+		e.wantCall(t, "UpdateFunctionCode", `{"FunctionName": "my-function", "S3Key": "new-key", "S3ObjectVersion": "new-obj"}`)
 	})
 }
 
@@ -266,14 +268,14 @@ func TestLambdaFunctionsDockerUpstream(t *testing.T) {
 		e.deployed(stackName, old)
 		res, err := e.try(t, mode, artifact(t, stackName, updated, nil), nil)
 		wantResult(t, res, err, false, false)
-		e.wantLambdaCall(t, "UpdateFunctionCode", `{"FunctionName": "my-function", "ImageUri": "new-image"}`)
+		e.wantCall(t, "UpdateFunctionCode", `{"FunctionName": "my-function", "ImageUri": "new-image"}`)
 	})
 	runModes(t, "calls the waiter with a delay of 5", func(t *testing.T, e *env, mode iohost.HotswapMode) {
 		old, updated := image(e, t)
 		e.deployed(stackName, old)
 		res, err := e.try(t, mode, artifact(t, stackName, updated, nil), nil)
 		wantResult(t, res, err, false, false)
-		e.wantLambdaCall(t, "GetFunction", `{"FunctionName": "my-function"}`)
+		e.wantCall(t, "GetFunction", `{"FunctionName": "my-function"}`)
 	})
 	runModes(t, "throws error in case of timeout", func(t *testing.T, e *env, mode iohost.HotswapMode) {
 		old, updated := image(e, t)
@@ -303,7 +305,7 @@ func TestLambdaFunctionsInlineUpstream(t *testing.T) {
 			e.deployed(stackName, inline(c.old, c.runtime))
 			res, err := e.try(t, mode, artifact(t, stackName, inline(c.updated, c.runtime), nil), nil)
 			wantResult(t, res, err, false, false)
-			calls := e.lambdaCalls(t, "UpdateFunctionCode")
+			calls := e.serviceCalls(t, "UpdateFunctionCode")
 			if len(calls) != 1 || calls[0]["FunctionName"] != "my-function" {
 				t.Fatalf("UpdateFunctionCode calls = %v, want one of my-function", calls)
 			}
@@ -353,20 +355,20 @@ func TestLambdaVersionsAliasesUpstream(t *testing.T) {
 		e.deployed(stackName, `{"Resources": {`+fn("current-key")+`, `+version("Version")+`}}`)
 		res, err := e.try(t, mode, artifact(t, stackName, `{"Resources": {`+fn("new-key")+`, `+version("Version")+`}}`, nil), nil)
 		wantResult(t, res, err, false, false)
-		e.wantLambdaCall(t, "PublishVersion", `{"FunctionName": "my-function"}`)
+		e.wantCall(t, "PublishVersion", `{"FunctionName": "my-function"}`)
 	})
 	runModes(t, "hotswaps a Version if it points to a changed Function, even if it itself is replaced", func(t *testing.T, e *env, mode iohost.HotswapMode) {
 		e.deployed(stackName, `{"Resources": {`+fn("current-key")+`, `+version("Version1")+`}}`)
 		res, err := e.try(t, mode, artifact(t, stackName, `{"Resources": {`+fn("new-key")+`, `+version("Version2")+`}}`, nil), nil)
 		wantResult(t, res, err, false, false)
-		e.wantLambdaCall(t, "PublishVersion", `{"FunctionName": "my-function"}`)
+		e.wantCall(t, "PublishVersion", `{"FunctionName": "my-function"}`)
 	})
 	runModes(t, "hotswaps a Version and an Alias if the Function they point to changed", func(t *testing.T, e *env, mode iohost.HotswapMode) {
 		e.f.On("PublishVersion", `{"Version": "v2"}`)
 		e.deployed(stackName, `{"Resources": {`+fn("current-key")+`, `+version("Version1")+`, `+alias("Version1")+`}}`)
 		res, err := e.try(t, mode, artifact(t, stackName, `{"Resources": {`+fn("new-key")+`, `+version("Version2")+`, `+alias("Version2")+`}}`, nil), nil)
 		wantResult(t, res, err, false, false)
-		e.wantLambdaCall(t, "UpdateAlias", `{"FunctionName": "my-function", "FunctionVersion": "v2", "Name": "dev"}`)
+		e.wantCall(t, "UpdateAlias", `{"FunctionName": "my-function", "FunctionVersion": "v2", "Name": "dev"}`)
 	})
 }
 
@@ -424,7 +426,7 @@ func TestLambdaRules(t *testing.T) {
 		if !slices.Equal(ids, []string{"Func", "Version", "Alias"}) {
 			t.Errorf("resources = %v, want Func, Version, Alias", ids)
 		}
-		e.wantLambdaCall(t, "UpdateAlias", `{"FunctionName": "my-function", "Name": "live"}`)
+		e.wantCall(t, "UpdateAlias", `{"FunctionName": "my-function", "Name": "live"}`)
 	})
 	run(t, "the environment is decoded into Lambda's input, an unknown member dropped", func(t *testing.T, e *env) {
 		template := func(value string) string {
@@ -433,8 +435,8 @@ func TestLambdaRules(t *testing.T) {
 		e.deployed(stackName, template(`"old"`))
 		res, err := e.try(t, iohost.HotswapOnly, artifact(t, stackName, template(`"new"`), nil), nil)
 		wantResult(t, res, err, false, false)
-		e.wantLambdaCall(t, "UpdateFunctionConfiguration", `{"FunctionName": "my-function", "Environment": {"Variables": {"A": "new"}}}`)
-		if calls := e.lambdaCalls(t, "UpdateFunctionConfiguration"); len(calls) != 1 || strings.Contains(jsonOf(calls[0]["Environment"]), "Unknown") {
+		e.wantCall(t, "UpdateFunctionConfiguration", `{"FunctionName": "my-function", "Environment": {"Variables": {"A": "new"}}}`)
+		if calls := e.serviceCalls(t, "UpdateFunctionConfiguration"); len(calls) != 1 || strings.Contains(jsonOf(calls[0]["Environment"]), "Unknown") {
 			t.Errorf("UpdateFunctionConfiguration calls = %v, want one without the unknown member", calls)
 		}
 	})
@@ -445,7 +447,7 @@ func TestLambdaRules(t *testing.T) {
 		e.deployed(stackName, template(`"old"`))
 		_, err := e.try(t, iohost.HotswapOnly, artifact(t, stackName, template(`1`), nil), nil)
 		wantErrorContaining(t, err, "[lambda] the template's value doesn't fit the API's input")
-		e.wantNoLambdaCall(t, "UpdateFunctionConfiguration")
+		e.wantNoCall(t, "UpdateFunctionConfiguration")
 	})
 	run(t, "a change to an alias's other properties can't be hotswapped", func(t *testing.T, e *env) {
 		alias := func(desc string) string {

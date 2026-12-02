@@ -15,10 +15,12 @@ import (
 	"strings"
 	"testing"
 	"testing/synctest"
+	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/cloudformation/types"
 
+	"github.com/asteroid-computing/aws-cdk-toolkit/cdkerr"
 	"github.com/asteroid-computing/aws-cdk-toolkit/internal/awsfake"
 	"github.com/asteroid-computing/aws-cdk-toolkit/internal/deploy"
 	"github.com/asteroid-computing/aws-cdk-toolkit/internal/fixtures"
@@ -27,7 +29,7 @@ import (
 
 // The tests of upstream's actions/deploy-hotswap.test.ts, and of the hotswap tests of api/deployments/deploy-stack.test.ts and cloudformation-deployments.test.ts that M.1-D13 lists, against L.1's CloudFormation model and awsfake's Cloud Control, rather than mocks of Deployments and tryHotswapDeployment; then tests of M.1's decisions that the deploy action carries out.
 // Upstream's warning tests deploy the fixture two-empty-stacks, whose stacks are in an account the toolkit's credentials aren't for, which a hotswap can't use, as upstream's can't; these deploy two stacks written by hand instead.
-// Upstream's test of the ECS property overrides comes with the ECS hotswap (M.1-D4).
+// Upstream's test of the ECS property overrides, which checks that they reach deployStack, here checks that they reach ECS's UpdateService and its wait.
 
 const (
 	hotStack      = "Hot"
@@ -689,4 +691,79 @@ func TestDeployHotswapLambda(t *testing.T) {
 			t.Error("no message says the function was hotswapped")
 		}
 	})
+}
+
+func TestDeployHotswapECS(t *testing.T) {
+	// taskDef is the stack Hot's task definition with the image, and a service that refers to it.
+	taskDef := func(image string) map[string]any {
+		return map[string]any{
+			"TaskDef": map[string]any{"Type": "AWS::ECS::TaskDefinition", "Properties": map[string]any{"Family": "my-task-def", "ContainerDefinitions": []any{map[string]any{"Image": image}}}},
+			"Service": map[string]any{"Type": "AWS::ECS::Service", "Properties": map[string]any{"TaskDefinition": map[string]any{"Ref": "TaskDef"}}},
+		}
+	}
+	t.Run("hotswap property overrides", func(t *testing.T) {
+		e := newHotEnv(t)
+		dir := hotAssembly(t, taskDef("image2"), nil)
+		deployed, err := os.ReadFile(filepath.Join(dir, hotStack+".template.json"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		const serviceARN = "arn:aws:ecs:eu-west-3:11111:service/my-cluster/my-service"
+		e.m.CreateStackSync(awsfake.StackSetup{Name: hotStack, TemplateBody: strings.Replace(string(deployed), "image2", "image1", 1), PhysicalIDs: map[string]string{"Service": serviceARN}})
+		e.f.On("RegisterTaskDefinition", `{"taskDefinition": {"taskDefinitionArn": "arn:aws:ecs:eu-west-3:11111:task-definition/my-task-def:3"}}`)
+		e.f.On("UpdateService", `{"service": {"clusterArn": "arn:aws:ecs:eu-west-3:11111:cluster/my-cluster"}}`)
+		e.f.On("DescribeServices", `{"services": [{"deployments": [{}]}]}`)
+		if _, err := e.deploy(t, inDir(dir), DeployOptions{Method: &HotswapDeployment{ECS: ECSHotswapProperties{MaximumHealthyPercent: 100, MinimumHealthyPercent: 0}}}); err != nil {
+			t.Fatal(err)
+		}
+		calls := e.f.CallsTo("UpdateService")
+		if len(calls) != 1 {
+			t.Fatalf("UpdateService calls = %d, want 1", len(calls))
+		}
+		var in struct {
+			DeploymentConfiguration struct{ MinimumHealthyPercent, MaximumPercent *int }
+			ForceNewDeployment      bool
+		}
+		if err := json.Unmarshal([]byte(calls[0].Body), &in, json.MatchCaseInsensitiveNames(true)); err != nil {
+			t.Fatal(err)
+		}
+		if c := in.DeploymentConfiguration; c.MinimumHealthyPercent == nil || *c.MinimumHealthyPercent != 0 || c.MaximumPercent == nil || *c.MaximumPercent != 100 || !in.ForceNewDeployment {
+			t.Errorf("UpdateService = %s, want minimum 0, maximum 100 and a forced new deployment", calls[0].Body)
+		}
+		if !e.hasText("Deployment time:") {
+			t.Error("no message gives the deployment time")
+		}
+	})
+	for _, c := range []struct {
+		name string
+		ecs  ECSHotswapProperties
+		code string
+	}{
+		{"a negative minimum healthy percent is refused", ECSHotswapProperties{MinimumHealthyPercent: -1}, "InvalidEcsMinHealthyPercent"},
+		{"a negative maximum healthy percent is refused", ECSHotswapProperties{MaximumHealthyPercent: -1}, "InvalidEcsMaxHealthyPercent"},
+		{"a negative stabilization timeout is refused", ECSHotswapProperties{StabilizationTimeout: -time.Second}, "InvalidEcsStabilizationTimeout"},
+	} {
+		t.Run(c.name+", before the app is synthesized", func(t *testing.T) {
+			e := newHotEnv(t)
+			src := &producedSource{}
+			_, err := e.deploy(t, func(*testing.T) Source { return src }, DeployOptions{Method: &HotswapDeployment{ECS: c.ecs}})
+			if e, ok := errors.AsType[*cdkerr.Error](err); !ok || e.Code != c.code {
+				t.Errorf("Deploy() error = %v, want Code %s", err, c.code)
+			}
+			if src.produced {
+				t.Error("the app was synthesized")
+			}
+			if n := len(e.f.Calls()); n != 0 {
+				t.Errorf("%d calls, want none", n)
+			}
+		})
+	}
+}
+
+// producedSource records whether it was asked for its assembly, and has none.
+type producedSource struct{ produced bool }
+
+func (s *producedSource) produce(context.Context, services) (*Assembly, error) {
+	s.produced = true
+	return nil, errors.New("no assembly")
 }

@@ -71,6 +71,7 @@ type evaluator struct {
 	cfn        cloudFormationAPI
 	cc         cloudControlAPI
 	nested     map[string]cfnstack.NestedStack // the root stack's nested stacks, which every evaluator searches
+	ecs        ECSProperties                   // how the detector of ECS task definitions redeploys their services
 	root       *cfntemplate.Object             // the root stack's synthesized template, whose order nested is searched in
 	resources  *lazyResources
 	listings   *stackListings // shared with the evaluators of nested stacks
@@ -93,6 +94,7 @@ type evaluatorOptions struct {
 	cfn        cloudFormationAPI
 	cc         cloudControlAPI
 	nested     map[string]cfnstack.NestedStack
+	ecs        ECSProperties
 	root       *cfntemplate.Object // the root stack's synthesized template; nil means template
 	listings   *stackListings      // the stacks' listings already made; nil means none
 }
@@ -126,6 +128,7 @@ func newEvaluator(o evaluatorOptions) *evaluator {
 		cfn:        o.cfn,
 		cc:         o.cc,
 		nested:     o.nested,
+		ecs:        o.ecs,
 		resources:  o.listings.of(o.cfn, o.stackName),
 		listings:   o.listings,
 		exports:    &lazyExports{cfn: o.cfn},
@@ -156,6 +159,7 @@ func (e *evaluator) nestedEvaluator(ctx context.Context, stackName string, templ
 		cfn:        e.cfn,
 		cc:         e.cc,
 		nested:     e.nested,
+		ecs:        e.ecs,
 		root:       e.root,
 		listings:   e.listings,
 	}), nil
