@@ -13,5 +13,9 @@ paths:
   Because upstream's set settings under other names, which nothing reads, so they silently do nothing, the defect already fixed for `FromCdkApp` ([#24](https://github.com/asteroid-computing/aws-cdk-toolkit/issues/24), [#218](https://github.com/asteroid-computing/aws-cdk-toolkit/issues/218), [#283](https://github.com/asteroid-computing/aws-cdk-toolkit/pull/283)).
 - **The user's ~/.cdk.json is read only when the caller names it, as `UserFile`.**
   Because the library never reads process globals such as the home directory ([#218](https://github.com/asteroid-computing/aws-cdk-toolkit/issues/218), [#283](https://github.com/asteroid-computing/aws-cdk-toolkit/pull/283)).
+- **An empty `bundlingStacks`, in cdk.json or `SynthOverrides`, bundles no stack's assets, while an empty `AppSynthOptions.BundlingStacks` bundles every stack's.**
+  Because upstream sends cdk.json's empty list to the app as it is, and `AppSynthOptions` already documents empty as every stack, so `internal/synth` tells nil from empty ([#218](https://github.com/asteroid-computing/aws-cdk-toolkit/issues/218), [#283](https://github.com/asteroid-computing/aws-cdk-toolkit/pull/283)).
+- **A cdk.json setting of the wrong type, such as an `app` that is not a string or a null `bundlingStacks` pattern, fails with `CdkJsonInvalid` when the source produces.**
+  Because upstream passes such values on, to fail later or in the app with an error that doesn't name cdk.json ([#218](https://github.com/asteroid-computing/aws-cdk-toolkit/issues/218), [#283](https://github.com/asteroid-computing/aws-cdk-toolkit/pull/283)).
 - **`FromCdkAppDirectory` does not run cdk.json's `build` command.**
   Because upstream's doesn't, and a caller whose app needs building can build it first ([#218](https://github.com/asteroid-computing/aws-cdk-toolkit/issues/218), [#283](https://github.com/asteroid-computing/aws-cdk-toolkit/pull/283)).
