@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.2.0](https://github.com/asteroid-computing/aws-cdk-toolkit/compare/v0.1.0...v0.2.0) (2026-12-02)
+
+
+### Features
+
+* **toolkit:** hotswap ECS, AppSync and CodeBuild ([#274](https://github.com/asteroid-computing/aws-cdk-toolkit/issues/274)) ([11537b1](https://github.com/asteroid-computing/aws-cdk-toolkit/commit/11537b16598380170b5f4050705f0b30dc7af7b2))
+* **toolkit:** hotswap Lambda functions and bucket deployments ([#269](https://github.com/asteroid-computing/aws-cdk-toolkit/issues/269)) ([ba7cf8d](https://github.com/asteroid-computing/aws-cdk-toolkit/commit/ba7cf8d3ae963e97627b3032315c2a392f78b584))
+
+
+### Bug Fixes
+
+* move the upstream baseline to toolkit-lib 1.46.2 ([#267](https://github.com/asteroid-computing/aws-cdk-toolkit/issues/267)) ([1320c50](https://github.com/asteroid-computing/aws-cdk-toolkit/commit/1320c50d99901e53e8413b15e8e4a0bed333605f))
+
 ## 0.1.0 (2026-12-01)
 
 
