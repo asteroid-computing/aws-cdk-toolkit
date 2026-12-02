@@ -52,7 +52,7 @@ type SynthOptions struct {
 	DisableAssetStaging     bool
 	DisableValidation       bool
 
-	// BundlingStacks are patterns for the stacks whose assets are bundled; empty means every stack.
+	// BundlingStacks are patterns for the stacks whose assets are bundled; nil means every stack, and empty means none.
 	BundlingStacks []string
 }
 
@@ -74,7 +74,7 @@ func (o SynthOptions) context() map[string]jsontext.Value {
 		c["aws:cdk:disable-asset-staging"] = jsontext.Value("true")
 	}
 	stacks := o.BundlingStacks
-	if len(stacks) == 0 {
+	if stacks == nil {
 		stacks = []string{"**"}
 	}
 	b, _ := json.Marshal(stacks) // strings always marshal

@@ -22,7 +22,6 @@ These upstream features are not ported yet:
 - watch: [#94](https://github.com/asteroid-computing/aws-cdk-toolkit/issues/94).
 - garbage collection's deletion: [#95](https://github.com/asteroid-computing/aws-cdk-toolkit/issues/95).
 - refactor: [#96](https://github.com/asteroid-computing/aws-cdk-toolkit/issues/96).
-- `FromCdkAppDirectory`: [#218](https://github.com/asteroid-computing/aws-cdk-toolkit/issues/218).
 
 ## Install
 

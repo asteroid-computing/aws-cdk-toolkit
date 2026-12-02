@@ -169,6 +169,18 @@
 // It differs from upstream's CdkAppMultiContext in one way: it reads the user's ~/.cdk.json only when the caller names the file, because the library never reads process globals such as the home directory.
 // [FileContext] writes a final newline, which upstream's does not, so that every file this package writes has the same form.
 //
+// # App directories
+//
+// [FromCdkAppDirectory] synthesizes the app in a directory as the CDK CLI does, from its cdk.json: its "app" command, its "output" directory, its context through [AppContext], and its synthesis settings, which [SynthOverrides] override as the CLI's command line does.
+// It departs from upstream in these places:
+//
+//   - cdk.json is read each time the source produces, so a source made before the file is written works once it is, and its errors come from producing, where upstream reads it once, when the source is made, and fails there;
+//   - the overrides of asset staging, bundling stacks and debug take effect over cdk.json's "staging", "bundlingStacks" and "debugApp", where upstream's set settings under other names, which nothing reads, so they do nothing;
+//   - the user's ~/.cdk.json adds its context only when the caller names it as UserFile, as [AppContext] reads it;
+//   - a cdk.json setting of the wrong type, such as an "app" that is not a string, fails with Code "CdkJsonInvalid", where upstream's fails later or passes the value to the app.
+//
+// As upstream's, it does not run cdk.json's "build" command, though the CLI does; a caller whose app needs building builds it first.
+//
 // # Flags
 //
 // [Toolkit.Flags] returns the feature flags an app's libraries report in the cloud assembly, with the values the app configures, as upstream's flags does.
