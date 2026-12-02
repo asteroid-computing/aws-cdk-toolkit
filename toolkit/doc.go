@@ -3,11 +3,128 @@
 //
 // Portions derived from the AWS CDK (github.com/aws/aws-cdk-cli), Copyright Amazon.com, Inc. or its affiliates, licensed under the Apache License 2.0, and modified; see NOTICE.
 
-// Package toolkit synthesizes, diffs, deploys and destroys AWS CDK apps: a Go port of @aws-cdk/toolkit-lib.
+// Package toolkit synthesizes, diffs, deploys and destroys AWS CDK apps: a Go port of @aws-cdk/toolkit-lib, the library behind the AWS CDK CLI.
 //
-// Its actions are [Toolkit.Synth], [Toolkit.List], [Toolkit.Bootstrap], [Toolkit.Deploy], [Toolkit.Rollback], [Toolkit.Destroy], [Toolkit.Drift], [Toolkit.PublishAssets], [Toolkit.Validate], [Toolkit.Orphan], [Toolkit.Diff], [Toolkit.Diagnose] and [Toolkit.Flags].
 // Upstream features not ported yet are listed in the README's Status section.
+// Where this package deliberately behaves differently from upstream, the section on the action says so.
 // Its design, and how it maps upstream's TypeScript API into Go, are recorded in docs/getting-started/adr-0001-port-toolkit-lib-to-go.md.
+//
+// # Getting started
+//
+// An action runs on a cloud assembly, the directory a CDK app synthesizes into, and takes three things to run: a [Source], which says where the assembly comes from; a [Toolkit], which [New] makes; and the action, a method of the toolkit.
+// The toolkit reports what the action does to a host, which is a field of its [Options]; the default host writes to the terminal.
+//
+// This program deploys every stack of the CDK app in ./infra, with the default AWS credentials and region:
+//
+//	package main
+//
+//	import (
+//		"context"
+//		"fmt"
+//		"log"
+//
+//		"github.com/asteroid-computing/aws-cdk-toolkit/toolkit"
+//	)
+//
+//	func main() {
+//		ctx := context.Background()
+//
+//		tk, err := toolkit.New(toolkit.Options{})
+//		if err != nil {
+//			log.Fatal(err)
+//		}
+//
+//		// The CDK app in ./infra, run as cdk.json's "app" would run it.
+//		app := toolkit.FromCdkApp("go run .", toolkit.CdkAppOptions{WorkingDir: "infra"})
+//
+//		res, err := tk.Deploy(ctx, app, toolkit.DeployOptions{})
+//		if err != nil {
+//			log.Fatal(err)
+//		}
+//		for _, s := range res.Stacks {
+//			fmt.Println("deployed", s.StackName)
+//		}
+//	}
+//
+// The default host answers every request with its default, which includes approving a deployment that broadens permissions; see Messages and requests before a program that nobody watches deploys anything.
+// Synth, List and Diff against a local file need no AWS credentials on a source read from a directory, and the examples for them run under go test; a source that runs an app asks AWS for the app's default account and region unless its options say otherwise.
+//
+// # Sources
+//
+// A [Source] produces the cloud assembly an action works on, afresh for each action.
+// It is a value that can be shared and used again, and there are three ways to make one:
+//
+//   - [FromAssemblyDirectory] reads an assembly that is already on disk, such as a cdk.out, without running anything or needing Node.
+//   - [FromCdkApp] runs a command, as cdk.json's "app" does, and reads the assembly it writes.
+//     When the app reports context it lacks, such as the result of a VPC lookup, the toolkit looks it up in AWS, keeps it in a [ContextStore], and runs the app again.
+//   - [FromAssemblyBuilder] calls a Go function that synthesizes an app in the caller's own process, as an aws-cdk-go app does with awscdk.NewApp and App.Synth.
+//
+// The [*Assembly] that [Toolkit.Synth] returns is a source too, so several actions can work on one synthesis.
+// See Ownership for who closes what.
+//
+// # Actions
+//
+// Each action is a method of [Toolkit] that takes a source and its own options, and returns its result; where an option's zero value can stand for upstream's default, it does.
+//
+// To look at an app:
+//
+//   - [Toolkit.Synth] produces the assembly and reports its stacks and validation findings.
+//   - [Toolkit.List] lists the stacks with their dependencies.
+//   - [Toolkit.Diff] compares each stack's template with the deployed one, or with a file.
+//   - [Toolkit.Validate] returns the validation report of the stacks.
+//   - [Toolkit.Flags] returns the feature flags the app's libraries report.
+//   - [Toolkit.Drift] finds resources changed outside CloudFormation.
+//   - [Toolkit.Diagnose] finds why a stack's deployment failed.
+//
+// To change AWS:
+//
+//   - [Toolkit.Bootstrap] deploys the bootstrap stack to environments.
+//   - [Toolkit.Deploy] deploys stacks, each after the stacks it depends on.
+//   - [Toolkit.Rollback] rolls back stacks a failed deployment left paused.
+//   - [Toolkit.Destroy] deletes stacks, each after the stacks that depend on it.
+//   - [Toolkit.PublishAssets] publishes the stacks' assets without deploying the stacks.
+//   - [Toolkit.Orphan] detaches resources from their stack without deleting them.
+//
+// The actions that deploy, publish or read from an environment use the roles of its bootstrap stack, as the CDK CLI does, and fail with an error of [cdkerr.KindBootstrap] when it isn't bootstrapped; Drift, for one, uses the base credentials and assumes no role.
+// Each action's section below describes what it does and where it departs from upstream.
+//
+// # Messages and requests
+//
+// An action reports its progress as messages sent to the toolkit's host, an [iohost.Host], and asks it to decide as requests.
+// A message has a code, such as "CDK_TOOLKIT_I5502", and a payload whose type the code determines; only a message's code and payload are stable, so a host matches on them and never on the text or the level.
+// The [iohost] package documents that contract and lists every code.
+//
+// The default host, [console.Default], writes lines of text to the terminal, and answers every request with its default: it deploys what it is asked to deploy.
+// A program that must hold back security-sensitive changes supplies its own host.
+// The toolkit asks CDK_TOOLKIT_I5060 before it deploys a stack's changes, with the diff in its payload, and a host answers false to decline; [iohost.NeedsApproval] applies the CDK CLI's --require-approval policies, so that a host asks a person only about the changes that policy covers.
+// A deployment that is declined fails with an error of [cdkerr.KindAborted].
+// A host's errors fail the action that sent the message.
+//
+// To test code that uses the toolkit, pass a [github.com/asteroid-computing/aws-cdk-toolkit/toolkittest.Recorder] as the host.
+//
+// # Stack selection
+//
+// Most actions take a [cloudassembly.Selector] in their options, which says which stacks to act on.
+// The zero Selector selects every stack, those of nested assemblies included, and adds none; a Selector that has patterns or an expansion must also name its Strategy.
+//
+//   - A pattern strategy selects the stacks whose hierarchical IDs the glob patterns match: "*" matches the stacks at the top level, "**" any stack, "MyStage/*" a stage's stacks, and "!MyStack" excludes one.
+//   - An expansion adds stacks beside the selected ones: [cloudassembly.ExpandUpstream] those they depend on, which cdk deploy adds, and [cloudassembly.ExpandDownstream] those that depend on them, which cdk destroy adds.
+//     The CLI's expansions are not the zero value here, so a caller that wants them asks.
+//
+// A selection that fails, such as a pattern that matches nothing under [cloudassembly.StrategyPatternMustMatch], is an error before the action does anything.
+//
+// # Errors
+//
+// The toolkit's own failures are [*cdkerr.Error] values, which have a Kind for their category, a Code for upstream's code of the specific failure, and the details of the failure, such as the environment that isn't bootstrapped.
+// Test for a category with [errors.Is] and a sentinel such as [cdkerr.ErrBootstrap], and reach the details with [errors.As].
+// An error from the caller's host, from the context, or from an AWS call that the action's documentation says it returns as it is, comes back without one, so check what errors.As reports.
+// An action that fails after it has done part of its work returns the part it did beside the error, as its documentation says.
+// A cancelled context stops an action; see Cancellation.
+//
+// # AWS access
+//
+// The toolkit resolves credentials and the region as the AWS CLI and the CDK CLI do: from the environment, the shared config files and AWS_PROFILE, and from the instance or container role.
+// [AWSOptions] overrides that: a profile, a region, a ready [aws.Config], an HTTP client for proxies and CA bundles, a file that caches the default account, and [CredentialPlugin] values that supply credentials for accounts the default ones aren't for.
 //
 // # Toolkit
 //

@@ -9,6 +9,7 @@
 //	./walle --help            # every command, under its heading
 //	./walle check             # the pre-commit gate CI also runs
 //	./walle test --race       # the test suites
+//	./walle docs              # preview the package docs as pkg.go.dev shows them
 //	./walle upstream fixtures # refresh the fixture corpus from the pinned upstream commit
 //
 // Every command acts on the whole repository — the library module at the root and this module — wherever it is invoked from; see [findRepo].
@@ -32,6 +33,7 @@ type CLI struct {
 	Fmt     fmtCmd     `cmd:"" group:"develop" help:"Format every Go source file (go fmt) in both modules."`
 	Vet     vetCmd     `cmd:"" group:"develop" help:"Run go vet on both modules."`
 	Headers headersCmd `cmd:"" group:"develop" help:"Add the licence header to Go files that lack it; with --derived, the derivation line too, to the files named."`
+	Docs    docsCmd    `cmd:"" group:"develop" help:"Serve the package documentation of the working tree as pkg.go.dev shows it."`
 
 	Upstream upstreamCmd `cmd:"" group:"upstream" help:"Work with the pinned aws/aws-cdk-cli commit the port is translated from."`
 	Fixtures fixturesCmd `cmd:"" group:"fixtures" help:"Work with the fixtures our own Go CDK app synthesizes."`
