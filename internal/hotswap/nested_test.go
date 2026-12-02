@@ -13,8 +13,8 @@ import (
 )
 
 // The tests of upstream's nested-stacks-hotswap.test.ts, each in both modes.
-// Upstream's change in each nested stack is to a Lambda function's code, which M.1's second part hotswaps; here it is to a state machine's definition, hotswapped through Cloud Control, with the same nesting, parameters and outputs, so that the tests are about nested stacks alone (M.1-D1).
-// Upstream's Lambda-only case, a version published in a nested stack, is here a reference to another of the nested stack's resources.
+// Upstream's change in each nested stack is to a Lambda function's code; here, but in the last test, it is to a state machine's definition, hotswapped through Cloud Control, with the same nesting, parameters and outputs, so that the tests are about nested stacks alone.
+// The last, a version published in a nested stack, is upstream's as it is.
 
 // nestedStack is a CDK-managed nested stack resource, whose template is at path in the assembly, with the template URL and, unless empty, the parameters, as JSON.
 func nestedStack(path, url, params string) string {
@@ -257,15 +257,14 @@ func TestNestedStacksUpstream(t *testing.T) {
 		e.wantUpdates(t, update{stateMachine, "child-machine", definition("bucket-param-value/key-param-value")}, update{stateMachine, "grandchild-machine", definition("child-bucket-param-value/child-key-param-value")})
 	})
 	runModes(t, "looking up objects in nested stacks works", func(t *testing.T, e *env, mode iohost.HotswapMode) {
-		e.deployed("LambdaRoot", `{"Resources": {"NestedStack": `+nestedStack("one-machine-queue-stack.nested.template.json", "https://www.amazoff.com", "")+`}}`)
-		e.deployed("NestedStack", `{"Resources": {"Queue": {"Type": "AWS::SQS::Queue"}, "Machine": `+machineResource(`"current"`)+`}}`)
+		e.deployed("LambdaRoot", `{"Resources": {"NestedStack": `+nestedStack("one-lambda-version-stack.nested.template.json", "https://www.amazoff.com", "")+`}}`)
+		e.deployed("NestedStack", `{"Resources": {"Func": {"Type": "AWS::Lambda::Function", "Properties": {"Code": {"S3Bucket": "current-bucket", "S3Key": "current-key"}, "FunctionName": "my-function"}}, "Version": {"Type": "AWS::Lambda::Version", "Properties": {"FunctionName": {"Ref": "Func"}}}}}`)
 		e.resources("LambdaRoot", summary("NestedStack", "AWS::CloudFormation::Stack", nestedARN("NestedStack")))
-		e.resources("NestedStack", summary("Queue", "AWS::SQS::Queue", "my-queue"), summary("Machine", stateMachine, "my-machine"))
-		root := artifact(t, "LambdaRoot", `{"Resources": {"NestedStack": `+nestedStack("one-machine-queue-stack.nested.template.json", "https://www.amazon.com", "")+`}}`, map[string]string{
-			"one-machine-queue-stack.nested.template.json": `{"Resources": {"Queue": {"Type": "AWS::SQS::Queue"}, "Machine": ` + machineResource(`{"Fn::Join": [":", ["queue", {"Ref": "Queue"}]]}`) + `}}`,
+		root := artifact(t, "LambdaRoot", `{"Resources": {"NestedStack": `+nestedStack("one-lambda-version-stack.nested.template.json", "https://www.amazon.com", "")+`}}`, map[string]string{
+			"one-lambda-version-stack.nested.template.json": `{"Resources": {"Func": {"Type": "AWS::Lambda::Function", "Properties": {"Code": {"S3Bucket": "current-bucket", "S3Key": "new-key"}, "FunctionName": "my-function"}}, "Version": {"Type": "AWS::Lambda::Version", "Properties": {"FunctionName": {"Ref": "Func"}}}}}`,
 		})
 		res, err := e.try(t, mode, root, nil)
 		wantResult(t, res, err, false, false)
-		e.wantUpdate(t, update{stateMachine, "my-machine", definition("queue:my-queue")})
+		e.wantLambdaCall(t, "PublishVersion", `{"FunctionName": "my-function"}`)
 	})
 }

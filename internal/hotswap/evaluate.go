@@ -186,6 +186,88 @@ func (e *evaluator) findPhysicalNameFor(ctx context.Context, logicalID string) (
 	return "", nil
 }
 
+// establishResourcePhysicalName returns the physical name of the resource with the logical ID: nameInTemplate evaluated, when it is set and evaluates, and otherwise the deployed resource's physical ID, or nil when it has none: upstream's establishResourcePhysicalName.
+// An expression that can't be evaluated falls back to the deployed resource; any other error is returned.
+func (e *evaluator) establishResourcePhysicalName(ctx context.Context, logicalID string, nameInTemplate any) (any, error) {
+	if nameInTemplate != nil {
+		v, err := e.evaluate(ctx, nameInTemplate)
+		if err == nil {
+			return v, nil
+		}
+		if _, ok := errors.AsType[*EvaluationError](err); !ok {
+			return nil, err
+		}
+	}
+	name, err := e.findPhysicalNameFor(ctx, logicalID)
+	if name == "" {
+		return nil, err
+	}
+	return name, err
+}
+
+// findLogicalIDForPhysicalName returns the logical ID of the deployed stack's first resource whose physical ID is physicalName, or "" when there is none: upstream's findLogicalIdForPhysicalName.
+func (e *evaluator) findLogicalIDForPhysicalName(ctx context.Context, physicalName any) (string, error) {
+	resources, err := e.resources.list(ctx)
+	if err != nil {
+		return "", err
+	}
+	for _, r := range resources {
+		// A resource without a physical ID matches nothing, as upstream's undefined matches only undefined, which a physical name evaluated from the template never is.
+		if r.PhysicalResourceId != nil && physicalName == any(*r.PhysicalResourceId) {
+			return aws.ToString(r.LogicalResourceId), nil
+		}
+	}
+	return "", nil
+}
+
+// reference is a resource of the template that refers to another, with its logical ID: upstream's ResourceDefinition.
+type reference struct {
+	logicalID string
+	resource  *cfntemplate.Object
+}
+
+// resourceType returns the resource's type, or "" when it has none that is a string.
+func (r reference) resourceType() string {
+	t, _ := member(r.resource, "Type").(string)
+	return t
+}
+
+// findReferencesTo returns the template's other resources that refer to the resource with the logical ID, in the template's order: upstream's findReferencesTo.
+// A resource refers to it when any string anywhere in its definition is the logical ID, as in a Ref, a Fn::GetAtt or a DependsOn.
+func (e *evaluator) findReferencesTo(logicalID string) []reference {
+	resources, _ := member(e.template, "Resources").(*cfntemplate.Object)
+	if resources == nil {
+		return nil
+	}
+	var out []reference
+	for _, id := range jsonjs.Order(resources.Keys()) {
+		r, _ := resources.Get(id)
+		if id != logicalID && refersTo(logicalID, r) {
+			o, _ := r.(*cfntemplate.Object)
+			out = append(out, reference{logicalID: id, resource: o})
+		}
+	}
+	return out
+}
+
+// refersTo reports whether v is the string logicalID or holds it at any depth: upstream's references.
+func refersTo(logicalID string, v any) bool {
+	switch v := v.(type) {
+	case string:
+		return v == logicalID
+	case []any:
+		return slices.ContainsFunc(v, func(x any) bool { return refersTo(logicalID, x) })
+	case *cfntemplate.Object:
+		for _, k := range v.Keys() {
+			x, _ := v.Get(k)
+			if refersTo(logicalID, x) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // resourceProperty returns the template's value for the property of the resource with the logical ID, or nil.
 func (e *evaluator) resourceProperty(logicalID, property string) any {
 	return member(member(member(e.template, "Resources"), logicalID), "Properties", property)

@@ -141,7 +141,7 @@ type ExecuteChangeSetDeployment struct {
 	Name string
 }
 
-// HotswapDeployment deploys a stack's changes by updating the affected resources through their own APIs, short-circuiting CloudFormation, where it can: upstream's HotswapDeployment, without its ECS properties, which come with the ECS hotswap (M.1-D4).
+// HotswapDeployment deploys a stack's changes by updating the affected resources through their own APIs, short-circuiting CloudFormation, where it can: upstream's HotswapDeployment, without its ECS properties, since ECS services aren't hotswapped yet.
 // It deliberately introduces drift, so it is for development only; see the toolkit's Hotswap section.
 type HotswapDeployment struct {
 	// Fallback deploys the stack when a change can't be hotswapped, or the template can't be resolved; nil skips such changes, leaving them undeployed: upstream's fallback.

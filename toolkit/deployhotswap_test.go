@@ -657,3 +657,36 @@ func TestDeployHotswapDecisions(t *testing.T) {
 		}
 	})
 }
+
+func TestDeployHotswapLambda(t *testing.T) {
+	t.Run("a Lambda function's code asset is published and then hotswapped", func(t *testing.T) {
+		e := newHotEnv(t)
+		e.f.On("UpdateFunctionCode", `{}`)
+		e.f.On("GetFunction", `{"Configuration": {"LastUpdateStatus": "Successful"}}`)
+		// The function was last deployed with other code; the model doesn't read a template from its URL, so the deployed stack is set up as it would be.
+		const function = "Function1904AA941"
+		template := fixtures.ReadFile(t, "stack-with-asset/cdk.out/Stack1.template.json")
+		e.m.CreateStackSync(awsfake.StackSetup{Name: "Stack1", TemplateBody: strings.Replace(string(template), stack1Code+".zip", "old.zip", 1), PhysicalIDs: map[string]string{function: "Stack1-Function1-abc"}})
+		if _, err := e.deploy(t, fixture("stack-with-asset"), DeployOptions{Method: &HotswapDeployment{}}); err != nil {
+			t.Fatal(err)
+		}
+		calls := e.f.CallsTo("UpdateFunctionCode")
+		if len(calls) != 1 {
+			t.Fatalf("UpdateFunctionCode calls = %d, want 1", len(calls))
+		}
+		awsfake.WantParams(t, calls[0], map[string]string{"FunctionName": "Stack1-Function1-abc"})
+		var in struct{ S3Bucket, S3Key string }
+		if err := json.Unmarshal([]byte(calls[0].Body), &in); err != nil {
+			t.Fatal(err)
+		}
+		if in.S3Bucket != "cdk-hnb659fds-assets-11111-eu-west-3" || in.S3Key != stack1Code+".zip" {
+			t.Errorf("UpdateFunctionCode code = %+v, want the published asset", in)
+		}
+		if !slices.Contains(e.uploaded(), stack1Code+".zip") {
+			t.Errorf("uploaded %q, want the code asset", e.uploaded())
+		}
+		if !e.hasText("hotswapped!") {
+			t.Error("no message says the function was hotswapped")
+		}
+	})
+}

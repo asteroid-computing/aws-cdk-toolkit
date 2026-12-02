@@ -21,14 +21,17 @@
 //
 // Nested stacks' results come first, then the detectors', each in the template's order.
 // The detectors are the extension point for each service: a detector returns the operations that hotswap a change and the changes it rejects, and an operation's apply gets the configuration to make its clients from.
-// So far there are Cloud Control's, for the types upstream hotswaps through it, and AWS::CDK::Metadata's, which ignores every change; Lambda's, ECS's, AppSync's, CodeBuild's and S3 bucket deployments' come with M.1's later parts, and until then their types can't be hotswapped (M.1-D1).
+// There are Lambda's, for functions, versions and aliases; S3 bucket deployments', with AWS::IAM::Policy's, which ignores a change to a policy used only by bucket deployments; Cloud Control's, for the types upstream hotswaps through it; and AWS::CDK::Metadata's, which ignores every change.
+// ECS task definitions, AppSync resolvers, functions, schemas and API keys, and CodeBuild projects have no detector yet, so a change to one can't be hotswapped.
 //
 // # Applying
 //
 // The operations are applied at most ten at once, after "✨ hotswapping resources:", each with CDK_TOOLKIT_I5402 before it and CDK_TOOLKIT_I5403 after, in the order they finish, and an operation's error is prefixed with its service.
 // Each operation's calls carry the user agent cdk-hotswap/success-<service>, added to its own configuration, where upstream adds it to the configuration every call shares while operations run at once, so their calls carry each other's (M.1-D12).
 // Every operation runs to its end before Try returns, the failed ones' included.
-// The deployment is the HOTSWAP span, CDK_TOOLKIT_I5400 to CDK_TOOLKIT_I5410, ended with the result before an error applying is returned; an expression that can't be evaluated leaves it open, as upstream's does.
+// A wait that fails or times out, such as Lambda's for a function to finish updating, fails its operation with Code "HotswapWaiterFailed".
+// Evaluated values are decoded into the SDK's typed inputs, members matched by name ignoring case and unknown ones dropped, where upstream passes them to the JavaScript SDK untyped; a value whose type doesn't fit fails its operation before anything is sent.
+// The deployment is the HOTSWAP span, CDK_TOOLKIT_I5400 to CDK_TOOLKIT_I5410, ended with the result before an error applying is returned, and with the error itself when the deployment fails before applying, such as on an expression that can't be evaluated, where upstream leaves it open.
 //
 // # The cache
 //
@@ -61,6 +64,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/cloudformation"
 	"golang.org/x/sync/errgroup"
 
+	"github.com/asteroid-computing/aws-cdk-toolkit/cdkerr"
 	"github.com/asteroid-computing/aws-cdk-toolkit/cfndiff"
 	"github.com/asteroid-computing/aws-cdk-toolkit/cloudassembly"
 	"github.com/asteroid-computing/aws-cdk-toolkit/internal/awsauth"
@@ -118,7 +122,8 @@ func Try(ctx context.Context, opts Options) (*deploy.Deployed, error) {
 	}
 	result, err := hotswapDeployment(ctx, span.Helper(), opts)
 	if err != nil {
-		// The span is left open, as upstream leaves it when the deployment throws.
+		// The span ends however the deployment ends, as every action's span does; the deployment's error is the one returned.
+		_, _ = span.End(context.WithoutCancel(ctx), iohost.HotswapResult{HotswapDeploymentDetails: iohost.HotswapDeploymentDetails{Stack: opts.Stack, Mode: opts.Mode, HotswappableChanges: []iohost.HotswappableChange{}, NonHotswappableChanges: []iohost.NonHotswappableChange{}}, Err: err})
 		return nil, err
 	}
 	if _, err := span.End(ctx, result); err != nil {
@@ -259,8 +264,14 @@ type rejection struct {
 // An [*EvaluationError] it returns escapes the deployment.
 type detector func(ctx context.Context, logicalID string, c *resourceChange, ev *evaluator) ([]operation, []rejection, error)
 
-// detectors are the detectors by resource type: upstream's RESOURCE_DETECTORS, so far without the types M.1's later parts add.
+// detectors are the detectors by resource type: upstream's RESOURCE_DETECTORS, without ECS's, AppSync's and CodeBuild's.
 var detectors = map[string]detector{
+	lambdaFunction:     lambdaDetector,
+	lambdaVersion:      lambdaDetector,
+	lambdaAlias:        lambdaDetector,
+	bucketDeployment:   bucketDeploymentDetector,
+	"AWS::IAM::Policy": iamPolicyDetector,
+
 	// Changes to the CDK's metadata resource are ignored.
 	"AWS::CDK::Metadata": func(context.Context, string, *resourceChange, *evaluator) ([]operation, []rejection, error) {
 		return nil, nil, nil
@@ -525,7 +536,10 @@ func apply(ctx context.Context, io *iohelper.Helper, cfg aws.Config, op operatio
 		return err
 	}
 	if err := op.apply(ctx, cfg); err != nil {
-		// The service is prefixed to every error, as upstream prefixes it.
+		if w, ok := errors.AsType[*waiterError](err); ok {
+			return &cdkerr.Error{Kind: cdkerr.KindToolkit, Code: "HotswapWaiterFailed", Msg: "[" + op.service + "] " + w.Error(), Err: w}
+		}
+		// The service is prefixed to every other error, as upstream prefixes it.
 		return &serviceError{service: op.service, err: err}
 	}
 	return io.Notify(ctx, iohost.ToolkitI5403.Msg(lines(" hotswapped!"), op.change))
