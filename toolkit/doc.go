@@ -88,6 +88,7 @@
 // To work on an app as it changes:
 //
 //   - [Toolkit.WatchSynth] synthesizes it again each time one of its files changes.
+//   - [Toolkit.WatchDeploy] deploys it again each time one of its files changes, by a hotswap unless told otherwise.
 //
 // The actions that deploy, publish or read from an environment use the roles of its bootstrap stack, as the CDK CLI does, and fail with an error of [cdkerr.KindBootstrap] when it isn't bootstrapped; Drift, for one, uses the base credentials and assumes no role.
 // Each action's section below describes what it does and where it departs from upstream.
@@ -429,10 +430,11 @@
 //
 // # Watch
 //
-// [Toolkit.WatchSynth] synthesizes an app again each time one of its files changes, until its context is done, as cdk watch does with deployments.
+// [Toolkit.WatchSynth] synthesizes an app again each time one of its files changes, and [Toolkit.WatchDeploy] deploys it again, until the context is done, as cdk watch does.
 // It produces the assembly once, which gives the output directory to ignore and is the first run's, then observes the watch directory: each file and directory found is CDK_TOOLKIT_I5311, CDK_TOOLKIT_I5314 starts the first run, and each change after that is CDK_TOOLKIT_I5312 and a run.
 // A change while a run is in progress is CDK_TOOLKIT_I5313, and however many arrive, one more run follows the one in progress, after CDK_TOOLKIT_I5315; each run after the first produces the assembly again from the source.
-// A run that fails is sent as an error message of the watch action, with no code, and the watch goes on, so that an app broken mid-edit is synthesized again on the next save.
+// A run that fails is sent as an error message of the watch action, with no code, and the watch goes on, so that an app broken mid-edit is synthesized or deployed again on the next save; a failed deployment's message is its error, which carries a failed stack's diagnosis.
+// WatchDeploy deploys as [Toolkit.Deploy] does, its messages carrying the watch action, by a hotswap without a fallback unless its options name another method, and each stack's CloudFormation calls carry the user agent cdk-watch/hotswap-on, or cdk-watch/hotswap-off for another method.
 // CDK_TOOLKIT_I5310 gives the settings: the directory, the include patterns, and the exclude patterns, the options' or the defaults, followed by those always ignored.
 //
 // The patterns are picomatch's globs with its dot option, as upstream's are, matched against paths relative to the watch directory, braces expanded; a pattern without "*", "?" or "[" names a directory and everything under it.
