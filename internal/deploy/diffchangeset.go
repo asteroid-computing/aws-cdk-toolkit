@@ -33,7 +33,7 @@ type DiffChangeSetOptions struct {
 	// ImportExistingResources has CloudFormation import resources that already exist, rather than fail to create them.
 	ImportExistingResources bool
 
-	// ResourcesToImport, when not nil, makes the change set an IMPORT of these resources, without nested stacks, which an import can't include.
+	// ResourcesToImport, when not nil, makes the change set an IMPORT of these resources, without nested stacks, as a deployment's import leaves them out.
 	ResourcesToImport []types.ResourceToImport
 
 	// Templates are the deployed template the diff compares against, upstream's deployedTemplate, and the stack's template, which the change set's description is checked against, so that a description that would hide a difference between them is completed.

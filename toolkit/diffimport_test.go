@@ -77,6 +77,9 @@ func TestDiffMigrate(t *testing.T) {
 		if !fileExists(t, path) {
 			t.Error("the migrate file was deleted")
 		}
+		if len(e.f.CallsTo("DeleteChangeSet")) == 0 || len(e.f.CallsTo("DeleteStack")) == 0 {
+			t.Error("the import change set and the stack it created weren't deleted")
+		}
 	})
 	t.Run("a template-only diff marks the stripped template's resources as imports", func(t *testing.T) {
 		e, path := diffMigrateEnv(t, "localfile")
