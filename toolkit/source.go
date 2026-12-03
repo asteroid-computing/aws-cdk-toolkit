@@ -7,7 +7,13 @@ package toolkit
 
 import (
 	"context"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
+	"errors"
 	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
 	"sync/atomic"
 
 	"github.com/asteroid-computing/aws-cdk-toolkit/cdkerr"
@@ -15,11 +21,12 @@ import (
 	"github.com/asteroid-computing/aws-cdk-toolkit/internal/awsauth"
 	"github.com/asteroid-computing/aws-cdk-toolkit/internal/contextprovider"
 	"github.com/asteroid-computing/aws-cdk-toolkit/internal/iohelper"
+	"github.com/asteroid-computing/aws-cdk-toolkit/internal/jsonjs"
 	"github.com/asteroid-computing/aws-cdk-toolkit/internal/synth"
 )
 
 // Source produces the cloud assembly an action works on: upstream's ICloudAssemblySource.
-// Make one with [FromAssemblyDirectory], [FromCdkApp] or [FromAssemblyBuilder]; the [*Assembly] that [Toolkit.Synth] returns is one too.
+// Make one with [FromAssemblyDirectory], [FromCdkApp], [FromCdkAppDirectory] or [FromAssemblyBuilder]; the [*Assembly] that [Toolkit.Synth] returns is one too.
 //
 // Its one method is unexported, so code outside this package cannot implement it; a source of one's own is a builder.
 type Source interface {
@@ -130,7 +137,11 @@ type AppSynthOptions struct {
 }
 
 func (o AppSynthOptions) internal() synth.SynthOptions {
-	return synth.SynthOptions(o)
+	s := synth.SynthOptions(o)
+	if len(s.BundlingStacks) == 0 {
+		s.BundlingStacks = nil
+	}
+	return s
 }
 
 // CdkAppOptions are the options for [FromCdkApp].
@@ -217,6 +228,214 @@ func (s appSource) produce(ctx context.Context, sv services) (*Assembly, error) 
 		return nil, err
 	}
 	return newAssembly(a), nil
+}
+
+// SynthOverrides are synthesis settings that override those of an app directory's cdk.json, as the CDK CLI's command line overrides them: upstream's AppSynthOptions, as fromCdkAppDirectory applies them.
+// A nil field leaves cdk.json's setting in place, or, when cdk.json has none, the default.
+type SynthOverrides struct {
+	// Debug overrides cdk.json's "debugApp"; true sets CDK_DEBUG, as [AppSynthOptions].Debug does.
+	Debug *bool
+
+	// PathMetadata overrides cdk.json's "pathMetadata": whether the templates hold each resource's aws:cdk:path metadata.
+	PathMetadata *bool
+
+	// VersionReporting overrides cdk.json's "versionReporting": whether the app reports the library versions it uses.
+	VersionReporting *bool
+
+	// AssetMetadata overrides cdk.json's "assetMetadata": whether resources that use assets get aws:asset:* metadata.
+	AssetMetadata *bool
+
+	// AssetStaging overrides cdk.json's "staging": whether assets are copied into the output directory.
+	AssetStaging *bool
+
+	// Validation overrides cdk.json's "validation": false sets CDK_VALIDATION=false, so the app skips its own validation of the stacks.
+	Validation *bool
+
+	// BundlingStacks overrides cdk.json's "bundlingStacks", the patterns for the stacks whose assets are bundled.
+	// Nil leaves cdk.json's; an empty, non-nil slice bundles no stack's assets.
+	BundlingStacks []string
+}
+
+// CdkAppDirectoryOptions are the options for [FromCdkAppDirectory].
+// The zero value is upstream's default.
+type CdkAppDirectoryOptions struct {
+	// Env holds environment variables to set for the app, on top of the process's own, as [CdkAppOptions].Env does.
+	Env map[string]string
+
+	// UnsetEnv names environment variables of the process's that the app must not see.
+	UnsetEnv []string
+
+	// UserFile is the user's own settings file, such as ~/.cdk.json, whose "context" member applies under the app's, as [AppContextOptions].UserFile does.
+	// Its settings other than context are not read, as upstream reads none.
+	UserFile string
+
+	// DisableLookups fails a synthesis that needs context the app's context lacks, rather than looking it up and synthesizing again.
+	DisableLookups bool
+
+	// DisableDefaultEnvironment leaves out CDK_DEFAULT_REGION and CDK_DEFAULT_ACCOUNT, as [CdkAppOptions].DisableDefaultEnvironment does.
+	DisableDefaultEnvironment bool
+
+	// SkipVersionCheck loads an assembly whose schema version is newer than this module reads.
+	SkipVersionCheck bool
+
+	Synth SynthOverrides
+}
+
+// FromCdkAppDirectory returns a source that synthesizes the CDK app in dir as the CDK CLI does, from its cdk.json: upstream's fromCdkAppDirectory.
+//
+// Each time it produces, it reads dir/cdk.json, runs its "app" command in dir as [FromCdkApp] runs one, and synthesizes into dir/cdk.out, or into cdk.json's "output", relative to dir, which is kept when the assembly is closed.
+// The app's context is [AppContext](dir), which saves the values lookups find to dir/cdk.context.json.
+// Its synthesis settings are cdk.json's "pathMetadata", "assetMetadata", "versionReporting", "staging", "bundlingStacks", "debugApp" and "validation", with the CLI's defaults where cdk.json has none, and with opts.Synth's over them.
+// cdk.json's "build" command is not run, as upstream doesn't run it; a caller whose app needs building builds it first.
+//
+// Producing the assembly fails with a [cdkerr.Error] of Kind [cdkerr.KindToolkit] and Code "CdkJsonMissing" when dir has no cdk.json, "CdkJsonInvalid" when it can't be read or parsed or a setting has the wrong type, and "CdkJsonIncomplete" when it has no "app", and with the errors of [FromCdkApp] otherwise.
+func FromCdkAppDirectory(dir string, opts CdkAppDirectoryOptions) Source {
+	return appDirectorySource{dir: dir, opts: opts}
+}
+
+type appDirectorySource struct {
+	dir  string
+	opts CdkAppDirectoryOptions
+}
+
+func (s appDirectorySource) produce(ctx context.Context, sv services) (*Assembly, error) {
+	cfg, err := readCdkJSON(s.dir, s.opts.Synth)
+	if err != nil {
+		return nil, err
+	}
+	store := AppContext(s.dir, AppContextOptions{UserFile: s.opts.UserFile})
+	defaultEnv, err := appEnv(ctx, sv, s.opts.DisableDefaultEnvironment)
+	if err != nil {
+		return nil, err
+	}
+	produce := func(ctx context.Context) (*synth.Assembly, error) {
+		return synth.FromApp(ctx, sv.io, synth.AppOptions{
+			App:              cfg.app,
+			WorkingDir:       s.dir,
+			Outdir:           cfg.outdir,
+			DefaultEnv:       defaultEnv,
+			Env:              s.opts.Env,
+			UnsetEnv:         s.opts.UnsetEnv,
+			ReadContext:      store.Read,
+			Synth:            cfg.synth,
+			SkipVersionCheck: s.opts.SkipVersionCheck,
+		})
+	}
+	a, err := synth.WithLookups(ctx, sv.io, produce, lookupOptions(sv, store, s.opts.DisableLookups))
+	if err != nil {
+		return nil, err
+	}
+	return newAssembly(a), nil
+}
+
+// cdkJSON is what an app directory's cdk.json says about synthesizing the app.
+type cdkJSON struct {
+	app    string
+	outdir string
+	synth  synth.SynthOptions
+}
+
+// readCdkJSON reads dir/cdk.json, with overrides over its synthesis settings, as upstream's fromCdkAppDirectory reads it.
+func readCdkJSON(dir string, overrides SynthOverrides) (cdkJSON, error) {
+	file := filepath.Join(dir, "cdk.json")
+	b, err := os.ReadFile(file)
+	if errors.Is(err, fs.ErrNotExist) {
+		return cdkJSON{}, &cdkerr.Error{Kind: cdkerr.KindToolkit, Code: "CdkJsonMissing", Msg: "cdk.json not found at " + file, Err: err}
+	}
+	if err != nil {
+		return cdkJSON{}, cdkJSONInvalid("error reading "+file, err)
+	}
+	// A file that holds JSON but not an object has no settings, as JavaScript reads a member of such a value.
+	settings := &jsonjs.Object{}
+	if v := jsontext.Value(b); v.Kind() == '{' || !v.IsValid(jsontext.AllowDuplicateNames(true), jsontext.AllowInvalidUTF8(true)) {
+		if settings, err = jsonjs.ParseObject(b); err != nil {
+			return cdkJSON{}, cdkJSONInvalid("error reading "+file, err)
+		}
+	}
+	get := func(key string, into any) (bool, error) {
+		v, ok := settings.Get(key)
+		if !ok || v.Kind() == 'n' {
+			return false, nil
+		}
+		if err := json.Unmarshal(v, into); err != nil {
+			return false, cdkJSONInvalid(fmt.Sprintf("%q in %s has the wrong type", key, file), err)
+		}
+		return true, nil
+	}
+	truthy := func(key string) (value, set bool) {
+		v, ok := settings.Get(key)
+		if !ok || v.Kind() == 'n' {
+			return false, false
+		}
+		return jsonjs.Truthy(v), true
+	}
+	enabled := func(key string, override *bool) bool {
+		if override != nil {
+			return *override
+		}
+		if v, set := truthy(key); set {
+			return v
+		}
+		return true
+	}
+
+	var cfg cdkJSON
+	if v, _ := truthy("app"); !v {
+		return cdkJSON{}, &cdkerr.Error{Kind: cdkerr.KindToolkit, Code: "CdkJsonIncomplete", Msg: fmt.Sprintf(`missing "app" field in %s`, file)}
+	}
+	if _, err := get("app", &cfg.app); err != nil {
+		return cdkJSON{}, err
+	}
+	output := "cdk.out"
+	if _, err := get("output", &output); err != nil {
+		return cdkJSON{}, err
+	}
+	cfg.outdir = output
+	// A path that starts with a separator is rooted, as path.resolve takes it, though on Windows filepath.IsAbs also wants a drive.
+	if !filepath.IsAbs(output) && !(output != "" && os.IsPathSeparator(output[0])) {
+		cfg.outdir = filepath.Join(dir, output)
+	}
+
+	cfg.synth = synth.SynthOptions{
+		DisablePathMetadata:     !enabled("pathMetadata", overrides.PathMetadata),
+		DisableVersionReporting: !enabled("versionReporting", overrides.VersionReporting),
+		DisableAssetMetadata:    !enabled("assetMetadata", overrides.AssetMetadata),
+		DisableAssetStaging:     !enabled("staging", overrides.AssetStaging),
+		BundlingStacks:          overrides.BundlingStacks,
+	}
+	cfg.synth.Debug, _ = truthy("debugApp")
+	if overrides.Debug != nil {
+		cfg.synth.Debug = *overrides.Debug
+	}
+	// Only an explicit false turns validation off, so a setting of any other value leaves it on.
+	if v, ok := settings.Get("validation"); ok && v.Kind() == 'f' {
+		cfg.synth.DisableValidation = true
+	}
+	if overrides.Validation != nil {
+		cfg.synth.DisableValidation = !*overrides.Validation
+	}
+	if overrides.BundlingStacks == nil {
+		var patterns []*string
+		set, err := get("bundlingStacks", &patterns)
+		if err != nil {
+			return cdkJSON{}, err
+		}
+		if set {
+			stacks := make([]string, len(patterns))
+			for i, p := range patterns {
+				if p == nil {
+					return cdkJSON{}, cdkJSONInvalid(fmt.Sprintf("%q in %s has the wrong type", "bundlingStacks", file), errors.New("a pattern is null"))
+				}
+				stacks[i] = *p
+			}
+			cfg.synth.BundlingStacks = stacks
+		}
+	}
+	return cfg, nil
+}
+
+func cdkJSONInvalid(msg string, err error) error {
+	return &cdkerr.Error{Kind: cdkerr.KindToolkit, Code: "CdkJsonInvalid", Msg: msg, Err: err}
 }
 
 // AssemblyBuilder synthesizes a CDK app in process, as an aws-cdk-go app does with awscdk.NewApp and App.Synth, and returns the directory it wrote the cloud assembly to.
