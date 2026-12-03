@@ -2001,8 +2001,8 @@ func TestImportChangeSet(t *testing.T) {
 		resources []types.ResourceToImport
 		reason    string
 	}{
-		"no resources to import":             {queue, nil, "ResourcesToImport must be specified"},
-		"a resource added but not imported":  {`{"Resources":{"Queue":{"Type":"AWS::SQS::Queue","DeletionPolicy":"Retain"},"CDKMetadata":{"Type":"AWS::CDK::Metadata"}}}`, importQueue("url"), "Resource CDKMetadata is not imported"},
+		"no resources to import":              {queue, nil, "ResourcesToImport must be specified"},
+		"a resource added but not imported":   {`{"Resources":{"Queue":{"Type":"AWS::SQS::Queue","DeletionPolicy":"Retain"},"CDKMetadata":{"Type":"AWS::CDK::Metadata"}}}`, importQueue("url"), "Resource CDKMetadata is not imported"},
 		"a resource without a DeletionPolicy": {`{"Resources":{"Queue":{"Type":"AWS::SQS::Queue"}}}`, importQueue("url"), "must have a DeletionPolicy"},
 		"a resource that doesn't exist":       {queue, importQueue("elsewhere"), "does not exist"},
 		"a resource not in the template":      {`{"Resources":{"Other":{"Type":"AWS::SQS::Queue","DeletionPolicy":"Retain"}}}`, append(importQueue("url"), types.ResourceToImport{LogicalResourceId: aws.String("Other"), ResourceType: aws.String("AWS::SQS::Queue"), ResourceIdentifier: map[string]string{"QueueUrl": "url"}}), "Resource Queue to import is not in the template"},
