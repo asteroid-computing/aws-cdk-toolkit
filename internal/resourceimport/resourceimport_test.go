@@ -137,7 +137,7 @@ func mustFormat(t *testing.T, o *cfntemplate.Object) string {
 	return string(b)
 }
 
-// The discovery tests of upstream's import.test.ts, and issue 1575's two.
+// The discovery tests of upstream's import.test.ts, and the two of aws/aws-cdk-cli#1575.
 
 func TestDiscover(t *testing.T) {
 	stack := mustParse(t, `{"Resources": {"MyQueue": {"Type": "AWS::SQS::Queue", "Properties": {}, "Metadata": {"aws:cdk:path": "Stack/MyQueue/Resource"}}, "CDKMetadata": {"Type": "AWS::CDK::Metadata"}}}`)

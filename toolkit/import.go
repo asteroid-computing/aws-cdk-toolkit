@@ -37,7 +37,7 @@ type ImportOptions struct {
 	// Force imports though the stack has other changes, which only a deployment applies, without asking: the CLI's --force.
 	Force bool
 
-	// Method is how the import is deployed: nil or a [*ChangeSetDeployment] that is executed; any other is refused, as [DeployOptions.MigrateFile]'s import refuses it.
+	// Method is how the import is deployed: nil or a [*ChangeSetDeployment] that is executed, or a [*HotswapDeployment] whose fallback is one, which imports through its fallback; any other is refused, as [DeployOptions.MigrateFile]'s import refuses it.
 	Method DeploymentMethod
 
 	// RoleARN is the role CloudFormation imports the resources with, in place of the stack's execution role.
@@ -138,7 +138,7 @@ func (t *Toolkit) Import(ctx context.Context, src Source, opts ImportOptions) (*
 			if err := io.Warnf(ctx, "Ignoring updated/deleted resources (--force): %s", strings.Join(found.NonAdditions, ", ")); err != nil {
 				return nil, err
 			}
-		} else if err := confirmPendingChanges(ctx, d, s, env, deployed); err != nil {
+		} else if err := confirmPendingChanges(ctx, d, s, deployed); err != nil {
 			return nil, err
 		}
 	}
@@ -196,7 +196,7 @@ func (t *Toolkit) Import(ctx context.Context, src Source, opts ImportOptions) (*
 }
 
 // confirmPendingChanges shows the stack's diff and asks CDK_TOOLKIT_I7010 to import though the stack has changes besides the additions, failing with Code "ImportAborted" when it is declined, as cdk import does.
-func confirmPendingChanges(ctx context.Context, d *deployment, s *cloudassembly.Stack, env cloudassembly.Environment, deployed *cfntemplate.Object) error {
+func confirmPendingChanges(ctx context.Context, d *deployment, s *cloudassembly.Stack, deployed *cfntemplate.Object) error {
 	io := d.sv.io
 	if err := io.Infof(ctx, "The following resources have pending updates that will be reconciled with a cdk deploy after import:"); err != nil {
 		return err
@@ -205,7 +205,7 @@ func confirmPendingChanges(ctx context.Context, d *deployment, s *cloudassembly.
 	if err != nil {
 		return err
 	}
-	out, err := (&diffFormatter{root: root, environment: "aws://" + env.Account + "/" + env.Region}).formatStackDiff(diffFormatOptions{})
+	out, err := (&diffFormatter{root: root}).formatStackDiff(diffFormatOptions{})
 	if err != nil {
 		return err
 	}
