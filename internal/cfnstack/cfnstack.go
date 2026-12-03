@@ -179,6 +179,14 @@ func (s *Stack) NotificationARNs() []string {
 	return s.stack.NotificationARNs
 }
 
+// RollbackConfiguration returns the stack's rollback triggers and monitoring time, or nil when the stack doesn't exist or CloudFormation doesn't say.
+func (s *Stack) RollbackConfiguration() *types.RollbackConfiguration {
+	if !s.Exists() {
+		return nil
+	}
+	return s.stack.RollbackConfiguration
+}
+
 // DeploymentMode returns how CloudFormation ran the stack's most recent operation, EXPRESS or STANDARD, or "" when the stack doesn't exist or CloudFormation doesn't say: upstream's deploymentMode.
 // It doesn't say whether a restriction from that operation is still in force.
 func (s *Stack) DeploymentMode() types.DeploymentConfigMode {

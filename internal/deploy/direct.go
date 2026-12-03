@@ -71,16 +71,17 @@ func Direct(ctx context.Context, opts DirectOptions) (Result, error) {
 
 	if !update {
 		create := &cloudformation.CreateStackInput{
-			StackName:          aws.String(name),
-			ClientRequestToken: aws.String("create" + id),
-			DeploymentConfig:   t.deploymentConfig(),
-			Capabilities:       Capabilities(),
-			NotificationARNs:   in.NotificationARNs,
-			Parameters:         in.Parameters,
-			Tags:               in.Tags,
-			RoleARN:            optional(in.RoleARN),
-			TemplateBody:       optional(in.Template.Body),
-			TemplateURL:        optional(in.Template.URL),
+			StackName:             aws.String(name),
+			ClientRequestToken:    aws.String("create" + id),
+			DeploymentConfig:      t.deploymentConfig(),
+			Capabilities:          Capabilities(),
+			NotificationARNs:      in.NotificationARNs,
+			RollbackConfiguration: in.RollbackConfiguration,
+			Parameters:            in.Parameters,
+			Tags:                  in.Tags,
+			RoleARN:               optional(in.RoleARN),
+			TemplateBody:          optional(in.Template.Body),
+			TemplateURL:           optional(in.Template.URL),
 		}
 		if t.TerminationProtection {
 			create.EnableTerminationProtection = aws.Bool(true)
@@ -108,16 +109,17 @@ func Direct(ctx context.Context, opts DirectOptions) (Result, error) {
 		return nil, err
 	}
 	upd := &cloudformation.UpdateStackInput{
-		StackName:          aws.String(name),
-		ClientRequestToken: aws.String("update" + id),
-		DeploymentConfig:   t.deploymentConfig(),
-		Capabilities:       Capabilities(),
-		NotificationARNs:   in.NotificationARNs,
-		Parameters:         in.Parameters,
-		Tags:               in.Tags,
-		RoleARN:            optional(in.RoleARN),
-		TemplateBody:       optional(in.Template.Body),
-		TemplateURL:        optional(in.Template.URL),
+		StackName:             aws.String(name),
+		ClientRequestToken:    aws.String("update" + id),
+		DeploymentConfig:      t.deploymentConfig(),
+		Capabilities:          Capabilities(),
+		NotificationARNs:      in.NotificationARNs,
+		RollbackConfiguration: in.RollbackConfiguration,
+		Parameters:            in.Parameters,
+		Tags:                  in.Tags,
+		RoleARN:               optional(in.RoleARN),
+		TemplateBody:          optional(in.Template.Body),
+		TemplateURL:           optional(in.Template.URL),
 	}
 	if t.Rollback == RollbackDisabled {
 		upd.DisableRollback = aws.Bool(true)

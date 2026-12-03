@@ -12,6 +12,7 @@ import (
 	"reflect"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -152,6 +153,9 @@ type FakeStack struct {
 	TerminationProtection bool
 	RoleARN               string
 
+	// RollbackConfiguration is the stack's rollback triggers and monitoring time; nil means none.
+	RollbackConfiguration *types.RollbackConfiguration
+
 	// DeploymentConfig is how CloudFormation ran the stack's last operation, as DescribeStacks returns it; only a test sets it.
 	DeploymentConfig *types.DeploymentConfig
 
@@ -186,16 +190,17 @@ type stackState struct {
 	parameters   []types.Parameter
 	tags         []types.Tag
 	capabilities []string
+	rollbackConf *types.RollbackConfiguration
 }
 
 func (st *FakeStack) state() *stackState {
-	return &stackState{st.Template, st.Parameters, st.Tags, st.Capabilities}
+	return &stackState{st.Template, st.Parameters, st.Tags, st.Capabilities, st.RollbackConfiguration}
 }
 
 // restore puts back what the stack rolls back to, if it knows.
 func (st *FakeStack) restore() {
 	if s := st.rollbackTo; s != nil {
-		st.Template, st.Parameters, st.Tags, st.Capabilities = s.template, s.parameters, s.tags, s.capabilities
+		st.Template, st.Parameters, st.Tags, st.Capabilities, st.RollbackConfiguration = s.template, s.parameters, s.tags, s.capabilities, s.rollbackConf
 	}
 	st.rollbackTo, st.rollbackFailures, st.skipped = nil, nil, nil
 }
@@ -217,6 +222,9 @@ type FakeChangeSet struct {
 	Description     string
 	Changes         []types.Change
 	CreationTime    time.Time
+
+	// RollbackConfiguration is the configuration the change set was created with, which its execution gives the stack; nil leaves the stack's.
+	RollbackConfiguration *types.RollbackConfiguration
 
 	// DeploymentConfig is the DeploymentConfig the change set was created with; DescribeChangeSet fills in CloudFormation's defaults.
 	DeploymentConfig *types.DeploymentConfig
@@ -390,6 +398,7 @@ type StackSetup struct {
 	Outputs               []types.Output
 	TerminationProtection bool
 	RoleARN               string
+	RollbackConfiguration *types.RollbackConfiguration
 	DeploymentConfig      *types.DeploymentConfig
 
 	// PhysicalIDs are physical IDs for the template's resources, by logical ID; a resource without one is given one.
@@ -425,6 +434,7 @@ func (m *CloudFormation) CreateStackSync(s StackSetup) string {
 		Outputs:               s.Outputs,
 		TerminationProtection: s.TerminationProtection,
 		RoleARN:               s.RoleARN,
+		RollbackConfiguration: s.RollbackConfiguration,
 		DeploymentConfig:      s.DeploymentConfig,
 		PhysicalIDs:           maps.Clone(s.PhysicalIDs),
 		CreationTime:          s.CreationTime,
@@ -664,6 +674,7 @@ func (m *CloudFormation) createStack(r cfnRequest) (any, *cfnError) {
 		Capabilities:          r.list("Capabilities"),
 		TerminationProtection: r.Get("EnableTerminationProtection") == "true",
 		RoleARN:               r.Get("RoleARN"),
+		RollbackConfiguration: r.rollbackConfiguration(),
 		CreationTime:          time.Now(),
 	}
 	m.stacks = append(m.stacks, st)
@@ -704,9 +715,9 @@ func (m *CloudFormation) updateStack(r cfnRequest) (any, *cfnError) {
 			return nil, err
 		}
 	}
-	params, tags := effectiveParameters(tpl, r.parameters("Parameters"), st.Parameters), r.tags("Tags")
+	params, tags, rollbackConf := effectiveParameters(tpl, r.parameters("Parameters"), st.Parameters), r.tags("Tags"), r.rollbackConfiguration()
 	byURL := r.Get("TemplateURL") != ""
-	if !byURL && templateJSON(tpl) == templateJSON(st.Template) && parametersEqual(orCurrent(params, st.Parameters), st.Parameters) && tagsEqual(orCurrent(tags, st.Tags), st.Tags) {
+	if !byURL && templateJSON(tpl) == templateJSON(st.Template) && parametersEqual(orCurrent(params, st.Parameters), st.Parameters) && tagsEqual(orCurrent(tags, st.Tags), st.Tags) && !rollbackConfigurationChanged(st.RollbackConfiguration, rollbackConf) {
 		return nil, validationError("No updates are to be performed.")
 	}
 	op := m.operationID()
@@ -730,6 +741,9 @@ func (m *CloudFormation) updateStack(r cfnRequest) (any, *cfnError) {
 			}
 			if role != "" {
 				st.RoleARN = role
+			}
+			if rollbackConf != nil {
+				st.RollbackConfiguration = rollbackConf
 			}
 			m.completeDeployment(st, before.template, tpl)
 			m.transition(st, "UPDATE_COMPLETE", "", op)
@@ -963,8 +977,9 @@ func (m *CloudFormation) createChangeSet(r cfnRequest) (any, *cfnError) {
 		Description:     r.Get("Description"),
 		CreationTime:    time.Now(),
 
-		DeploymentConfig:    r.deploymentConfig(),
-		IncludeNestedStacks: r.Get("IncludeNestedStacks") == "true",
+		RollbackConfiguration: r.rollbackConfiguration(),
+		DeploymentConfig:      r.deploymentConfig(),
+		IncludeNestedStacks:   r.Get("IncludeNestedStacks") == "true",
 	}
 	st.ChangeSets = append(st.ChangeSets, cs)
 	st.LastChangeSetTemplate = tpl
@@ -1011,7 +1026,7 @@ func (m *CloudFormation) finishChangeSet(st *FakeStack, cs *FakeChangeSet) {
 
 	// Retrying a failed stack, or changing its template, tags or parameters, is a change even without resource changes, unless the changes were overridden.
 	failedStack := strings.Contains(st.Status, "FAILED") || strings.Contains(st.Status, "ROLLBACK")
-	otherChanges := !overridden && len(cs.Changes) == 0 && (failedStack || templateJSON(st.Template) != templateJSON(cs.Template) || !tagsEqual(st.Tags, cs.Tags) || !parametersEqual(st.Parameters, cs.Parameters))
+	otherChanges := !overridden && len(cs.Changes) == 0 && (failedStack || templateJSON(st.Template) != templateJSON(cs.Template) || !tagsEqual(st.Tags, cs.Tags) || !parametersEqual(st.Parameters, cs.Parameters) || rollbackConfigurationChanged(st.RollbackConfiguration, cs.RollbackConfiguration))
 	if len(cs.Changes) == 0 && !otherChanges {
 		cs.Status, cs.StatusReason, cs.ExecutionStatus = "FAILED", "The submitted information didn't contain changes.", "UNAVAILABLE"
 		return
@@ -1066,6 +1081,9 @@ func (m *CloudFormation) executeChangeSet(r cfnRequest) (any, *cfnError) {
 	}
 	if len(exec.Capabilities) > 0 {
 		st.Capabilities = exec.Capabilities
+	}
+	if exec.RollbackConfiguration != nil {
+		st.RollbackConfiguration = exec.RollbackConfiguration
 	}
 	create := exec.Type == "CREATE"
 	inProgress, complete, failed, rollback, rolledBack := "UPDATE_IN_PROGRESS", "UPDATE_COMPLETE", "UPDATE_FAILED", "UPDATE_ROLLBACK_IN_PROGRESS", "UPDATE_ROLLBACK_COMPLETE"
@@ -1168,6 +1186,7 @@ func (st *FakeStack) description() types.Stack {
 		NotificationARNs:            st.NotificationARNs,
 		EnableTerminationProtection: aws.Bool(st.TerminationProtection),
 		RoleARN:                     optional(st.RoleARN),
+		RollbackConfiguration:       st.RollbackConfiguration,
 		DeploymentConfig:            st.DeploymentConfig,
 	}
 }
@@ -1888,6 +1907,44 @@ func (r cfnRequest) tags(name string) []types.Tag {
 		out = append(out, types.Tag{Key: aws.String(r.Get(prefix + "Key")), Value: aws.String(r.Get(prefix + "Value"))})
 	}
 	return out
+}
+
+// rollbackConfiguration decodes the RollbackConfiguration parameter, or nil when it wasn't sent; a configuration sent with an empty list of triggers has none, not nil.
+func (r cfnRequest) rollbackConfiguration() *types.RollbackConfiguration {
+	const prefix = "RollbackConfiguration."
+	sent := false
+	for k := range r.Values {
+		sent = sent || strings.HasPrefix(k, prefix)
+	}
+	if !sent {
+		return nil
+	}
+	rc := &types.RollbackConfiguration{RollbackTriggers: []types.RollbackTrigger{}}
+	for i := 1; r.Has(fmt.Sprintf("%sRollbackTriggers.member.%d.Arn", prefix, i)); i++ {
+		p := fmt.Sprintf("%sRollbackTriggers.member.%d.", prefix, i)
+		rc.RollbackTriggers = append(rc.RollbackTriggers, types.RollbackTrigger{Arn: aws.String(r.Get(p + "Arn")), Type: r.optional(p + "Type")})
+	}
+	if v := r.Get(prefix + "MonitoringTimeInMinutes"); v != "" {
+		n, _ := strconv.Atoi(v)
+		rc.MonitoringTimeInMinutes = aws.Int32(int32(n))
+	}
+	return rc
+}
+
+// rollbackConfigurationChanged reports whether sent, a configuration a request sent, nil when it sent none, changes the stack's, current: the same triggers in the same order and the same monitoring time are no change.
+func rollbackConfigurationChanged(current, sent *types.RollbackConfiguration) bool {
+	if sent == nil {
+		return false
+	}
+	if current == nil {
+		current = &types.RollbackConfiguration{}
+	}
+	if aws.ToInt32(current.MonitoringTimeInMinutes) != aws.ToInt32(sent.MonitoringTimeInMinutes) {
+		return true
+	}
+	return !slices.EqualFunc(current.RollbackTriggers, sent.RollbackTriggers, func(a, b types.RollbackTrigger) bool {
+		return aws.ToString(a.Arn) == aws.ToString(b.Arn) && aws.ToString(a.Type) == aws.ToString(b.Type)
+	})
 }
 
 // deploymentConfig decodes the DeploymentConfig parameter, or nil when it wasn't sent.

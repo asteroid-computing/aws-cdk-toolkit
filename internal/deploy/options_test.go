@@ -132,6 +132,39 @@ func TestValidateSNSTopicARN(t *testing.T) {
 	}
 }
 
+func TestValidateCloudWatchAlarmARN(t *testing.T) {
+	tests := map[string]bool{
+		// From upstream's validateCloudWatchAlarmArn tests.
+		"":                                       false, // empty string is invalid
+		"arn:aws:sns:eu-west-1:123456789012:foo": false, // an SNS topic arn is not a valid alarm arn
+		"arn:aws:cloudwatch:us-east-1:123456789012:alarm:MyAlarm":                true,  // a metric alarm arn is valid
+		"arn:aws:cloudwatch:us-east-1:123456789012:alarm:My-Alarm_1 with spaces": true,  // an alarm arn with special characters in the name is valid
+		"arn:aws-us-gov:cloudwatch:us-gov-west-1:123456789012:alarm:MyAlarm":     true,  // gov-cloud partition alarm arn is valid
+		"arn:aws:cloudwatch:us-east-1:123456789012:alarm:":                       false, // an arn without an alarm name is invalid
+
+		// Upstream's pattern is case-insensitive, and its dot matches anything but a line break.
+		"ARN:AWS:CLOUDWATCH:US-EAST-1:123456789012:ALARM:MyAlarm":        true,
+		"arn:aws:cloudwatch:us-east-1:123456789012:alarm:a:b/c":          true,
+		"arn:aws:cloudwatch:us-east-1:123456789012:alarm:name\n":         false, // JavaScript's $, without the m flag, is only the end
+		"arn:aws:cloudwatch:us-east-1:123456789012:alarm:name\nmore":     false,
+		"arn:aws:cloudwatch:us-east-1:123456789012:alarm:name\r":         false,
+		"arn:aws:cloudwatch:us-east-1:123456789012:alarm:name\u2028":     false,
+		"arn:aws:cloudwatch:us-east-1:123456789012:alarm:\u212aelvin":    true,  // the name is anything
+		"arn:aws:cloudwatch:us-east-1:123456789012:\u212alarm:MyAlarm":   false, // the Kelvin sign, which Go's case folding, but not JavaScript's, matches with k
+		"arn:aws:\u017fcloudwatch:us-east-1:123456789012:alarm:MyAlarm":  false,
+		"arn:aws:cloudwatch:us-east-1:123456789012:alarm":                false,
+		"arn:aws:cloudwatch:us-east-1:account:alarm:MyAlarm":             false,
+		"arn:aws:cloudwatch:us_east_1:123456789012:alarm:MyAlarm":        false,
+		"arn:aws:cloudwatch:us-east-1:123456789012:dashboard:MyAlarm":    false,
+		"prefix arn:aws:cloudwatch:us-east-1:123456789012:alarm:MyAlarm": false,
+	}
+	for arn, want := range tests {
+		if got := ValidateCloudWatchAlarmARN(arn); got != want {
+			t.Errorf("ValidateCloudWatchAlarmARN(%q) = %v, want %v", arn, got, want)
+		}
+	}
+}
+
 func TestTerminationProtectionChanged(t *testing.T) {
 	tests := []struct {
 		deployed *bool

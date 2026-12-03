@@ -113,6 +113,7 @@ type options struct {
 	execute          string // the name of an existing change set to execute
 	pollingInterval  time.Duration
 	notificationARNs []string
+	rollbackConf     *types.RollbackConfiguration
 	ctx              context.Context
 	exploration      func(context.Context) (aws.Config, error) // the diagnoser's exploration access
 }
@@ -158,7 +159,7 @@ func (e *env) prepare(t *testing.T, o options) (*ChangeSet, error) {
 	if err != nil {
 		return nil, err
 	}
-	return Prepare(ctx, PrepareOptions{Target: target, StackInputs: StackInputs{Template: body, Parameters: params.API, Tags: StackTags(nil, stack.Tags), NotificationARNs: arns}, ChangeSet: o.changeSet, NoExecute: o.noExecute, Force: o.force})
+	return Prepare(ctx, PrepareOptions{Target: target, StackInputs: StackInputs{Template: body, Parameters: params.API, Tags: StackTags(nil, stack.Tags), NotificationARNs: arns, RollbackConfiguration: o.rollbackConf}, ChangeSet: o.changeSet, NoExecute: o.noExecute, Force: o.force})
 }
 
 // deploy deploys the stack as upstream's deployStack does with the change-set and execute-change-set methods, as K.3 will: prepare, or describe the existing change set, then execute, and clean up a change set left unexecuted.

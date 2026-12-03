@@ -1896,3 +1896,65 @@ func TestResourcesOutputsAndRetention(t *testing.T) {
 		})
 	})
 }
+
+func TestRollbackConfiguration(t *testing.T) {
+	const alarm = "arn:aws:cloudwatch:us-east-1:123456789012:alarm:A"
+	conf := func(minutes int32, arns ...string) *types.RollbackConfiguration {
+		rc := &types.RollbackConfiguration{RollbackTriggers: []types.RollbackTrigger{}, MonitoringTimeInMinutes: aws.Int32(minutes)}
+		for _, arn := range arns {
+			rc.RollbackTriggers = append(rc.RollbackTriggers, types.RollbackTrigger{Arn: aws.String(arn), Type: aws.String("AWS::CloudWatch::Alarm")})
+		}
+		return rc
+	}
+	wantConf := func(t *testing.T, cfn *cloudformation.Client, minutes int32, triggers int) {
+		t.Helper()
+		rc := describeStack(t, cfn, "S").RollbackConfiguration
+		if rc == nil || aws.ToInt32(rc.MonitoringTimeInMinutes) != minutes || len(rc.RollbackTriggers) != triggers {
+			t.Errorf("RollbackConfiguration = %+v, want %d minutes and %d triggers", rc, minutes, triggers)
+		}
+	}
+	t.Run("CreateStack sets it", func(t *testing.T) {
+		run(t, func(t *testing.T, m *awsfake.CloudFormation, cfn *cloudformation.Client) {
+			if _, err := cfn.CreateStack(t.Context(), &cloudformation.CreateStackInput{StackName: aws.String("S"), TemplateBody: aws.String(templateWithResource), RollbackConfiguration: conf(5, alarm)}); err != nil {
+				t.Fatal(err)
+			}
+			flush()
+			wantConf(t, cfn, 5, 1)
+		})
+	})
+	t.Run("UpdateStack with only a new configuration is an update, and one without keeps the stack's", func(t *testing.T) {
+		run(t, func(t *testing.T, m *awsfake.CloudFormation, cfn *cloudformation.Client) {
+			m.CreateStackSync(awsfake.StackSetup{Name: "S", TemplateBody: templateWithResource, RollbackConfiguration: conf(5, alarm)})
+			if _, err := cfn.UpdateStack(t.Context(), &cloudformation.UpdateStackInput{StackName: aws.String("S"), TemplateBody: aws.String(templateWithResource), RollbackConfiguration: conf(0)}); err != nil {
+				t.Fatal(err)
+			}
+			flush()
+			wantConf(t, cfn, 0, 0)
+			_, err := cfn.UpdateStack(t.Context(), &cloudformation.UpdateStackInput{StackName: aws.String("S"), TemplateBody: aws.String(templateWithResource)})
+			wantAPIError(t, err, "ValidationError", "No updates are to be performed.")
+			_, err = cfn.UpdateStack(t.Context(), &cloudformation.UpdateStackInput{StackName: aws.String("S"), TemplateBody: aws.String(templateWithResource), RollbackConfiguration: conf(0)})
+			wantAPIError(t, err, "ValidationError", "No updates are to be performed.")
+		})
+	})
+	t.Run("a change set with only a new configuration has changes, and its execution sets it", func(t *testing.T) {
+		run(t, func(t *testing.T, m *awsfake.CloudFormation, cfn *cloudformation.Client) {
+			m.CreateStackSync(awsfake.StackSetup{Name: "S", TemplateBody: templateWithResource})
+			createChangeSet(t, cfn, &cloudformation.CreateChangeSetInput{StackName: aws.String("S"), ChangeSetName: aws.String("CS"), TemplateBody: aws.String(templateWithResource), RollbackConfiguration: conf(30, alarm)})
+			flush()
+			executeChangeSet(t, cfn, &cloudformation.ExecuteChangeSetInput{StackName: aws.String("S"), ChangeSetName: aws.String("CS")})
+			flush()
+			wantConf(t, cfn, 30, 1)
+		})
+	})
+	t.Run("a failed update rolls it back", func(t *testing.T) {
+		run(t, func(t *testing.T, m *awsfake.CloudFormation, cfn *cloudformation.Client) {
+			m.CreateStackSync(awsfake.StackSetup{Name: "S", TemplateBody: templateWithResource, RollbackConfiguration: conf(5, alarm)})
+			createChangeSet(t, cfn, &cloudformation.CreateChangeSetInput{StackName: aws.String("S"), ChangeSetName: aws.String("CS"), TemplateBody: aws.String(templateWithFailingResource), RollbackConfiguration: conf(0)})
+			flush()
+			executeChangeSet(t, cfn, &cloudformation.ExecuteChangeSetInput{StackName: aws.String("S"), ChangeSetName: aws.String("CS")})
+			flush()
+			wantStatus(t, cfn, "S", types.StackStatusUpdateRollbackComplete)
+			wantConf(t, cfn, 5, 1)
+		})
+	})
+}

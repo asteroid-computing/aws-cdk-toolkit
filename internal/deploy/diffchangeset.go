@@ -23,7 +23,7 @@ type DiffChangeSetOptions struct {
 	// Its other fields aren't used, since the change set is never executed.
 	Target
 
-	// StackInputs are the change set's Template, published already if it was uploaded, Parameters, Tags and RoleARN; its NotificationARNs aren't sent, as upstream's aren't.
+	// StackInputs are the change set's Template, published already if it was uploaded, Parameters, Tags and RoleARN; its NotificationARNs and RollbackConfiguration aren't sent, as upstream's aren't.
 	StackInputs
 
 	// Name is the change set's name; empty means cdk-diff-change-set-<uuid>.

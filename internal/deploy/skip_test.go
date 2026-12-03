@@ -55,7 +55,7 @@ func (e *env) deployOrSkip(t *testing.T, o skipOptions) (Result, error) {
 	if err != nil {
 		return nil, err
 	}
-	opts := PrepareOptions{Target: target, StackInputs: StackInputs{Parameters: params.API, Tags: StackTags(o.tags, stack.Tags), NotificationARNs: arns}, ChangeSet: o.changeSet, NoExecute: o.noExecute, Force: o.force}
+	opts := PrepareOptions{Target: target, StackInputs: StackInputs{Parameters: params.API, Tags: StackTags(o.tags, stack.Tags), NotificationARNs: arns, RollbackConfiguration: o.rollbackConf}, ChangeSet: o.changeSet, NoExecute: o.noExecute, Force: o.force}
 	if d, err := CanSkip(ctx, opts, template, params, o.skip); d != nil || err != nil {
 		return d, err
 	}
@@ -166,6 +166,35 @@ func TestCanSkip(t *testing.T) {
 		e.deployOrSkip(t, skipOptions{options: options{notificationARNs: []string{"arn:aws:sns:bermuda-triangle-1337:123456789012:MagicTopic"}}})
 		e.wantNotSkipped(t, "notification arns have changed")
 	})
+	run(t, "rollback configuration is passed through to CloudFormation", func(t *testing.T, e *env) {
+		e.givenStackExists(func(s *awsfake.StackSetup) { s.TemplateBody = defaultTargetTemplate })
+		if _, err := e.deployOrSkip(t, skipOptions{options: options{rollbackConf: rollbackConf(10, alarm)}}); err != nil {
+			t.Fatal(err)
+		}
+		awsfake.WantParams(t, e.calls("CreateChangeSet")[0], map[string]string{
+			"RollbackConfiguration.RollbackTriggers.member.1.Arn":  alarm,
+			"RollbackConfiguration.RollbackTriggers.member.1.Type": "AWS::CloudWatch::Alarm",
+			"RollbackConfiguration.MonitoringTimeInMinutes":        "10",
+		})
+	})
+	run(t, "deploy is skipped if rollback configuration is the same", func(t *testing.T, e *env) {
+		e.givenStackExists(func(s *awsfake.StackSetup) {
+			s.TemplateBody = defaultTargetTemplate
+			s.RollbackConfiguration = rollbackConf(10, alarm)
+		})
+		res, err := e.deployOrSkip(t, skipOptions{options: options{rollbackConf: rollbackConf(10, alarm)}})
+		e.wantSkipped(t, res, err)
+	})
+	run(t, "deploy is not skipped if rollback configuration is different", func(t *testing.T, e *env) {
+		e.givenStackExists(func(s *awsfake.StackSetup) {
+			s.TemplateBody = defaultTargetTemplate
+			s.RollbackConfiguration = rollbackConf(10, alarm)
+		})
+		if _, err := e.deployOrSkip(t, skipOptions{options: options{rollbackConf: rollbackConf(30, alarm)}}); err != nil {
+			t.Fatal(err)
+		}
+		e.wantNotSkipped(t, "rollback configuration has changed")
+	})
 	run(t, "deploy not skipped if template did not change and --force is applied", func(t *testing.T, e *env) {
 		e.givenStackExists(func(s *awsfake.StackSetup) { s.TemplateBody = defaultTargetTemplate })
 		e.deployOrSkip(t, skipOptions{options: options{force: true}})
@@ -235,6 +264,62 @@ func TestCanSkip(t *testing.T) {
 			t.Errorf("messages = %+v, want the hotswap skip announced", e.rec.Messages())
 		}
 	})
+}
+
+const alarm = "arn:aws:cloudwatch:bermuda-triangle-1337:123456789012:alarm:MyAlarm"
+
+// rollbackConf returns a rollback configuration of metric alarms with the monitoring time in minutes, none when minutes is negative.
+func rollbackConf(minutes int32, arns ...string) *types.RollbackConfiguration {
+	rc := &types.RollbackConfiguration{RollbackTriggers: []types.RollbackTrigger{}}
+	for _, arn := range arns {
+		rc.RollbackTriggers = append(rc.RollbackTriggers, types.RollbackTrigger{Arn: aws.String(arn), Type: aws.String("AWS::CloudWatch::Alarm")})
+	}
+	if minutes >= 0 {
+		rc.MonitoringTimeInMinutes = aws.Int32(minutes)
+	}
+	return rc
+}
+
+// Rollback configurations the skip check compares, beyond upstream's tests: rollbackConfigurationEquals' order and default, and what an unmanaged configuration leaves alone.
+func TestCanSkipRollbackConfiguration(t *testing.T) {
+	const other = "arn:aws:cloudwatch:bermuda-triangle-1337:123456789012:alarm:Other"
+	tests := []struct {
+		name     string
+		deployed *types.RollbackConfiguration
+		want     *types.RollbackConfiguration
+		skip     bool
+	}{
+		{"triggers in another order are the same", rollbackConf(5, alarm, other), rollbackConf(5, other, alarm), true},
+		{"a missing monitoring time is 0", rollbackConf(-1, alarm), rollbackConf(0, alarm), true},
+		{"a missing monitoring time is 0 the other way round", rollbackConf(0, alarm), rollbackConf(-1, alarm), true},
+		{"an unmanaged configuration isn't compared", rollbackConf(10, alarm), nil, true},
+		{"a stack without a configuration has no triggers", nil, rollbackConf(-1), true},
+		{"clearing a stack's triggers is a change", rollbackConf(-1, alarm), rollbackConf(-1), false},
+		{"setting triggers on a stack without them is a change", nil, rollbackConf(-1, alarm), false},
+		{"another trigger is a change", rollbackConf(-1, alarm), rollbackConf(-1, other), false},
+		{"another type is a change", rollbackConf(-1, alarm), &types.RollbackConfiguration{RollbackTriggers: []types.RollbackTrigger{{Arn: aws.String(alarm), Type: aws.String("AWS::CloudWatch::CompositeAlarm")}}}, false},
+		{"one more trigger is a change", rollbackConf(-1, alarm), rollbackConf(-1, alarm, other), false},
+	}
+	for _, tt := range tests {
+		run(t, tt.name, func(t *testing.T, e *env) {
+			e.givenStackExists(func(s *awsfake.StackSetup) {
+				s.TemplateBody = defaultTargetTemplate
+				s.RollbackConfiguration = tt.deployed
+			})
+			res, err := e.deployOrSkip(t, skipOptions{options: options{rollbackConf: tt.want}})
+			if tt.skip {
+				e.wantSkipped(t, res, err)
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			e.wantNotSkipped(t, "rollback configuration has changed")
+			if s, _ := e.m.Stack("withouterrors"); !slices.EqualFunc(s.RollbackConfiguration.RollbackTriggers, tt.want.RollbackTriggers, func(a, b types.RollbackTrigger) bool { return *a.Arn == *b.Arn && *a.Type == *b.Type }) {
+				t.Errorf("stack's triggers = %+v, want %+v", s.RollbackConfiguration.RollbackTriggers, tt.want.RollbackTriggers)
+			}
+		})
+	}
 }
 
 // writeCache writes the hotswap template cache of stack in testEnvironment, holding template as the deployed root template.

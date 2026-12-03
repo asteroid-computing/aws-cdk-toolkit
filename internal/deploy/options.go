@@ -64,6 +64,15 @@ func ValidateSNSTopicARN(arn string) bool {
 	return snsTopicARN.MatchString(arn)
 }
 
+// cloudWatchAlarmARN is upstream's validateCloudWatchAlarmArn, /^arn:[a-z0-9\-]+:cloudwatch:[a-z0-9\-]+:[0-9]+:alarm:.+$/i, with its case-insensitive letters spelled out, because Go's case folding, unlike JavaScript's, would also match the Kelvin sign and the long s, and its dot as the characters JavaScript's matches.
+var cloudWatchAlarmARN = regexp.MustCompile(`^[Aa][Rr][Nn]:[A-Za-z0-9-]+:[Cc][Ll][Oo][Uu][Dd][Ww][Aa][Tt][Cc][Hh]:[A-Za-z0-9-]+:[0-9]+:[Aa][Ll][Aa][Rr][Mm]:[^\n\r\x{2028}\x{2029}]+$`)
+
+// ValidateCloudWatchAlarmARN reports whether arn is a CloudWatch alarm's, a metric alarm's or a composite alarm's, in any partition: upstream's validateCloudWatchAlarmArn.
+// The alarm's name may hold any character but a line break.
+func ValidateCloudWatchAlarmARN(arn string) bool {
+	return cloudWatchAlarmARN.MatchString(arn)
+}
+
 // TerminationProtectionChanged reports whether a stack's termination protection must be updated to want, given its deployed setting, which is off when unknown.
 func TerminationProtectionChanged(deployed *bool, want bool) bool {
 	return aws.ToBool(deployed) != want
