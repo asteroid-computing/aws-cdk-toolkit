@@ -432,7 +432,12 @@
 //   - with IncludeMoves, a resource's location is its stack's CloudFormation name and its logical ID, as the moves name it, where upstream's uses the display name, so that a stack in a stage or with its own stack name never has its moves marked; the header still shows the display name.
 //
 // A stack without a template asset whose template is too large to pass directly has it uploaded to the staging bucket before its change set is created, as a deployment's is, and so does online validation's, where upstream adds it to an asset manifest it discards, so that the change set names an object never uploaded, fails, and the diff falls back to the templates.
-// It doesn't read migrate.json, which upstream's reads to diff the resources it names as an import.
+// [DiffOptions.MigrateFile] diffs a migration, as upstream's diff of migrate.json does: when the file applies to the first selected stack's environment, that stack's template is diffed without its CDKMetadata resource and its Outputs, as the migration submits it, every changed resource is marked as an import, with the note that parameters and rules created during migration don't affect resource configuration, and the change set is an IMPORT of the resources the file names.
+// It departs from upstream's in three places:
+//
+//   - the migrate file is the one the caller names, never migrate.json in the working directory, and one that is missing or malformed is an error, unless the diff is against a local file, which ignores it;
+//   - the file applies to the first selected stack alone, the one a deployment migrates, where upstream's applies it to every selected stack in its environment, whose change sets then name resources their templates don't have;
+//   - the IMPORT change set leaves out nested stacks, as a deployment's import does, where upstream's includes them.
 //
 // # Hotswap
 //
