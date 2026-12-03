@@ -80,10 +80,10 @@ func TestRollbackConfigurationCloudFormation(t *testing.T) {
 	}{
 		{"throws when more than 5 triggers are specified", &RollbackConfiguration{Triggers: sixTriggers}, "a maximum of 5 rollback triggers can be specified, got 6"},
 		{"throws on an invalid alarm arn", &RollbackConfiguration{Triggers: []RollbackTrigger{{ARN: "arn:aws:sns:us-east-1:123456789012:not-an-alarm"}}}, "rollback trigger arn arn:aws:sns:us-east-1:123456789012:not-an-alarm is not a valid CloudWatch alarm arn"},
-		{"throws when monitoring time -1 is out of range", &RollbackConfiguration{MonitoringTime: -time.Minute}, "monitoring time must be a whole number between 0 and 180 minutes, got -1m0s"},
-		{"throws when monitoring time 181 is out of range", &RollbackConfiguration{MonitoringTime: 181 * time.Minute}, "monitoring time must be a whole number between 0 and 180 minutes, got 3h1m0s"},
-		{"throws when monitoring time 12.5 is not a whole number", &RollbackConfiguration{MonitoringTime: 12*time.Minute + 30*time.Second}, "monitoring time must be a whole number between 0 and 180 minutes, got 12m30s"},
-		{"throws when monitoring time 1ns is not a whole number", &RollbackConfiguration{MonitoringTime: 1}, "monitoring time must be a whole number between 0 and 180 minutes, got 1ns"},
+		{"throws when monitoring time -1 is out of range", &RollbackConfiguration{MonitoringTime: -time.Minute}, "monitoring time must be a whole number between 0 and 180 minutes, got -1"},
+		{"throws when monitoring time 181 is out of range", &RollbackConfiguration{MonitoringTime: 181 * time.Minute}, "monitoring time must be a whole number between 0 and 180 minutes, got 181"},
+		{"throws when monitoring time 12.5 is not a whole number", &RollbackConfiguration{MonitoringTime: 12*time.Minute + 30*time.Second}, "monitoring time must be a whole number between 0 and 180 minutes, got 12.5"},
+		{"throws when monitoring time 1ns is not a whole number", &RollbackConfiguration{MonitoringTime: 1}, "monitoring time must be a whole number between 0 and 180 minutes, got 1.6666666666666667e-11"},
 	}
 	for _, tt := range invalid {
 		t.Run(tt.name, func(t *testing.T) {

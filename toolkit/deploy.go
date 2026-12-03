@@ -282,7 +282,7 @@ func (c *RollbackConfiguration) cloudFormation() (*types.RollbackConfiguration, 
 		out.RollbackTriggers = append(out.RollbackTriggers, types.RollbackTrigger{Arn: aws.String(tr.ARN), Type: aws.String(string(cmp.Or(tr.Type, RollbackTriggerAlarm)))})
 	}
 	if t := c.MonitoringTime; t%time.Minute != 0 || t < 0 || t > maxMonitoringTime {
-		return nil, invalid("monitoring time must be a whole number between 0 and %d minutes, got %s", int(maxMonitoringTime/time.Minute), t)
+		return nil, invalid("monitoring time must be a whole number between 0 and %d minutes, got %v", int(maxMonitoringTime/time.Minute), t.Minutes())
 	}
 	out.MonitoringTimeInMinutes = aws.Int32(int32(c.MonitoringTime / time.Minute))
 	return out, nil
