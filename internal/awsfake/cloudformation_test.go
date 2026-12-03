@@ -1984,6 +1984,11 @@ func TestImportChangeSet(t *testing.T) {
 			if st, _ := m.Stack("S"); st.PhysicalIDs["Queue"] != "url" {
 				t.Errorf("physical IDs = %v, want the queue's URL", st.PhysicalIDs)
 			}
+			createChangeSet(t, cfn, &cloudformation.CreateChangeSetInput{StackName: aws.String("T"), ChangeSetName: aws.String("CS"), ChangeSetType: types.ChangeSetTypeImport, TemplateBody: aws.String(queue), ResourcesToImport: importQueue("url")})
+			flush()
+			if cs := describeChangeSet(t, cfn, "T", "CS"); cs.Status != types.ChangeSetStatusFailed {
+				t.Errorf("second import = %s, want FAILED, since the queue is in a stack", cs.Status)
+			}
 		})
 	})
 	t.Run("a resource a stack retained can be imported", func(t *testing.T) {
@@ -2006,12 +2011,16 @@ func TestImportChangeSet(t *testing.T) {
 		"a resource without a DeletionPolicy": {`{"Resources":{"Queue":{"Type":"AWS::SQS::Queue"}}}`, importQueue("url"), "must have a DeletionPolicy"},
 		"a resource that doesn't exist":       {queue, importQueue("elsewhere"), "does not exist"},
 		"a resource not in the template":      {`{"Resources":{"Other":{"Type":"AWS::SQS::Queue","DeletionPolicy":"Retain"}}}`, append(importQueue("url"), types.ResourceToImport{LogicalResourceId: aws.String("Other"), ResourceType: aws.String("AWS::SQS::Queue"), ResourceIdentifier: map[string]string{"QueueUrl": "url"}}), "Resource Queue to import is not in the template"},
+		"a resource already in the stack":     {queue, importQueue("url"), "already in the stack"},
 		"a resource of another type":          {`{"Resources":{"Queue":{"Type":"AWS::SNS::Topic","DeletionPolicy":"Retain"}}}`, importQueue("url"), "of type AWS::SNS::Topic in the template"},
 	}
 	for name, tt := range refused {
 		t.Run("an import is refused for "+name, func(t *testing.T) {
 			run(t, func(t *testing.T, m *awsfake.CloudFormation, cfn *cloudformation.Client) {
 				m.AddImportable("AWS::SQS::Queue", map[string]string{"QueueUrl": "url"})
+				if tt.reason == "already in the stack" {
+					m.CreateStackSync(awsfake.StackSetup{Name: "S", TemplateBody: queue})
+				}
 				if cs := importInto(t, cfn, tt.template, tt.resources); cs.Status != types.ChangeSetStatusFailed || !strings.Contains(aws.ToString(cs.StatusReason), tt.reason) {
 					t.Errorf("change set = %s (%s), want FAILED with %q", cs.Status, aws.ToString(cs.StatusReason), tt.reason)
 				}

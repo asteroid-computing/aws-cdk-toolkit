@@ -55,8 +55,8 @@ import (
 //     A change set of the same name on the stack, whatever its status, is AlreadyExistsException.
 //     The change set starts CREATE_PENDING and UNAVAILABLE; after the delay, its changes are the override set for it, a synthetic Modify of TemplateURLChange when a template URL was given, or else computed: Add, Remove, and Modify (Replacement "False") of resources whose Properties differ, and a synthetic Modify of TemplateChange when only other sections differ.
 //     With no changes it is FAILED, "The submitted information didn't contain changes.", UNAVAILABLE, unless the changes weren't overridden and the stack is in a FAILED or ROLLBACK status, or the template, tags or parameters differ: then, as with changes, CREATE_COMPLETE and AVAILABLE.
-//   - An IMPORT change set's changes are an Import of each resource it imports; it is FAILED, as CloudFormation refuses the import, when it imports nothing, when its template adds a resource it doesn't import, or when a resource it imports isn't in its template with its type and a DeletionPolicy, or isn't outside any stack: added with [CloudFormation.AddImportable], or retained by a stack, matched by any identifier whose value is its physical ID.
-//     Its execution is IMPORT_IN_PROGRESS and IMPORT_COMPLETE, the resources' physical IDs the values of their identifiers' first keys, or IMPORT_ROLLBACK_IN_PROGRESS and IMPORT_ROLLBACK_COMPLETE, restoring the stack, whatever DisableRollback says.
+//   - An IMPORT change set's changes are an Import of each resource it imports; it is FAILED, as CloudFormation refuses the import, when it imports nothing, when its template adds a resource it doesn't import, or when a resource it imports isn't in its template with its type and a DeletionPolicy, or isn't outside any stack: added with [CloudFormation.AddImportable], or retained by a stack, matched by any identifier whose value is its physical ID; or is already in the stack.
+//     Its execution is IMPORT_IN_PROGRESS and IMPORT_COMPLETE, the resources' physical IDs the values of their identifiers' first keys, or IMPORT_ROLLBACK_IN_PROGRESS and IMPORT_ROLLBACK_COMPLETE, restoring the stack, whatever DisableRollback says; a resource imported is no longer outside any stack.
 //   - A change set records the DeploymentConfig it was created with, and DescribeChangeSet returns it with CloudFormation's defaults: STANDARD, and rollback disabled for EXPRESS and not for STANDARD, as upstream's model does; a stack's DeploymentConfig, which DescribeStacks returns, is only what a test set up, since no operation records it.
 //   - DescribeChangeSet, ExecuteChangeSet, DeleteChangeSet and GetTemplate with a change set take its name, with the stack's, or its ARN, with or without the stack's; a missing change set is ChangeSetNotFound.
 //   - ExecuteChangeSet: the change set must be AVAILABLE, else InvalidChangeSetStatus; it is removed from the stack at once, other change sets left alone, and its template, its non-empty parameters, tags and capabilities, and its rollback configuration, if it was sent one, are applied.
@@ -1050,9 +1050,13 @@ func (m *CloudFormation) finishImport(st *FakeStack, cs *FakeChangeSet) {
 	for _, r := range cs.ResourcesToImport {
 		id, typ := aws.ToString(r.LogicalResourceId), aws.ToString(r.ResourceType)
 		def, ok := field(resources, id).(*cfntemplate.Object)
+		_, held := current.Get(id)
 		switch {
 		case !ok:
 			fail("Resource %s to import is not in the template", id)
+			return
+		case held:
+			fail("Resource %s to import is already in the stack", id)
 			return
 		case field(def, "Type") != typ:
 			fail("Resource %s to import is of type %s in the template, not %s", id, field(def, "Type"), typ)
@@ -1082,6 +1086,16 @@ func (m *CloudFormation) isImportable(resourceType string, identifier map[string
 		}
 	}
 	return false
+}
+
+// taken removes an imported resource from those outside any stack, so that it can't be imported again.
+func (m *CloudFormation) taken(resourceType string, identifier map[string]string) {
+	m.importable = slices.DeleteFunc(m.importable, func(r importable) bool {
+		return r.resourceType == resourceType && maps.Equal(r.identifier, identifier)
+	})
+	m.retained = slices.DeleteFunc(m.retained, func(r RetainedResource) bool {
+		return r.Type == resourceType && slices.Contains(slices.Collect(maps.Values(identifier)), r.PhysicalID)
+	})
 }
 
 // firstIdentifier returns the value of an import's identifier with the first key, which the model takes as the resource's physical ID.
@@ -1216,6 +1230,9 @@ func (m *CloudFormation) executeChangeSet(r cfnRequest) (any, *cfnError) {
 	m.after(func() {
 		switch {
 		case !m.shouldFail(exec.Template):
+			for _, r := range exec.ResourcesToImport {
+				m.taken(aws.ToString(r.ResourceType), r.ResourceIdentifier)
+			}
 			m.completeDeployment(st, previous.Template, exec.Template)
 			m.transition(st, complete, "", op)
 		case disableRollback:
