@@ -33,6 +33,7 @@ import (
 	"github.com/asteroid-computing/aws-cdk-toolkit/internal/hotswap"
 	"github.com/asteroid-computing/aws-cdk-toolkit/internal/iohelper"
 	"github.com/asteroid-computing/aws-cdk-toolkit/internal/logsmonitor"
+	"github.com/asteroid-computing/aws-cdk-toolkit/internal/resourceimport"
 	"github.com/asteroid-computing/aws-cdk-toolkit/internal/stackevents"
 	"github.com/asteroid-computing/aws-cdk-toolkit/internal/validation"
 	"github.com/asteroid-computing/aws-cdk-toolkit/internal/workgraph"
@@ -85,6 +86,12 @@ type DeployOptions struct {
 
 	// Tags are the stacks' tags, in place of each stack's own (EG-7).
 	Tags []Tag
+
+	// MigrateFile, when set, names a resources file `cdk migrate` wrote, such as the migrate.json beside the app it wrote: upstream's migrate.json, which upstream reads from the process's working directory.
+	// When its Source is "localfile", or the ARN of a stack in the first selected stack's environment, that stack is first created by importing the resources the file names, and the file is deleted once they are imported; the deployment then deploys the stack as usual, adding its outputs and its CDKMetadata resource.
+	// The import sends the role, the method and the rollback setting, keeps the deployed parameter values, and polls at StackEventPollingInterval; it sends none of the other options, such as the tags and the notification ARNs, which the deployment that follows applies, as upstream's sends none.
+	// It isn't read for [ExecuteChangeSetDeployment], which upstream doesn't migrate for.
+	MigrateFile string
 
 	// OutputsFile, when set, is where the outputs of the stacks deployed are written, as JSON, in the format of the CDK CLI's --outputs-file (G.11).
 	// The file is written once, when Deploy returns, however it returns, once the stacks are selected, with the outputs of the stacks that deployed.
@@ -353,6 +360,10 @@ type DeployedStack struct {
 // A stack hotswapped gets a recommendation to include --revert-drift in its next deployment that isn't a hotswap; one that can't be is deployed by the fallback, whose CloudFormation calls carry the user agent cdk-hotswap/fallback, or, without a fallback, left as it is, a no-op.
 // A failed hotswap fails the stack, and isn't deployed by the fallback.
 //
+// With opts.MigrateFile, unless the method is [ExecuteChangeSetDeployment], the file is read and checked before any AWS call, failing with a [cdkerr.KindToolkit] error naming it when it is missing or malformed; then, when it applies to the first selected stack's environment, that stack is created by importing the resources it names, as upstream's migration creates it, before any asset is published: "<display name>: creating stack for resource migration..." and "...: importing resources into stack...", an IMPORT change set of a copy of the stack's template without its CDKMetadata resource and its Outputs, executed without asking CDK_TOOLKIT_I5060, "✅  <display name>", CDK_TOOLKIT_I5002 with the time it took, the file deleted, and "...: applying CDKMetadata and Outputs to stack (if applicable)...".
+// The import keeps the deployed parameter values and is skipped when it would change nothing, as a deployment is; a failure sends CDK_TOOLKIT_E3900 and fails the deployment before anything else is deployed, and keeps the file.
+// A direct method, or a hotswap one whose fallback is direct, fails the import with Code "ImportRequiresChangeSet", and a change set that isn't executed, or a hotswap method without a fallback, fails it naming the file, before the stack is looked up; a stack that must be rolled back first fails it with Code "ImportNeedsRollback", after its change set is removed.
+//
 // The deployment is a span, CDK_TOOLKIT_I5100 to CDK_TOOLKIT_I5001.
 // A stack paused in a failed state is rolled back first, as [Toolkit.Rollback] rolls it back, with opts.RoleARN and the polling interval, once CDK_TOOLKIT_I5050 confirms it, and deployed again with rollback enabled: through a new change set, the deployment's or a hotswap's fallback's, which CDK_TOOLKIT_I5060 asks about again, with the rolled-back stack's diff, unless it has no changes, or directly or by a hotswap, without asking again.
 // A change set that replaces a resource with rollback disabled, in express mode too, asks CDK_TOOLKIT_I5050 too, and a standard one is then executed again, the change set approved, with rollback enabled, where upstream prepares a new one and executes it.
@@ -366,11 +377,18 @@ type DeployedStack struct {
 // A stack's error is "<stack name> failed: " and its cause, which errors.Is and errors.As find, as they do a cancellation's (K.3-D11); the errors of stacks that failed together are joined.
 // A change set the deployment prepared and didn't execute is deleted on every way out, and with it a stack that was only its shell.
 //
-// It departs from upstream in eighteen places:
+// It departs from upstream in twenty-five places:
 //
 //   - a negative Concurrency or AssetBuildConcurrency is refused before synthesis, and an AssetBuildConcurrency of zero means 1, where upstream's work graph never settles for either (G.8-D5, I.1-D4);
 //   - an invalid RollbackConfiguration is refused before synthesis, with Code "InvalidRollbackConfiguration", where upstream refuses it as it deploys each stack with resources;
 //   - a RollbackConfiguration's monitoring time is always sent, a zero MonitoringTime as 0, where upstream sends none when none is given;
+//   - the migrate file is the one MigrateFile names, where upstream reads and deletes migrate.json in the process's working directory;
+//   - a migrate file that is missing or malformed fails the deployment before any AWS call, where upstream deploys as if there were none;
+//   - a migration through a change set that isn't executed, or a hotswap without a fallback, is refused before the stack is looked up, where upstream imports nothing and still deletes the file;
+//   - the direct method is refused before the stack is looked up, where upstream refuses it after deleting a stack whose creation failed;
+//   - the migration's import submits a copy of the stack's template, so that the deployment that follows, and its approval, see the synthesized template with its Outputs and CDKMetadata, where upstream strips the stack's own template and deploys a stack whose template isn't published from the stripped one;
+//   - an import into a stack that must be rolled back first removes its change set and fails with Code "ImportNeedsRollback", where upstream leaves the change set and fails with an internal error;
+//   - the migration's import polls at StackEventPollingInterval, where upstream's polls at the defaults, and CDK_TOOLKIT_I5002's text has no stray quotes;
 //   - when a stack fails, the stacks deployed until then are returned beside the errors of every stack that failed, joined, where upstream rejects with the last error only (EI-1, EI-4);
 //   - each result's environment is resolved (G.8-D6);
 //   - the CDK_TOOLKIT_I5060 request carries the change set, which upstream's lacks, and its diffs as a tree of the stack and its nested stacks, where upstream's are a map by name;
@@ -478,6 +496,14 @@ func (t *Toolkit) deploy(ctx context.Context, sv services, a *cloudassembly.Asse
 		return &DeployResult{Stacks: []DeployedStack{}}, nil
 	}
 
+	// The migrate file is read and checked before any AWS call, as a file the caller names.
+	var migrateFile *resourceimport.MigrateFile
+	if _, ok := d.method.(*ExecuteChangeSetDeployment); !ok && opts.MigrateFile != "" {
+		if migrateFile, err = resourceimport.ReadMigrateFile(opts.MigrateFile); err != nil {
+			return nil, err
+		}
+	}
+
 	g, err := workgraph.Build(selection.Stacks, workgraph.BuildOptions{JustInTime: opts.AssetBuildTime == AssetBuildJustInTime})
 	if err != nil {
 		return nil, err
@@ -486,14 +512,19 @@ func (t *Toolkit) deploy(ctx context.Context, sv services, a *cloudassembly.Asse
 	if err != nil {
 		return nil, err
 	}
+	d.registry = t.newRegistry(io)
+	d.access = awsauth.NewAccess(p, io, d.registry)
+	d.steps = newAssetSteps(io, d.access, d.registry)
+	if migrateFile != nil {
+		if err := d.migrate(ctx, selection.Stacks[0], migrateFile); err != nil {
+			return nil, err
+		}
+	}
 	if _, ok := d.method.(*HotswapDeployment); ok {
 		if err := io.Notify(ctx, iohost.ToolkitW5400.Msg("⚠️ Hotswap deployments deliberately introduce CloudFormation drift to speed up deployments\n⚠️ They should only be used for development - never use them for your production Stacks!", nil)); err != nil {
 			return nil, err
 		}
 	}
-	d.registry = t.newRegistry(io)
-	d.access = awsauth.NewAccess(p, io, d.registry)
-	d.steps = newAssetSteps(io, d.access, d.registry)
 	// The published assets are left out for every method, the execute-change-set method's included, as upstream's are.
 	if !opts.ForceAssetPublishing {
 		if err := g.RemovePublished(ctx, io, d.steps.isPublished); err != nil {

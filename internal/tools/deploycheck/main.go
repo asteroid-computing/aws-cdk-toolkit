@@ -5,7 +5,7 @@
 //
 // Run it from the repository root, with credentials for the account to deploy to:
 //
-//	go run ./internal/tools/deploycheck [-profile name] [-region name] [-no-rollback] [-force] [-orphan ids] [-concurrency n] [-outputs-file path] [-method name] [-change-set name] [-since ms] [-for duration] [-v] <command> <assembly dir> [stack] [change set]
+//	go run ./internal/tools/deploycheck [-profile name] [-region name] [-no-rollback] [-force] [-orphan ids] [-concurrency n] [-outputs-file path] [-method name] [-change-set name] [-migrate-file path] [-since ms] [-for duration] [-v] <command> <assembly dir> [stack] [change set]
 //
 // The commands are:
 //
@@ -18,11 +18,12 @@
 //   - status: print the stack's status and the logical IDs of the resources of the template GetTemplate returns for it, as JSON;
 //   - destroy: delete the stack, if it exists, and wait for it to go, with deploy.Destroy (G.8);
 //   - destroy-app: destroy every stack of the assembly with Toolkit.Destroy, two at once, which takes no stack (G.8-D7);
-//   - deploy-app: deploy every stack of the assembly with Toolkit.Deploy, which takes no stack: -concurrency stacks at once, with rollback disabled by -no-rollback, forced by -force, by the method -method names, change-set (the default), direct, execute-change-set or hotswap, a hotswap deployment that skips the changes it can't hotswap, executing the change set -change-set names, and writing -outputs-file;
-//     it prints what came of it as JSON, {"stacks": [{"name": ..., "noOp": ...}], "requests": [codes], "codes": [codes], "error": ...}, the requests and messages the host was sent, by code, and the error's Code, or its text, and exits with status 1 when the deployment failed;
+//   - deploy-app: deploy every stack of the assembly with Toolkit.Deploy, which takes no stack: -concurrency stacks at once, with rollback disabled by -no-rollback, forced by -force, by the method -method names, change-set (the default), direct, execute-change-set or hotswap, a hotswap deployment that skips the changes it can't hotswap, executing the change set -change-set names, writing -outputs-file, and migrating the resources -migrate-file names into the first stack;
+//     it prints what came of it as JSON, {"stacks": [{"name": ..., "noOp": ..., "outputs": {...}}], "requests": [codes], "codes": [codes], "error": ...}, the requests and messages the host was sent, by code, and the error's Code, or its text, and exits with status 1 when the deployment failed;
 //   - rollback-app: roll back every stack of the assembly with Toolkit.Rollback, which takes no stack, with -force and -orphan as for rollback, and prints {"stacks": [{"name": ..., "result": ...}], "error": ...}, exiting with status 1 when the rollback failed (K.3-D13);
 //   - toolkit-stack: print the status of the bootstrap stack named in place of the assembly directory, and its bootstrap version, as JSON, {"status": ..., "version": ...}, reading it without changing it, which status, whose lookup deletes a stack whose creation failed, can't promise;
 //   - drift-app: check every stack of the assembly for drift with Toolkit.Drift, which takes no stack, and print what came of it as JSON, {"stacks": [{"name": ..., "drifted": ..., "unchecked": ..., "records": ...}], "codes": [codes], "error": ...}, the number of drift records CloudFormation returned beside the counts, exiting with status 1 when the action failed (K.5-D11);
+//   - delete-parameter: delete the SSM parameter named in place of the assembly directory, if it exists;
 //   - drift-tamper: change an SSM parameter outside CloudFormation, overwriting the value of the parameter named in place of the assembly directory, and delete the parameter named in place of the stack, so that a drift check finds one modified and one deleted (K.5-D11);
 //   - validate-app: validate every stack of the assembly online with Toolkit.Validate, which takes no stack, and print what came of it as JSON, {"conclusion": ..., "reports": [{"plugin": ..., "violations": [{"rule": ..., "description": ..., "logicalId": ...}]}], "codes": [codes], "error": ...}, exiting with status 1 when the action failed, but not when the report concludes in failure (M.10-D9);
 //   - orphan-app: orphan the resources under the construct path given in place of the stack with Toolkit.Orphan, and print what came of it as JSON, {"stack": ..., "resources": [logical IDs], "mapping": {logical ID: {identifier: value}}, "codes": [codes], "error": ...}, exiting with status 1 when the action failed (M.5-D10);
@@ -70,7 +71,7 @@ import (
 	"github.com/asteroid-computing/aws-cdk-toolkit/toolkit"
 )
 
-const usage = "usage: deploycheck [-profile name] [-region name] [-no-rollback] [-force] [-orphan ids] [-concurrency n] [-outputs-file path] [-method name] [-change-set name] [-since ms] [-for duration] [-v] <prepare|execute|direct|rollback|skip|delete-change-set|status|destroy|destroy-app|deploy-app|rollback-app|toolkit-stack|drift-app|drift-tamper|validate-app|orphan-app|bucket|delete-bucket|invoke|logs|watch-app> <assembly dir> [stack] [change set]"
+const usage = "usage: deploycheck [-profile name] [-region name] [-no-rollback] [-force] [-orphan ids] [-concurrency n] [-outputs-file path] [-method name] [-change-set name] [-migrate-file path] [-since ms] [-for duration] [-v] <prepare|execute|direct|rollback|skip|delete-change-set|status|destroy|destroy-app|deploy-app|rollback-app|toolkit-stack|drift-app|drift-tamper|delete-parameter|validate-app|orphan-app|bucket|delete-bucket|invoke|logs|watch-app> <assembly dir> [stack] [change set]"
 
 func main() {
 	profile := flag.String("profile", "", "AWS profile to use")
@@ -82,6 +83,7 @@ func main() {
 	outputsFile := flag.String("outputs-file", "", "deploy-app: the file to write the stacks' outputs to")
 	method := flag.String("method", "change-set", "deploy-app: change-set, direct, execute-change-set or hotswap")
 	changeSet := flag.String("change-set", "", "deploy-app: the name of the change set to create or execute")
+	migrateFile := flag.String("migrate-file", "", "deploy-app: the migrate file whose resources to import into the first stack")
 	since := flag.Int64("since", 0, "logs: when to read the log groups from, in milliseconds since the epoch; 0 means now")
 	tail := flag.Duration("for", 30*time.Second, "logs: how long to tail the log groups; watch-app: how long each deployment may take")
 	verbose := flag.Bool("v", false, "show debug messages")
@@ -100,6 +102,13 @@ func main() {
 	}
 	if len(args) == 3 && args[0] == "orphan-app" {
 		if err := orphanApp(context.Background(), args[1], args[2], *profile, *region, *verbose); err != nil {
+			fmt.Fprintln(os.Stderr, "deploycheck:", err)
+			os.Exit(1)
+		}
+		return
+	}
+	if len(args) == 2 && args[0] == "delete-parameter" {
+		if err := deleteParameter(context.Background(), args[1], *profile, *region); err != nil {
 			fmt.Fprintln(os.Stderr, "deploycheck:", err)
 			os.Exit(1)
 		}
@@ -145,7 +154,7 @@ func main() {
 		case "destroy-app":
 			err = destroyApp(context.Background(), args[1], *profile, *region, *verbose)
 		case "deploy-app":
-			opts := toolkit.DeployOptions{Concurrency: *concurrency, OutputsFile: *outputsFile, Force: *force}
+			opts := toolkit.DeployOptions{Concurrency: *concurrency, OutputsFile: *outputsFile, Force: *force, MigrateFile: *migrateFile}
 			if *noRollback {
 				opts.Rollback = toolkit.RollbackDisabled
 			}
@@ -489,8 +498,9 @@ func deployApp(ctx context.Context, dir, profile, region string, verbose bool, o
 	}
 	res, err := tk.Deploy(ctx, toolkit.FromAssemblyDirectory(dir, toolkit.AssemblyDirectoryOptions{}), opts)
 	type stack struct {
-		Name string `json:"name"`
-		NoOp bool   `json:"noOp"`
+		Name    string            `json:"name"`
+		NoOp    bool              `json:"noOp"`
+		Outputs map[string]string `json:"outputs"`
 	}
 	out := struct {
 		Stacks   []stack  `json:"stacks"`
@@ -500,7 +510,7 @@ func deployApp(ctx context.Context, dir, profile, region string, verbose bool, o
 	}{Stacks: []stack{}, Requests: host.requests, Codes: host.codes, Error: errorText(err)}
 	if res != nil {
 		for _, s := range res.Stacks {
-			out.Stacks = append(out.Stacks, stack{Name: s.StackName, NoOp: host.noOp[s.StackARN]})
+			out.Stacks = append(out.Stacks, stack{Name: s.StackName, NoOp: host.noOp[s.StackARN], Outputs: s.Outputs})
 		}
 	}
 	return printJSON(out, err)
@@ -739,6 +749,28 @@ func driftTamper(ctx context.Context, modify, remove, profile, region string) er
 		return err
 	}
 	_, err = client.DeleteParameter(ctx, &ssm.DeleteParameterInput{Name: aws.String(remove)})
+	return err
+}
+
+// deleteParameter deletes the SSM parameter name in the default environment, if it exists.
+func deleteParameter(ctx context.Context, name, profile, region string) error {
+	io := iohelper.New(console.Default(), iohost.ActionDeploy)
+	p, err := awsauth.NewProvider(ctx, io, awsauth.Options{Profile: profile, Region: region})
+	if err != nil {
+		return err
+	}
+	env, err := p.ResolveEnvironment(ctx, cloudassembly.Environment{Name: "aws://unknown-account/unknown-region", Account: "unknown-account", Region: "unknown-region"})
+	if err != nil {
+		return err
+	}
+	cfg, _, err := p.ForEnvironment(ctx, env, awsauth.ForWriting, nil)
+	if err != nil {
+		return err
+	}
+	_, err = ssm.NewFromConfig(cfg).DeleteParameter(ctx, &ssm.DeleteParameterInput{Name: aws.String(name)})
+	if apiErr, ok := errors.AsType[smithy.APIError](err); ok && apiErr.ErrorCode() == "ParameterNotFound" {
+		return nil
+	}
 	return err
 }
 

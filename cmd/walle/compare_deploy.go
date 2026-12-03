@@ -40,12 +40,14 @@ import (
 // Then, when the region is bootstrapped, the CLI prepares the change set of a stack from the fixture corpus's two-empty-stacks, whose template is an asset, with --method=prepare-change-set, which publishes it, and Toolkit.Deploy executes it with ExecuteChangeSetDeployment.
 // Then Toolkit.Deploy publishes as it deploys (K.3-D13, K.7): Lambda code assets, a re-deploy that publishes nothing, the fixture corpus's default-synthesizer stacks, nested stacks, a template too large to pass directly and, with docker on the PATH and its daemon answering, an image asset, as deployAssets says.
 //
+// Then Toolkit.Deploy migrates resources into a stack, as upstream's migrate integration test does, on a stack of its own, walle-compare-migrate-<random>; see migrate.
+//
 // Last, the drift action runs on a stack of its own (K.5-D11): the CLI deploys walle-compare-drift-<random>, 150 SSM parameters, more than a page of DescribeStackResourceDrifts holds by default; one is changed outside CloudFormation and one deleted; Toolkit.Drift checks the stack, and reports the counts and how many drift records it read, which shows the page size; and the CLI's cdk drift checks it too, its output printed beside the toolkit's for the record.
 // The toolkit reads every page of records, as upstream has since toolkit-lib 1.44.0 (K.5-D1), so the step fails unless the counts are two drifted and none unchecked.
 //
 // After each step, the stack must be in the status the deployment leaves it in, with the resources its template declares.
 // The stacks are named walle-compare-deploy-<random>, walle-compare-direct-<random>, walle-compare-rollback-<random>, walle-compare-producer-<random> and walle-compare-consumer-<random>; the first two hold only wait conditions and their handles, the last two only wait condition handles, and the third a Lambda function, its role, which has no permissions, and the custom resource, all of which cost nothing at rest; and they are deleted at the end, whatever happened.
-// The actions' stacks, walle-compare-app-producer-<random>, walle-compare-app-consumer-<random>, walle-compare-loop-<random> and walle-compare-asset-<random>, hold wait conditions, their handles, a standard SSM parameter and the CDK's metadata resource, and walle-compare-drift-<random> standard SSM parameters, which cost nothing at rest either, and are deleted at the end too.
+// The actions' stacks, walle-compare-app-producer-<random>, walle-compare-app-consumer-<random>, walle-compare-loop-<random> and walle-compare-asset-<random>, hold wait conditions, their handles, a standard SSM parameter and the CDK's metadata resource, walle-compare-drift-<random> standard SSM parameters, and walle-compare-migrate-<random> a standard SSM parameter and the CDK's metadata resource, which cost nothing at rest either, and are deleted at the end too.
 // The hotswap step's stack holds a Lambda function and its role, which has no permissions, and is deleted at the end of that step.
 type compareDeployCmd struct {
 	Profile string `help:"AWS profile to use; empty means the default credentials, which may come from instance metadata."`
@@ -267,6 +269,11 @@ func (c *compareDeployCmd) Run(r *repo) (err error) {
 	}
 	fmt.Fprintln(os.Stderr, "walle: the deploy and rollback actions behave as K.3 says")
 
+	if err := c.migrate(work, hex.EncodeToString(suffix), deploycheck, appCmd, want); err != nil {
+		return err
+	}
+	fmt.Fprintln(os.Stderr, "walle: the deploy action migrates the resources a migrate file names into a new stack")
+
 	if err := c.drift(work, hex.EncodeToString(suffix), cdk, env, deploycheck, cli); err != nil {
 		return err
 	}
@@ -337,9 +344,10 @@ func (c *compareDeployCmd) drift(work, suffix, cdk string, env []string, deployc
 // appResult is what deploycheck's deploy-app and rollback-app commands print.
 type appResult struct {
 	Stacks []struct {
-		Name   string `json:"name"`
-		NoOp   bool   `json:"noOp"`
-		Result string `json:"result"`
+		Name    string            `json:"name"`
+		NoOp    bool              `json:"noOp"`
+		Result  string            `json:"result"`
+		Outputs map[string]string `json:"outputs"`
 	} `json:"stacks"`
 	Requests []string `json:"requests"`
 	Codes    []string `json:"codes"`

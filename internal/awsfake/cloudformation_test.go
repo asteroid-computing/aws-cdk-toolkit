@@ -1958,3 +1958,87 @@ func TestRollbackConfiguration(t *testing.T) {
 		})
 	})
 }
+
+func TestImportChangeSet(t *testing.T) {
+	const queue = `{"Resources":{"Queue":{"Type":"AWS::SQS::Queue","DeletionPolicy":"Retain"}}}`
+	importQueue := func(url string) []types.ResourceToImport {
+		return []types.ResourceToImport{{LogicalResourceId: aws.String("Queue"), ResourceType: aws.String("AWS::SQS::Queue"), ResourceIdentifier: map[string]string{"QueueUrl": url}}}
+	}
+	importInto := func(t *testing.T, cfn *cloudformation.Client, template string, resources []types.ResourceToImport) *cloudformation.DescribeChangeSetOutput {
+		t.Helper()
+		createChangeSet(t, cfn, &cloudformation.CreateChangeSetInput{StackName: aws.String("S"), ChangeSetName: aws.String("CS"), ChangeSetType: types.ChangeSetTypeImport, TemplateBody: aws.String(template), ResourcesToImport: resources})
+		flush()
+		return describeChangeSet(t, cfn, "S", "CS")
+	}
+	t.Run("an import creates a stack that doesn't exist, and imports the resource", func(t *testing.T) {
+		run(t, func(t *testing.T, m *awsfake.CloudFormation, cfn *cloudformation.Client) {
+			m.AddImportable("AWS::SQS::Queue", map[string]string{"QueueUrl": "url"})
+			cs := importInto(t, cfn, queue, importQueue("url"))
+			if cs.Status != types.ChangeSetStatusCreateComplete || len(cs.Changes) != 1 || cs.Changes[0].ResourceChange.Action != types.ChangeActionImport {
+				t.Fatalf("change set = %s %v, want one Import", cs.Status, cs.Changes)
+			}
+			wantStatus(t, cfn, "S", types.StackStatusReviewInProgress)
+			executeChangeSet(t, cfn, &cloudformation.ExecuteChangeSetInput{StackName: aws.String("S"), ChangeSetName: aws.String("CS")})
+			flush()
+			wantStatus(t, cfn, "S", types.StackStatusImportComplete)
+			if st, _ := m.Stack("S"); st.PhysicalIDs["Queue"] != "url" {
+				t.Errorf("physical IDs = %v, want the queue's URL", st.PhysicalIDs)
+			}
+		})
+	})
+	t.Run("a resource a stack retained can be imported", func(t *testing.T) {
+		run(t, func(t *testing.T, m *awsfake.CloudFormation, cfn *cloudformation.Client) {
+			m.CreateStackSync(awsfake.StackSetup{Name: "Old", TemplateBody: queue, PhysicalIDs: map[string]string{"Queue": "retained-url"}})
+			deleteStack(t, cfn, "Old")
+			flush()
+			if cs := importInto(t, cfn, queue, importQueue("retained-url")); cs.Status != types.ChangeSetStatusCreateComplete {
+				t.Errorf("change set = %s (%s), want it ready", cs.Status, aws.ToString(cs.StatusReason))
+			}
+		})
+	})
+	refused := map[string]struct {
+		template  string
+		resources []types.ResourceToImport
+		reason    string
+	}{
+		"no resources to import":             {queue, nil, "ResourcesToImport must be specified"},
+		"a resource added but not imported":  {`{"Resources":{"Queue":{"Type":"AWS::SQS::Queue","DeletionPolicy":"Retain"},"CDKMetadata":{"Type":"AWS::CDK::Metadata"}}}`, importQueue("url"), "Resource CDKMetadata is not imported"},
+		"a resource without a DeletionPolicy": {`{"Resources":{"Queue":{"Type":"AWS::SQS::Queue"}}}`, importQueue("url"), "must have a DeletionPolicy"},
+		"a resource that doesn't exist":       {queue, importQueue("elsewhere"), "does not exist"},
+		"a resource not in the template":      {`{"Resources":{"Other":{"Type":"AWS::SQS::Queue","DeletionPolicy":"Retain"}}}`, append(importQueue("url"), types.ResourceToImport{LogicalResourceId: aws.String("Other"), ResourceType: aws.String("AWS::SQS::Queue"), ResourceIdentifier: map[string]string{"QueueUrl": "url"}}), "Resource Queue to import is not in the template"},
+		"a resource of another type":          {`{"Resources":{"Queue":{"Type":"AWS::SNS::Topic","DeletionPolicy":"Retain"}}}`, importQueue("url"), "of type AWS::SNS::Topic in the template"},
+	}
+	for name, tt := range refused {
+		t.Run("an import is refused for "+name, func(t *testing.T) {
+			run(t, func(t *testing.T, m *awsfake.CloudFormation, cfn *cloudformation.Client) {
+				m.AddImportable("AWS::SQS::Queue", map[string]string{"QueueUrl": "url"})
+				if cs := importInto(t, cfn, tt.template, tt.resources); cs.Status != types.ChangeSetStatusFailed || !strings.Contains(aws.ToString(cs.StatusReason), tt.reason) {
+					t.Errorf("change set = %s (%s), want FAILED with %q", cs.Status, aws.ToString(cs.StatusReason), tt.reason)
+				}
+			})
+		})
+	}
+	t.Run("a failed import rolls back to the stack as it was", func(t *testing.T) {
+		run(t, func(t *testing.T, m *awsfake.CloudFormation, cfn *cloudformation.Client) {
+			m.CreateStackSync(awsfake.StackSetup{Name: "S", TemplateBody: `{"Resources":{"Good":{"Type":"Test::Fake::Resource"}}}`})
+			m.AddImportable("Test::Fake::Resource", map[string]string{"Id": "bad"})
+			resources := []types.ResourceToImport{{LogicalResourceId: aws.String("Bad"), ResourceType: aws.String("Test::Fake::Resource"), ResourceIdentifier: map[string]string{"Id": "bad"}}}
+			importInto(t, cfn, `{"Resources":{"Good":{"Type":"Test::Fake::Resource"},"Bad":{"Type":"Test::Fake::Resource","DeletionPolicy":"Retain","Properties":{"Fail":true}}}}`, resources)
+			executeChangeSet(t, cfn, &cloudformation.ExecuteChangeSetInput{StackName: aws.String("S"), ChangeSetName: aws.String("CS")})
+			flush()
+			wantStatus(t, cfn, "S", types.StackStatusImportRollbackComplete)
+			if st, _ := m.Stack("S"); st.PhysicalIDs["Bad"] != "" || !strings.Contains(templateJSONOf(t, st), "Good") || strings.Contains(templateJSONOf(t, st), "Bad") {
+				t.Errorf("stack = %v, want it as it was", st.PhysicalIDs)
+			}
+		})
+	})
+}
+
+func templateJSONOf(t *testing.T, st awsfake.FakeStack) string {
+	t.Helper()
+	b, err := cfntemplate.FormatJSON(st.Template, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
+}
