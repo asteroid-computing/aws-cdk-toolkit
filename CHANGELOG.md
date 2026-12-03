@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.3.0](https://github.com/asteroid-computing/aws-cdk-toolkit/compare/v0.2.0...v0.3.0) (2026-12-03)
+
+
+### Features
+
+* **toolkit:** add the FromCdkAppDirectory source ([#283](https://github.com/asteroid-computing/aws-cdk-toolkit/issues/283)) ([5e3e05c](https://github.com/asteroid-computing/aws-cdk-toolkit/commit/5e3e05c9adb688556f4b135962e72cb9b250b945))
+* **toolkit:** deploy on change ([#279](https://github.com/asteroid-computing/aws-cdk-toolkit/issues/279)) ([4bc8ac2](https://github.com/asteroid-computing/aws-cdk-toolkit/commit/4bc8ac2e96446fb60f6c205e5cd7ddc489b0402c))
+* **toolkit:** trace logs while deploying ([#281](https://github.com/asteroid-computing/aws-cdk-toolkit/issues/281)) ([21177d1](https://github.com/asteroid-computing/aws-cdk-toolkit/commit/21177d15e40795efbafa42212862f93c04237f0b))
+* **toolkit:** validate on change ([#282](https://github.com/asteroid-computing/aws-cdk-toolkit/issues/282)) ([db9afff](https://github.com/asteroid-computing/aws-cdk-toolkit/commit/db9afff4aa7b24365d09f21a4b2e327397ec8308))
+* **toolkit:** watch a CDK app and synthesize on change ([#278](https://github.com/asteroid-computing/aws-cdk-toolkit/issues/278)) ([8b11b1e](https://github.com/asteroid-computing/aws-cdk-toolkit/commit/8b11b1e82a038c0ffc48cf0f1dbe3053fb19fdc1))
+
 ## [0.2.0](https://github.com/asteroid-computing/aws-cdk-toolkit/compare/v0.1.0...v0.2.0) (2026-12-02)
 
 
