@@ -118,3 +118,79 @@ func TestStripForImport(t *testing.T) {
 		t.Errorf("StripForImport(empty) = %v, want an empty template", out)
 	}
 }
+
+func mustParse(t *testing.T, s string) *cfntemplate.Object {
+	t.Helper()
+	v, err := cfntemplate.ParseJSON([]byte(s))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return v.(*cfntemplate.Object)
+}
+
+func mustFormat(t *testing.T, o *cfntemplate.Object) string {
+	t.Helper()
+	b, err := cfntemplate.FormatJSON(o, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
+}
+
+// The discovery tests of upstream's import.test.ts, and issue 1575's two.
+
+func TestDiscover(t *testing.T) {
+	stack := mustParse(t, `{"Resources": {"MyQueue": {"Type": "AWS::SQS::Queue", "Properties": {}, "Metadata": {"aws:cdk:path": "Stack/MyQueue/Resource"}}, "CDKMetadata": {"Type": "AWS::CDK::Metadata"}}}`)
+	t.Run("discovers importable resources", func(t *testing.T) {
+		d := Discover(mustParse(t, `{"Resources": {}}`), stack)
+		if len(d.Additions) != 1 || d.Additions[0].LogicalID != "MyQueue" || d.Additions[0].Type != "AWS::SQS::Queue" || d.Additions[0].Name != "Stack/MyQueue/Resource" || len(d.NonAdditions) != 0 {
+			t.Fatalf("Discover() = %+v, want MyQueue alone, CDKMetadata left out", d)
+		}
+		if got := mustFormat(t, d.Additions[0].Definition); got != `{"Type":"AWS::SQS::Queue","Properties":{},"Metadata":{"aws:cdk:path":"Stack/MyQueue/Resource"},"DeletionPolicy":"Retain"}` {
+			t.Errorf("definition = %s, want DeletionPolicy Retain added", got)
+		}
+	})
+	t.Run("non-addition changes are reported but do not throw", func(t *testing.T) {
+		d := Discover(mustParse(t, `{"Resources": {"SomethingThatDisappeared": {"Type": "AWS::S3::Bucket"}}}`), stack)
+		if len(d.Additions) != 1 || d.Additions[0].LogicalID != "MyQueue" || len(d.NonAdditions) != 1 || d.NonAdditions[0] != "SomethingThatDisappeared" {
+			t.Errorf("Discover() = %+v", d)
+		}
+	})
+	t.Run("a DeletionPolicy the template sets is kept", func(t *testing.T) {
+		d := Discover(nil, mustParse(t, `{"Resources": {"Q": {"Type": "AWS::SQS::Queue", "DeletionPolicy": "Delete"}}}`))
+		if v, _ := d.Additions[0].Definition.Get("DeletionPolicy"); v != "Delete" {
+			t.Errorf("DeletionPolicy = %v, want Delete", v)
+		}
+	})
+}
+
+func TestTemplateWithAdditions(t *testing.T) {
+	t.Run("issue 1575: importing resources does not mutate the cached deployed template", func(t *testing.T) {
+		deployed := mustParse(t, `{"Resources": {}}`)
+		stack := mustParse(t, `{"Resources": {"MyQueue": {"Type": "AWS::SQS::Queue"}}}`)
+		d := Discover(deployed, stack)
+		plan := Plan{Resources: d.Additions, Mapping: map[string]map[string]string{"MyQueue": {"QueueName": "TheQueueName"}}}
+		if got := mustFormat(t, plan.TemplateWithAdditions(deployed)); got != `{"Resources":{"MyQueue":{"Type":"AWS::SQS::Queue","DeletionPolicy":"Retain"}}}` {
+			t.Errorf("TemplateWithAdditions() = %s", got)
+		}
+		if again := Discover(deployed, stack); len(again.Additions) != 1 || again.Additions[0].LogicalID != "MyQueue" {
+			t.Errorf("a second discovery = %+v, want MyQueue still an addition", again)
+		}
+	})
+	t.Run("issue 1575: IMPORT change set preserves DependsOn order of non-imported resources", func(t *testing.T) {
+		existing := `{"Type": "AWS::SQS::Queue", "Properties": {"QueueName": "ExistingQueue"}, "DependsOn": ["MyFnServiceRoleDefaultPolicy", "MyFnServiceRole"]}`
+		deployed := mustParse(t, `{"Resources": {"Existing": `+existing+`}}`)
+		stack := mustParse(t, `{"Resources": {"Existing": `+existing+`, "MyQueue": {"Type": "AWS::SQS::Queue", "Properties": {"QueueName": "TheQueueName"}}}}`)
+		d := Discover(deployed, stack)
+		got := mustFormat(t, Plan{Resources: d.Additions}.TemplateWithAdditions(deployed))
+		if !strings.Contains(got, `"DependsOn":["MyFnServiceRoleDefaultPolicy","MyFnServiceRole"]`) {
+			t.Errorf("TemplateWithAdditions() = %s, want the deployed DependsOn order", got)
+		}
+	})
+	t.Run("a deployed template without Resources gets them", func(t *testing.T) {
+		d := Discover(nil, mustParse(t, `{"Resources": {"Q": {"Type": "T"}}}`))
+		if got := mustFormat(t, Plan{Resources: d.Additions}.TemplateWithAdditions(&cfntemplate.Object{})); got != `{"Resources":{"Q":{"Type":"T","DeletionPolicy":"Retain"}}}` {
+			t.Errorf("TemplateWithAdditions() = %s", got)
+		}
+	})
+}

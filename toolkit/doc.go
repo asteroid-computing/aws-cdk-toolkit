@@ -84,6 +84,7 @@
 //   - [Toolkit.Destroy] deletes stacks, each after the stacks that depend on it.
 //   - [Toolkit.PublishAssets] publishes the stacks' assets without deploying the stacks.
 //   - [Toolkit.Orphan] detaches resources from their stack without deleting them.
+//   - [Toolkit.Import] brings existing resources into a stack, in place of resources its template adds.
 //
 // To work on an app as it changes:
 //
@@ -362,6 +363,19 @@
 //   - a violation's template path is the stack's template file, where upstream's is "<stack name>.template.json", which names no file for a stack in a stage (M.10-D8).
 //
 // It departs from upstream where Go idiom differs: cancelling the context stops the action with an error and no result, after deleting the change set in progress, where upstream can't be cancelled, and a report cut short would conclude in a success it hasn't established (M.10-D6).
+//
+// # Import
+//
+// [Toolkit.Import] imports existing resources into a stack, in place of the resources its synthesized template adds to the deployed one, as cdk import does: toolkit-lib ships the importer but no action for it, so the action follows the CDK CLI's command over toolkit-lib's importer.
+// Each resource's identifier comes from [ImportOptions.Mapping], the CLI's --resource-mapping read by the caller, or from the host: CDK_TOOLKIT_I3100 confirms an identifier the template gives, and CDK_TOOLKIT_I3110 asks for each property of one it doesn't, so that a host that answers no requests imports the resources whose identifiers the template gives and skips the rest.
+// The import is an IMPORT change set of the deployed template with the resources added, executed without asking, as [DeployOptions.MigrateFile]'s import is; resources the stack changes otherwise are left to a deployment, after CDK_TOOLKIT_I7010 confirms the import, unless [ImportOptions.Force] is set.
+// It departs from the CLI's command where the command reads a file or a terminal:
+//
+//   - the mapping is data, so there is no InvalidResourceMapping, and its identifiers' properties are shown sorted by name, where the CLI shows them in its file's order;
+//   - no terminal is needed, where the CLI requires a mapping when its output isn't a terminal (ResourceMappingRequired), since the host answers the requests;
+//   - RecordOnly returns the mapping in the result, where the CLI writes it to a file;
+//   - it never deploys after the import, where the CLI offers to, since the deployment is the caller's, and the result names what a deployment would change;
+//   - a change set that isn't executed, or a hotswap without a fallback, is refused, as for a migration, where the CLI would report a success that imported nothing.
 //
 // # Orphan
 //

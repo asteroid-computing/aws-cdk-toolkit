@@ -114,3 +114,95 @@ func writeMigrateAssembly(work, name, stack, deletion string) (string, error) {
 	}
 	return dir, os.WriteFile(filepath.Join(dir, "manifest.json"), manifest, 0o644)
 }
+
+// importCheck runs Toolkit.Import on a stack of its own, walle-compare-import-<suffix>, as the CLI's cdk import does with a mapping: a stack, walle-compare-import-src-<suffix>, is deployed holding a standard SSM parameter it retains, and deleted, which leaves the parameter; the stack is deployed holding another parameter, and Toolkit.Import, given a mapping naming the first, imports it into the stack, whose template adds it.
+// The stack ends IMPORT_COMPLETE with both parameters, and the result's mapping is the one given.
+// At the end, whatever happened, both stacks and both parameters are deleted.
+func (c *compareDeployCmd) importCheck(work, suffix string, deploycheck func(...string) (string, error), app func(...string) (appResult, error), want func(string, string, string, ...string) error) (err error) {
+	stack, src := "walle-compare-import-"+suffix, "walle-compare-import-src-"+suffix
+	held, imported := stack+"-held", stack+"-imported"
+	srcDir, err := writeParameterAssembly(work, "import-src", src, map[string][2]string{"Imported": {imported, "Retain"}})
+	if err != nil {
+		return err
+	}
+	first, err := writeParameterAssembly(work, "import-first", stack, map[string][2]string{"Held": {held, "Delete"}})
+	if err != nil {
+		return err
+	}
+	second, err := writeParameterAssembly(work, "import-second", stack, map[string][2]string{"Held": {held, "Delete"}, "Imported": {imported, "Delete"}})
+	if err != nil {
+		return err
+	}
+	defer func() {
+		fmt.Fprintf(os.Stderr, "==> deleting stacks %s and %s and their parameters\n", stack, src)
+		_, d1 := deploycheck("destroy", second, stack)
+		_, d2 := deploycheck("destroy", srcDir, src)
+		_, d3 := deploycheck("delete-parameter", held)
+		_, d4 := deploycheck("delete-parameter", imported)
+		if derr := errors.Join(d1, d2, d3, d4); derr != nil {
+			err = fmt.Errorf("%w; and deleting stacks %s and %s and SSM parameters %s and %s failed, so delete them yourself: %v", err, stack, src, held, imported, derr)
+		}
+	}()
+
+	fmt.Fprintf(os.Stderr, "==> toolkit deploys %s, then deletes it, retaining its parameter, and deploys %s\n", src, stack)
+	if res, err := app("deploy-app", srcDir); err != nil || res.Error != "" {
+		return errors.Join(err, fmt.Errorf("deploying %s: %s", src, res.Error))
+	}
+	if _, err := deploycheck("destroy", srcDir, src); err != nil {
+		return err
+	}
+	if res, err := app("deploy-app", first); err != nil || res.Error != "" {
+		return errors.Join(err, fmt.Errorf("deploying %s: %s", stack, res.Error))
+	}
+	fmt.Fprintln(os.Stderr, "==> toolkit imports the retained parameter into", stack)
+	mapping, err := json.Marshal(map[string]map[string]string{"Imported": {"Name": imported}})
+	if err != nil {
+		return err
+	}
+	out, err := deploycheck("-mapping", string(mapping), "import-app", second)
+	if err != nil {
+		return err
+	}
+	var res struct {
+		Mapping map[string]map[string]string `json:"mapping"`
+		Error   string                       `json:"error"`
+	}
+	if err := json.Unmarshal([]byte(out), &res); err != nil {
+		return fmt.Errorf("deploycheck import-app: %w", err)
+	}
+	if res.Error != "" || res.Mapping["Imported"]["Name"] != imported {
+		return fmt.Errorf("the import returned %+v, want the parameter imported", res)
+	}
+	return want(second, stack, "IMPORT_COMPLETE", "Held", "Imported")
+}
+
+// writeParameterAssembly writes an assembly of stack, holding a standard SSM parameter for each logical ID of params, with its name and DeletionPolicy, to work/name, and returns its directory.
+func writeParameterAssembly(work, name, stack string, params map[string][2]string) (string, error) {
+	dir := filepath.Join(work, name)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return "", err
+	}
+	resources := map[string]any{}
+	for id, p := range params {
+		resources[id] = map[string]any{"Type": "AWS::SSM::Parameter", "DeletionPolicy": p[1], "UpdateReplacePolicy": p[1], "Properties": map[string]any{"Name": p[0], "Type": "String", "Value": "imported"}}
+	}
+	template, err := json.Marshal(map[string]any{"Resources": resources}, json.Deterministic(true))
+	if err != nil {
+		return "", err
+	}
+	manifest, err := json.Marshal(map[string]any{
+		"version": "54.0.0",
+		"artifacts": map[string]any{stack: map[string]any{
+			"type":        "aws:cloudformation:stack",
+			"environment": "aws://unknown-account/unknown-region",
+			"properties":  map[string]string{"templateFile": stack + ".template.json"},
+		}},
+	})
+	if err != nil {
+		return "", err
+	}
+	if err := os.WriteFile(filepath.Join(dir, stack+".template.json"), template, 0o644); err != nil {
+		return "", err
+	}
+	return dir, os.WriteFile(filepath.Join(dir, "manifest.json"), manifest, 0o644)
+}

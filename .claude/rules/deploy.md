@@ -3,6 +3,7 @@ paths:
   - "toolkit/deploy.go"
   - "internal/deploy/**"
   - "toolkit/migrate.go"
+  - "toolkit/import.go"
   - "internal/resourceimport/**"
 ---
 # Deploy
@@ -29,3 +30,9 @@ paths:
   Because upstream fails with an internal error that asks to be reported, and leaves the change set on the stack ([#59](https://github.com/asteroid-computing/aws-cdk-toolkit/issues/59), [#286](https://github.com/asteroid-computing/aws-cdk-toolkit/pull/286)).
 - **CDK_TOOLKIT_I5002's text has no quote marks.**
   Because upstream's carries stray quotes from a template literal around a quoted string, and the registry makes only a message's code and data stable ([#59](https://github.com/asteroid-computing/aws-cdk-toolkit/issues/59), [#286](https://github.com/asteroid-computing/aws-cdk-toolkit/pull/286)).
+- **`Toolkit.Import` is an action of the toolkit's, modelled on the CDK CLI's cdk import over toolkit-lib's importer, with the mapping as data, `RecordOnly` returning the mapping, and the host answering CDK_TOOLKIT_I3100 and CDK_TOOLKIT_I3110 in place of a terminal.**
+  Because toolkit-lib ships the importer but no action, so a Go program could otherwise reach it only through the CLI, and the library reads no files and needs no terminal ([#59](https://github.com/asteroid-computing/aws-cdk-toolkit/issues/59), [#287](https://github.com/asteroid-computing/aws-cdk-toolkit/pull/287)).
+- **When the stack changes besides the additions, `Toolkit.Import` shows the stack's diff and asks CDK_TOOLKIT_I7010 "Perform import?", failing with Code `ImportAborted` on a decline, unless `Force` is set, which warns instead.**
+  Because that is the CLI's question, so that a person can decide, and a host that answers no requests imports, as the CLI's default does ([#59](https://github.com/asteroid-computing/aws-cdk-toolkit/issues/59), [#287](https://github.com/asteroid-computing/aws-cdk-toolkit/pull/287)).
+- **`Toolkit.Import` never deploys after the import; its result names the additions skipped and the other changes, which a deployment applies.**
+  Because the follow-up deployment is the caller's, with `Toolkit.Deploy`, where the CLI offers to run it ([#59](https://github.com/asteroid-computing/aws-cdk-toolkit/issues/59), [#287](https://github.com/asteroid-computing/aws-cdk-toolkit/pull/287)).
