@@ -1925,7 +1925,7 @@ func (r cfnRequest) rollbackConfiguration() *types.RollbackConfiguration {
 		rc.RollbackTriggers = append(rc.RollbackTriggers, types.RollbackTrigger{Arn: aws.String(r.Get(p + "Arn")), Type: r.optional(p + "Type")})
 	}
 	if v := r.Get(prefix + "MonitoringTimeInMinutes"); v != "" {
-		n, _ := strconv.Atoi(v)
+		n, _ := strconv.ParseInt(v, 10, 32)
 		rc.MonitoringTimeInMinutes = aws.Int32(int32(n))
 	}
 	return rc
