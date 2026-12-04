@@ -16,7 +16,6 @@ Where the port deliberately behaves differently, the package documentation says 
 
 These upstream features are not ported yet:
 
-- resource import: [#59](https://github.com/asteroid-computing/aws-cdk-toolkit/issues/59).
 - the docker credentials file: [#65](https://github.com/asteroid-computing/aws-cdk-toolkit/issues/65).
 - garbage collection's deletion: [#95](https://github.com/asteroid-computing/aws-cdk-toolkit/issues/95).
 - refactor: [#96](https://github.com/asteroid-computing/aws-cdk-toolkit/issues/96).

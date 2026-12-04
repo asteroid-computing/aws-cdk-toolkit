@@ -15,6 +15,7 @@ import (
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/cloudformation"
+	"github.com/aws/aws-sdk-go-v2/service/cloudformation/types"
 
 	"github.com/asteroid-computing/aws-cdk-toolkit/cdkerr"
 	"github.com/asteroid-computing/aws-cdk-toolkit/cfndiff"
@@ -26,6 +27,7 @@ import (
 	"github.com/asteroid-computing/aws-cdk-toolkit/internal/diagnose"
 	"github.com/asteroid-computing/aws-cdk-toolkit/internal/iohelper"
 	"github.com/asteroid-computing/aws-cdk-toolkit/internal/refactor"
+	"github.com/asteroid-computing/aws-cdk-toolkit/internal/resourceimport"
 	"github.com/asteroid-computing/aws-cdk-toolkit/iohost"
 )
 
@@ -47,6 +49,10 @@ type DiffOptions struct {
 	// The deployed stacks are those with a selected stack's name in its resolved environment, listed and read with that environment's base credentials and no role, so the diff fails for an environment those credentials aren't for, as it does when the moves can't be detected for any other reason.
 	// A diff against a local file ignores it.
 	IncludeMoves bool
+
+	// MigrateFile, when set, names a resources file `cdk migrate` wrote, as for [DeployOptions.MigrateFile], so that the first selected stack is diffed as the migration would import it, when the file applies to its environment: upstream's migrate.json, which upstream reads from the process's working directory.
+	// A diff against a local file ignores it.
+	MigrateFile string
 }
 
 // DiffMethod is how a stack's diff is computed: [*ChangeSetDiff], [*TemplateOnlyDiff] or [*LocalFileDiff]: upstream's DiffMethod.
@@ -122,7 +128,9 @@ type DiffResult struct {
 //   - a template too large to pass directly, of a stack without a template asset, is uploaded to the staging bucket before the change set is created, as a deployment's is, where upstream adds it to an asset manifest it discards, so that the change set names an object never uploaded, fails, and the diff falls back to the templates;
 //   - the span ends when the diff fails, where upstream leaves it open (K.3-D10).
 //
-// It doesn't read migrate.json, which upstream's reads to diff the resources it names as an import.
+// With opts.MigrateFile, unless the method is a local file, the file is read and checked before any AWS call, failing with a [cdkerr.KindToolkit] error naming it when it is missing or malformed, and is never deleted.
+// When it applies to the first selected stack's environment, that stack's new template is a copy without its CDKMetadata resource and its Outputs, as the migration submits it, every changed resource is marked as an import, and the change set is an IMPORT of the resources the file names, without nested stacks.
+// Upstream's diff reads migrate.json from the process's working directory, applies it to every selected stack in its environment, though a migration imports into the first alone, and includes nested stacks in the IMPORT change set, which a deployment's import leaves out.
 //
 // Cancelling ctx stops the action before the next stack, after deleting the change set in progress, without falling back to the templates; a change set CloudFormation is still computing can't be deleted, and is left, with a warning naming it, and the REVIEW_IN_PROGRESS stack it created for a new stack, as the toolkit's Cancellation section says.
 // A change set that can't be deleted for another reason is left with the same warning, and the diff goes on.
@@ -227,6 +235,13 @@ func (t *Toolkit) diffInputs(ctx context.Context, sv services, io *iohelper.Help
 	default:
 		changeSet = &ChangeSetDiff{}
 	}
+	var migrateFile *resourceimport.MigrateFile
+	if opts.MigrateFile != "" {
+		var err error
+		if migrateFile, err = resourceimport.ReadMigrateFile(opts.MigrateFile); err != nil {
+			return nil, err
+		}
+	}
 	p, err := sv.aws(ctx)
 	if err != nil {
 		return nil, err
@@ -239,12 +254,17 @@ func (t *Toolkit) diffInputs(ctx context.Context, sv services, io *iohelper.Help
 	}
 	prep := newChangeSetPrep(io, p, t)
 	var out []*diffFormatter
-	for _, s := range stacks {
+	for i, s := range stacks {
 		// Nothing new starts once ctx is done.
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		f, err := cloudFormationDiff(ctx, io, prep, s, processed, changeSet, moves)
+		// A migration imports into the first selected stack alone.
+		mf := migrateFile
+		if i > 0 {
+			mf = nil
+		}
+		f, err := cloudFormationDiff(ctx, io, prep, s, processed, changeSet, moves, mf)
 		if err != nil {
 			return nil, err
 		}
@@ -313,7 +333,8 @@ func movesIn(moves []refactor.EnvMappings, env cloudassembly.Environment) map[st
 }
 
 // cloudFormationDiff returns the formatter of stack s against its deployed template and its nested stacks', with its change set when changeSet is set, and the moves found in its environment marked: the body of upstream's cfnDiff loop.
-func cloudFormationDiff(ctx context.Context, io *iohelper.Helper, prep *changeSetPrep, s *cloudassembly.Stack, processed bool, changeSet *ChangeSetDiff, moves []refactor.EnvMappings) (*diffFormatter, error) {
+// When migrateFile, if not nil, applies to s's environment, s is diffed as its migration imports it.
+func cloudFormationDiff(ctx context.Context, io *iohelper.Helper, prep *changeSetPrep, s *cloudassembly.Stack, processed bool, changeSet *ChangeSetDiff, moves []refactor.EnvMappings, migrateFile *resourceimport.MigrateFile) (*diffFormatter, error) {
 	target, err := prep.access.ForLookupBestEffort(ctx, s)
 	if err != nil {
 		return nil, err
@@ -330,9 +351,16 @@ func cloudFormationDiff(ctx context.Context, io *iohelper.Helper, prep *changeSe
 	if err != nil {
 		return nil, err
 	}
+	var resources []types.ResourceToImport
+	if migrateFile != nil {
+		resources = migrateFile.ResourcesFor(env)
+	}
+	if resources != nil {
+		root.new = resourceimport.StripForImport(root.new)
+	}
 	root.nested = newNestedNodes(root.new, nested)
 	if changeSet != nil {
-		cs, err := diffChangeSet(ctx, io, prep, s, root.old, root.new, changeSet)
+		cs, err := diffChangeSet(ctx, io, prep, s, root.old, root.new, changeSet, resources)
 		if err != nil {
 			return nil, err
 		}
@@ -349,13 +377,14 @@ func cloudFormationDiff(ctx context.Context, io *iohelper.Helper, prep *changeSe
 			}
 		}
 	}
-	return &diffFormatter{root: root, environment: "aws://" + env.Account + "/" + env.Region, mappings: movesIn(moves, env)}, nil
+	return &diffFormatter{root: root, environment: "aws://" + env.Account + "/" + env.Region, mappings: movesIn(moves, env), isImport: resources != nil}, nil
 }
 
 // diffChangeSet creates and describes the change set of stack s, whose deployed template, which the diff compares against, is deployed, and whose new template is template, and returns it for the caller to clean up, or nil when it couldn't be created and m allows falling back to the templates: upstream's createDiffChangeSet.
+// With resources, the change set is an IMPORT of them, whose body is template.
 // A done ctx returns its error rather than falling back, since nothing new starts once it is done.
-func diffChangeSet(ctx context.Context, io *iohelper.Helper, prep *changeSetPrep, s *cloudassembly.Stack, deployed, template *cfntemplate.Object, m *ChangeSetDiff) (*deploy.ChangeSet, error) {
-	cs, err := createDiffChangeSet(ctx, prep, s, deployed, template, m)
+func diffChangeSet(ctx context.Context, io *iohelper.Helper, prep *changeSetPrep, s *cloudassembly.Stack, deployed, template *cfntemplate.Object, m *ChangeSetDiff, resources []types.ResourceToImport) (*deploy.ChangeSet, error) {
+	cs, err := createDiffChangeSet(ctx, prep, s, deployed, template, m, resources)
 	if err == nil {
 		return cs, nil
 	}
@@ -372,8 +401,12 @@ func diffChangeSet(ctx context.Context, io *iohelper.Helper, prep *changeSetPrep
 }
 
 // createDiffChangeSet prepares the stack's environment and creates its diff change set, with the parameters a deployment with m.Parameters would send (J.6-D8), its description checked against deployed, the template the diff compares against, as upstream's is since aws-cdk-cli#2042.
-func createDiffChangeSet(ctx context.Context, prep *changeSetPrep, s *cloudassembly.Stack, deployed, template *cfntemplate.Object, m *ChangeSetDiff) (*deploy.ChangeSet, error) {
-	env, err := prep.prepare(ctx, s)
+func createDiffChangeSet(ctx context.Context, prep *changeSetPrep, s *cloudassembly.Stack, deployed, template *cfntemplate.Object, m *ChangeSetDiff, resources []types.ResourceToImport) (*deploy.ChangeSet, error) {
+	var override *cfntemplate.Object
+	if resources != nil {
+		override = template
+	}
+	env, err := prep.prepare(ctx, s, override)
 	if err != nil {
 		return nil, err
 	}
@@ -386,6 +419,7 @@ func createDiffChangeSet(ctx context.Context, prep *changeSetPrep, s *cloudassem
 		StackInputs:             deploy.StackInputs{Template: env.template, Parameters: params.API, Tags: deploy.StackTags(nil, s.Tags), RoleARN: env.role},
 		Name:                    m.ChangeSetName,
 		ImportExistingResources: m.ImportExistingResources,
+		ResourcesToImport:       resources,
 		Templates:               diagnose.Templates{Deployed: deployed, Generated: template},
 	})
 }

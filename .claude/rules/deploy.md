@@ -4,6 +4,7 @@ paths:
   - "internal/deploy/**"
   - "toolkit/migrate.go"
   - "toolkit/import.go"
+  - "toolkit/diff.go"
   - "internal/resourceimport/**"
 ---
 # Deploy
@@ -36,3 +37,7 @@ paths:
   Because that is the CLI's question, so that a person can decide, and a host that answers no requests imports, as the CLI's default does ([#59](https://github.com/asteroid-computing/aws-cdk-toolkit/issues/59), [#288](https://github.com/asteroid-computing/aws-cdk-toolkit/pull/288)).
 - **`Toolkit.Import` never deploys after the import; its result names the additions skipped and the other changes, which a deployment applies.**
   Because the follow-up deployment is the caller's, with `Toolkit.Deploy`, where the CLI offers to run it ([#59](https://github.com/asteroid-computing/aws-cdk-toolkit/issues/59), [#288](https://github.com/asteroid-computing/aws-cdk-toolkit/pull/288)).
+- **`DiffOptions.MigrateFile` diffs the first selected stack alone as its migration imports it, and a file that is missing or malformed fails the diff before any AWS call, unless the diff is against a local file, which ignores it.**
+  Because the diff previews what `Toolkit.Deploy` with the same file does, and the deployment migrates the first selected stack alone, where upstream's diff applies the file to every selected stack in its environment, whose change sets then name resources their templates don't have ([#59](https://github.com/asteroid-computing/aws-cdk-toolkit/issues/59), [#289](https://github.com/asteroid-computing/aws-cdk-toolkit/pull/289)).
+- **The diff's IMPORT change set leaves out nested stacks.**
+  Because a deployment's import leaves them out, as upstream's deployStack does, so that the diff's change set is the one the migration creates, where upstream's diff includes them ([#59](https://github.com/asteroid-computing/aws-cdk-toolkit/issues/59), [#289](https://github.com/asteroid-computing/aws-cdk-toolkit/pull/289)).

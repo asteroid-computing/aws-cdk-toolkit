@@ -268,8 +268,9 @@ type changeSetEnv struct {
 }
 
 // prepare prepares s's environment for a change set that is never executed, in upstream's order: the stack's deploy role, for writing; the stack's templates published, as its asset manifests publish them; the template body, a template too large to pass directly uploaded as a deployment's is; the stack looked up, without deleting a failed creation; the execution role, its placeholders replaced; and a diagnoser that traces problems to s's constructs, without hook details: upstream's prepareChangeSetEnv.
+// The body is override's when it is set, and s's template's otherwise.
 // The bootstrap stack's version is checked only for the asset manifests, as upstream's is.
-func (c *changeSetPrep) prepare(ctx context.Context, s *cloudassembly.Stack) (changeSetEnv, error) {
+func (c *changeSetPrep) prepare(ctx context.Context, s *cloudassembly.Stack, override *cfntemplate.Object) (changeSetEnv, error) {
 	target, err := c.access.ForStack(ctx, s, awsauth.ForWriting)
 	if err != nil {
 		return changeSetEnv{}, err
@@ -283,7 +284,7 @@ func (c *changeSetPrep) prepare(ctx context.Context, s *cloudassembly.Stack) (ch
 	}
 	// A template too large to pass directly is uploaded before the change set names it, where upstream adds it to an AssetManifestBuilder it discards, so that its change set names an object never uploaded.
 	added := &assets.Manifest{}
-	template, err := cfnstack.BodyParameter(ctx, c.io, s, target.Environment, added, lookup, nil)
+	template, err := cfnstack.BodyParameter(ctx, c.io, s, target.Environment, added, lookup, override)
 	if err != nil {
 		return changeSetEnv{}, err
 	}
@@ -316,7 +317,7 @@ func (c *changeSetPrep) prepare(ctx context.Context, s *cloudassembly.Stack) (ch
 
 // validateStack validates s with CloudFormation's early validation, and returns the diagnosis of its change set: upstream's createValidationChangeSet, with the parameters of M.10-D4, after the template is published, as upstream orders them.
 func (c *changeSetPrep) validateStack(ctx context.Context, s *cloudassembly.Stack) (diagnose.Diagnosis, error) {
-	env, err := c.prepare(ctx, s)
+	env, err := c.prepare(ctx, s, nil)
 	if err != nil {
 		return diagnose.Diagnosis{}, err
 	}
