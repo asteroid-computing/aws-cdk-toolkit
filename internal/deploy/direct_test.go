@@ -54,7 +54,7 @@ func (e *env) direct(t *testing.T, o options) (Result, error) {
 	if err != nil {
 		return nil, err
 	}
-	return Direct(ctx, DirectOptions{Target: target, StackInputs: StackInputs{Template: body, Parameters: params.API, Tags: StackTags(nil, stack.Tags)}})
+	return Direct(ctx, DirectOptions{Target: target, StackInputs: StackInputs{Template: body, Parameters: params.API, Tags: StackTags(nil, stack.Tags), RollbackConfiguration: o.rollbackConf}})
 }
 
 func (e *env) mustDirect(t *testing.T, o options) *Deployed {
@@ -236,6 +236,41 @@ func TestDirectRequests(t *testing.T) {
 		}
 		if tok := e.calls("UpdateStack")[0].Params.Get("ClientRequestToken"); !strings.HasPrefix(tok, "update") {
 			t.Errorf("ClientRequestToken = %q, want update<uuid>", tok)
+		}
+	})
+	run(t, "a new stack is created with the rollback configuration", func(t *testing.T, e *env) {
+		e.mustDirect(t, options{rollbackConf: rollbackConf(15, alarm)})
+		awsfake.WantParams(t, e.calls("CreateStack")[0], map[string]string{
+			"RollbackConfiguration.RollbackTriggers.member.1.Arn":  alarm,
+			"RollbackConfiguration.RollbackTriggers.member.1.Type": "AWS::CloudWatch::Alarm",
+			"RollbackConfiguration.MonitoringTimeInMinutes":        "15",
+		})
+		if s, _ := e.m.Stack("withouterrors"); aws.ToInt32(s.RollbackConfiguration.MonitoringTimeInMinutes) != 15 {
+			t.Errorf("stack's rollback configuration = %+v, want the one sent", s.RollbackConfiguration)
+		}
+	})
+	run(t, "an update with no triggers sends an empty list, which removes the stack's", func(t *testing.T, e *env) {
+		e.givenStackExists(func(s *awsfake.StackSetup) {
+			s.TemplateBody = defaultTargetTemplate
+			s.RollbackConfiguration = rollbackConf(-1, alarm)
+		})
+		e.mustDirect(t, options{rollbackConf: rollbackConf(-1)})
+		c := e.calls("UpdateStack")[0]
+		awsfake.WantParams(t, c, map[string]string{"RollbackConfiguration.RollbackTriggers": ""})
+		if c.Params.Has("RollbackConfiguration.MonitoringTimeInMinutes") {
+			t.Errorf("UpdateStack = %v, want no monitoring time", c.Params)
+		}
+		if s, _ := e.m.Stack("withouterrors"); len(s.RollbackConfiguration.RollbackTriggers) != 0 {
+			t.Errorf("stack's triggers = %+v, want none", s.RollbackConfiguration.RollbackTriggers)
+		}
+	})
+	run(t, "an update without a rollback configuration sends none", func(t *testing.T, e *env) {
+		e.givenStackExists(nil)
+		e.mustDirect(t, options{})
+		for k := range e.calls("UpdateStack")[0].Params {
+			if strings.HasPrefix(k, "RollbackConfiguration") {
+				t.Errorf("UpdateStack sent %s, want no rollback configuration", k)
+			}
 		}
 	})
 	run(t, "redeploying with a parameter's deployed value kept is a no-op", func(t *testing.T, e *env) {

@@ -145,6 +145,9 @@ type StackInputs struct {
 	// NotificationARNs are the stack's notification topics, from [NotificationARNs]; nil leaves them as they are.
 	NotificationARNs []string
 
+	// RollbackConfiguration is the stack's rollback triggers and monitoring time; nil leaves them as they are, and a configuration with no triggers removes the stack's.
+	RollbackConfiguration *types.RollbackConfiguration
+
 	// RoleARN is the role CloudFormation deploys the stack with; empty means the stack's, or the caller's credentials.
 	RoleARN string
 }
@@ -311,6 +314,7 @@ func Prepare(ctx context.Context, opts PrepareOptions) (*ChangeSet, error) {
 		ImportExistingResources: aws.Bool(opts.ChangeSet.ImportExistingResources),
 		Capabilities:            Capabilities(),
 		NotificationARNs:        opts.NotificationARNs,
+		RollbackConfiguration:   opts.RollbackConfiguration,
 		Parameters:              opts.Parameters,
 		Tags:                    opts.Tags,
 		DeploymentConfig:        t.deploymentConfig(),

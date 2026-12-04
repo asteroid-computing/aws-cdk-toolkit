@@ -39,7 +39,7 @@ func TestDiffChangeSetRequest(t *testing.T) {
 	run(t, "a new stack's change set is a CREATE with upstream's fields", func(t *testing.T, e *env) {
 		params := []types.Parameter{{ParameterKey: aws.String("P"), ParameterValue: aws.String("v")}}
 		tags := []types.Tag{{Key: aws.String("k"), Value: aws.String("v")}}
-		if _, err := e.diffChangeSet(t, t.Context(), DiffChangeSetOptions{StackInputs: StackInputs{Parameters: params, Tags: tags, RoleARN: "arn:aws:iam::123456789:role/exec", NotificationARNs: []string{"arn:aws:sns:us-east-1:123456789:topic"}}}); err != nil {
+		if _, err := e.diffChangeSet(t, t.Context(), DiffChangeSetOptions{StackInputs: StackInputs{Parameters: params, Tags: tags, RoleARN: "arn:aws:iam::123456789:role/exec", NotificationARNs: []string{"arn:aws:sns:us-east-1:123456789:topic"}, RollbackConfiguration: &types.RollbackConfiguration{RollbackTriggers: []types.RollbackTrigger{{Arn: aws.String(alarm), Type: aws.String("AWS::CloudWatch::Alarm")}}}}}); err != nil {
 			t.Fatal(err)
 		}
 		calls := e.calls("CreateChangeSet")
@@ -67,7 +67,7 @@ func TestDiffChangeSetRequest(t *testing.T) {
 			"Capabilities.member.2":              "CAPABILITY_NAMED_IAM",
 			"Capabilities.member.3":              "CAPABILITY_AUTO_EXPAND",
 		})
-		for _, p := range []string{"NotificationARNs.member.1", "ImportExistingResources", "DeploymentConfig.Mode", "TemplateURL", "ResourcesToImport"} {
+		for _, p := range []string{"NotificationARNs.member.1", "RollbackConfiguration.RollbackTriggers.member.1.Arn", "ImportExistingResources", "DeploymentConfig.Mode", "TemplateURL", "ResourcesToImport"} {
 			e.wantNoParam(t, "CreateChangeSet", p)
 		}
 		// A new stack has no change set of the same name to delete first.

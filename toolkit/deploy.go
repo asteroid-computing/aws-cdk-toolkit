@@ -76,6 +76,10 @@ type DeployOptions struct {
 	// ManageNotificationARNs sets each stack's topics to NotificationARNs and the stack's own even when both are empty, which removes every topic; otherwise a stack with neither keeps the topics it has (G.5-D4).
 	ManageNotificationARNs bool
 
+	// RollbackConfiguration is the CloudWatch alarms CloudFormation monitors while it deploys each stack, and for a time after, rolling the deployment back when one goes into the ALARM state: upstream's rollbackConfiguration.
+	// Nil leaves each stack's triggers as they are, a configuration with no triggers removes them, and one with triggers sets them, as with NotificationARNs.
+	RollbackConfiguration *RollbackConfiguration
+
 	// Parameters are the stacks' parameter values; the zero value keeps every deployed value (G.5-D2).
 	Parameters StackParameters
 
@@ -220,6 +224,70 @@ func (m RollbackMode) rollback() deploy.Rollback {
 	return deploy.RollbackDefault
 }
 
+// RollbackConfiguration is the CloudFormation rollback triggers of a deployment: upstream's RollbackConfiguration.
+// See https://docs.aws.amazon.com/AWSCloudFormation/latest/UserGuide/using-cfn-rollback-triggers.html.
+type RollbackConfiguration struct {
+	// Triggers are the CloudWatch alarms CloudFormation monitors, at most 5.
+	Triggers []RollbackTrigger
+
+	// MonitoringTime is how long CloudFormation goes on monitoring the triggers once the stack's operation is complete, a whole number of minutes from 0 to 180; zero means only while the operation is in progress, CloudFormation's default.
+	MonitoringTime time.Duration
+}
+
+// RollbackTrigger is a CloudWatch alarm CloudFormation monitors while it deploys a stack: upstream's RollbackTrigger.
+type RollbackTrigger struct {
+	// ARN is the alarm's ARN.
+	ARN string
+
+	// Type is the alarm's resource type; the zero value means [RollbackTriggerAlarm].
+	// A composite alarm's ARN can't be told from a metric alarm's, so a composite alarm needs [RollbackTriggerCompositeAlarm].
+	Type RollbackTriggerType
+}
+
+// RollbackTriggerType is the resource type of a rollback trigger's alarm: upstream's RollbackTriggerType.
+type RollbackTriggerType string
+
+const (
+	// RollbackTriggerAlarm is a CloudWatch metric alarm, AWS::CloudWatch::Alarm.
+	RollbackTriggerAlarm RollbackTriggerType = "AWS::CloudWatch::Alarm"
+
+	// RollbackTriggerCompositeAlarm is a CloudWatch composite alarm, AWS::CloudWatch::CompositeAlarm.
+	RollbackTriggerCompositeAlarm RollbackTriggerType = "AWS::CloudWatch::CompositeAlarm"
+)
+
+// maxRollbackTriggers and maxMonitoringTime are the limits CloudFormation sets on a rollback configuration.
+const (
+	maxRollbackTriggers = 5
+	maxMonitoringTime   = 180 * time.Minute
+)
+
+// cloudFormation validates c and returns it as CloudFormation takes it, or nil when c is nil: upstream's toCloudFormationRollbackConfiguration.
+// The triggers are never nil, so that a configuration with none removes the stack's, and the monitoring time is always sent, 0 included, where upstream sends none when none is given, since a zero Duration can't tell none from 0, and CloudFormation doesn't say that an omitted monitoring time replaces the stack's.
+// It fails with a [cdkerr.KindToolkit] error with Code "InvalidRollbackConfiguration" when c has more than 5 triggers, a trigger's ARN isn't a CloudWatch alarm's, or the monitoring time isn't a whole number of minutes from 0 to 180.
+func (c *RollbackConfiguration) cloudFormation() (*types.RollbackConfiguration, error) {
+	if c == nil {
+		return nil, nil
+	}
+	invalid := func(format string, args ...any) error {
+		return &cdkerr.Error{Kind: cdkerr.KindToolkit, Code: "InvalidRollbackConfiguration", Msg: fmt.Sprintf(format, args...)}
+	}
+	if len(c.Triggers) > maxRollbackTriggers {
+		return nil, invalid("a maximum of %d rollback triggers can be specified, got %d", maxRollbackTriggers, len(c.Triggers))
+	}
+	out := &types.RollbackConfiguration{RollbackTriggers: make([]types.RollbackTrigger, 0, len(c.Triggers))}
+	for _, tr := range c.Triggers {
+		if !deploy.ValidateCloudWatchAlarmARN(tr.ARN) {
+			return nil, invalid("rollback trigger arn %s is not a valid CloudWatch alarm arn", tr.ARN)
+		}
+		out.RollbackTriggers = append(out.RollbackTriggers, types.RollbackTrigger{Arn: aws.String(tr.ARN), Type: aws.String(string(cmp.Or(tr.Type, RollbackTriggerAlarm)))})
+	}
+	if t := c.MonitoringTime; t%time.Minute != 0 || t < 0 || t > maxMonitoringTime {
+		return nil, invalid("monitoring time must be a whole number between 0 and %d minutes, got %v", int(maxMonitoringTime/time.Minute), t.Minutes())
+	}
+	out.MonitoringTimeInMinutes = aws.Int32(int32(c.MonitoringTime / time.Minute))
+	return out, nil
+}
+
 // StackParameters are the parameter values a deployment sets, and what happens to the parameters it doesn't set: upstream's StackParameters (G.5-D3).
 // The zero value keeps every parameter's deployed value, upstream's onlyExisting, which upstream documents as the default and the CDK CLI uses (G.5-D2).
 type StackParameters struct {
@@ -271,6 +339,7 @@ type DeployedStack struct {
 // Each stack is deployed as upstream's deploy action deploys it.
 // A stack with no resources is skipped, with CDK_TOOLKIT_W5021, or, when it exists, deleted, with CDK_TOOLKIT_W5022, as [Toolkit.Destroy] deletes it, asking CDK_TOOLKIT_I7010, whose decline fails the stack with Code "DestroyAborted"; it is deleted with opts.RoleARN and StackEventPollingInterval, where upstream's polls at the defaults (K.3-D9).
 // Otherwise the stack is looked up with its deploy role assumed, its bootstrap stack's version checked, and deployed with its execution role, or opts.RoleARN, both with their placeholders replaced, by the method opts.Method names.
+// Its CreateStack, UpdateStack or CreateChangeSet call carries opts.RollbackConfiguration, unless that is nil, and a deployment whose configuration differs from the stack's isn't skipped, the triggers compared in any order and a missing monitoring time as 0.
 // A change set is prepared first, unless the deployment would change nothing, which is skipped, unless forced; then CDK_TOOLKIT_I5060 asks to deploy it, unless it has no changes.
 // Its question is the stack's diff, its nested stacks' included, through the change set and the change sets it created for them, then the motivation: the security diff and "Stack includes security-sensitive updates" when the diff changes permissions, and the stack diff and "Stack includes updates" otherwise, as upstream's are.
 // Its payload carries the permission change, the diffs shown as a tree, their destructive changes and the change set; a host applies an approval policy, such as the CDK CLI's --require-approval, with [iohost.NeedsApproval].
@@ -297,9 +366,11 @@ type DeployedStack struct {
 // A stack's error is "<stack name> failed: " and its cause, which errors.Is and errors.As find, as they do a cancellation's (K.3-D11); the errors of stacks that failed together are joined.
 // A change set the deployment prepared and didn't execute is deleted on every way out, and with it a stack that was only its shell.
 //
-// It departs from upstream in sixteen places:
+// It departs from upstream in eighteen places:
 //
 //   - a negative Concurrency or AssetBuildConcurrency is refused before synthesis, and an AssetBuildConcurrency of zero means 1, where upstream's work graph never settles for either (G.8-D5, I.1-D4);
+//   - an invalid RollbackConfiguration is refused before synthesis, with Code "InvalidRollbackConfiguration", where upstream refuses it as it deploys each stack with resources;
+//   - a RollbackConfiguration's monitoring time is always sent, a zero MonitoringTime as 0, where upstream sends none when none is given;
 //   - when a stack fails, the stacks deployed until then are returned beside the errors of every stack that failed, joined, where upstream rejects with the last error only (EI-1, EI-4);
 //   - each result's environment is resolved (G.8-D6);
 //   - the CDK_TOOLKIT_I5060 request carries the change set, which upstream's lacks, and its diffs as a tree of the stack and its nested stacks, where upstream's are a map by name;
@@ -328,6 +399,9 @@ func (t *Toolkit) Deploy(ctx context.Context, src Source, opts DeployOptions) (*
 		if err := m.ECS.validate(); err != nil {
 			return nil, err
 		}
+	}
+	if _, err := opts.RollbackConfiguration.cloudFormation(); err != nil {
+		return nil, err
 	}
 	start := time.Now()
 	sv := t.services(iohost.ActionDeploy)
@@ -360,6 +434,7 @@ type deployment struct {
 	registry      *bootstrap.Registry
 	steps         *assetSteps
 	outputs       *deploy.OutputsFile // nil without an outputs file
+	rollbackConf  *types.RollbackConfiguration
 	synthDuration time.Duration
 	extra         deployExtras
 }
@@ -375,6 +450,9 @@ func (t *Toolkit) deploy(ctx context.Context, sv services, a *cloudassembly.Asse
 		return nil, err
 	}
 	d := &deployment{t: t, sv: sv, a: a, opts: opts, method: opts.Method, stacks: selection.Stacks, synthDuration: synthDuration, extra: extra}
+	if d.rollbackConf, err = opts.RollbackConfiguration.cloudFormation(); err != nil {
+		return nil, err
+	}
 	if opts.TraceLogs && d.extra.monitor == nil {
 		d.extra.monitor = logsmonitor.New(io, time.Time{})
 	}
@@ -929,7 +1007,7 @@ func (st *stackDeployment) prepare(ctx context.Context, rollback deploy.Rollback
 	}
 	opts := deploy.PrepareOptions{
 		Target:      target(deployed),
-		StackInputs: deploy.StackInputs{Parameters: params.API, Tags: deploy.StackTags(sdkTags(d.opts.Tags), s.Tags), NotificationARNs: st.arns, RoleARN: st.target.role},
+		StackInputs: deploy.StackInputs{Parameters: params.API, Tags: deploy.StackTags(sdkTags(d.opts.Tags), s.Tags), NotificationARNs: st.arns, RollbackConfiguration: d.rollbackConf, RoleARN: st.target.role},
 		Force:       d.opts.Force,
 	}
 	// The method is the deployment's on every pass, so that a pass after a rollback attempts the hotswap again, as upstream's does.
