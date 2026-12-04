@@ -51,13 +51,15 @@ import (
 //     Each resource skipped either way gets an UPDATE_COMPLETE event with the reason "Resource skipped during UpdateRollback", as CloudFormation reports it, and later passes of the rollback leave it alone, until the stack leaves UPDATE_ROLLBACK_*.
 //   - A rollback fails, for a resource whose Properties have FailRollback: true: an automatic rollback, RollbackStack and ContinueUpdateRollback alike end UPDATE_ROLLBACK_FAILED, with an UPDATE_FAILED event for the resource, or, for a creation, ROLLBACK_FAILED, with a DELETE_FAILED event; ContinueUpdateRollback fails again unless the resource is skipped (G.7-D8).
 //   - UpdateTerminationProtection: sets it at once.
-//   - CreateChangeSet: type CREATE makes a REVIEW_IN_PROGRESS stack, or reuses one already in REVIEW_IN_PROGRESS, and fails with AlreadyExistsException for any other existing stack; type UPDATE, the default, needs the stack.
+//   - CreateChangeSet: type CREATE makes a REVIEW_IN_PROGRESS stack, or reuses one already in REVIEW_IN_PROGRESS, and fails with AlreadyExistsException for any other existing stack; type UPDATE, the default, needs the stack; type IMPORT makes a REVIEW_IN_PROGRESS stack when there is none.
 //     A change set of the same name on the stack, whatever its status, is AlreadyExistsException.
 //     The change set starts CREATE_PENDING and UNAVAILABLE; after the delay, its changes are the override set for it, a synthetic Modify of TemplateURLChange when a template URL was given, or else computed: Add, Remove, and Modify (Replacement "False") of resources whose Properties differ, and a synthetic Modify of TemplateChange when only other sections differ.
 //     With no changes it is FAILED, "The submitted information didn't contain changes.", UNAVAILABLE, unless the changes weren't overridden and the stack is in a FAILED or ROLLBACK status, or the template, tags or parameters differ: then, as with changes, CREATE_COMPLETE and AVAILABLE.
+//   - An IMPORT change set's changes are an Import of each resource it imports; it is FAILED, as CloudFormation refuses the import, when it imports nothing, when its template adds a resource it doesn't import, or when a resource it imports isn't in its template with its type and a DeletionPolicy, or isn't outside any stack: added with [CloudFormation.AddImportable], or retained by a stack, matched by any identifier whose value is its physical ID; or is already in the stack.
+//     Its execution is IMPORT_IN_PROGRESS and IMPORT_COMPLETE, the resources' physical IDs the values of their identifiers' first keys, or IMPORT_ROLLBACK_IN_PROGRESS and IMPORT_ROLLBACK_COMPLETE, restoring the stack, whatever DisableRollback says; a resource imported is no longer outside any stack.
 //   - A change set records the DeploymentConfig it was created with, and DescribeChangeSet returns it with CloudFormation's defaults: STANDARD, and rollback disabled for EXPRESS and not for STANDARD, as upstream's model does; a stack's DeploymentConfig, which DescribeStacks returns, is only what a test set up, since no operation records it.
 //   - DescribeChangeSet, ExecuteChangeSet, DeleteChangeSet and GetTemplate with a change set take its name, with the stack's, or its ARN, with or without the stack's; a missing change set is ChangeSetNotFound.
-//   - ExecuteChangeSet: the change set must be AVAILABLE, else InvalidChangeSetStatus; it is removed from the stack at once, other change sets left alone, and its template, and its non-empty parameters, tags and capabilities, are applied.
+//   - ExecuteChangeSet: the change set must be AVAILABLE, else InvalidChangeSetStatus; it is removed from the stack at once, other change sets left alone, and its template, its non-empty parameters, tags and capabilities, and its rollback configuration, if it was sent one, are applied.
 //     CREATE_IN_PROGRESS or UPDATE_IN_PROGRESS, then as UpdateStack's outcome: *_COMPLETE, *_FAILED with DisableRollback, or a rollback after a further delay, which for an update restores the stack's previous template, parameters, tags and capabilities.
 //   - DeleteChangeSet: nothing when the change set doesn't exist, when the stack does or wasn't named; InvalidChangeSetStatus in CREATE_IN_PROGRESS or DELETE_IN_PROGRESS; a REVIEW_IN_PROGRESS stack stays when its last change set goes.
 //     A change set created with IncludeNestedStacks takes its hierarchy with it: the change sets its changes name by ChangeSetId, and theirs, which a test sets up, since the model doesn't create nested stacks' change sets.
@@ -106,8 +108,22 @@ type CloudFormation struct {
 
 	driftDetections []*driftDetection
 	retained        []RetainedResource
+	importable      []importable
 
 	schemas map[string]string // the registry schemas DescribeType answers with, by type name; see hotswap.go
+}
+
+// importable is a resource outside any stack that an IMPORT change set can bring in.
+type importable struct {
+	resourceType string
+	identifier   map[string]string
+}
+
+// AddImportable adds a resource outside any stack, of resourceType, that an IMPORT change set naming it by identifier can import; a resource a stack retained can be imported too, by any identifier whose value is its physical ID.
+func (m *CloudFormation) AddImportable(resourceType string, identifier map[string]string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.importable = append(m.importable, importable{resourceType, maps.Clone(identifier)})
 }
 
 // RetainedResource is a resource a stack no longer holds, which wasn't deleted because its DeletionPolicy is Retain.
@@ -226,6 +242,9 @@ type FakeChangeSet struct {
 	// RollbackConfiguration is the configuration the change set was created with, which its execution gives the stack; nil leaves the stack's.
 	RollbackConfiguration *types.RollbackConfiguration
 
+	// ResourcesToImport are the resources an IMPORT change set imports.
+	ResourcesToImport []types.ResourceToImport
+
 	// DeploymentConfig is the DeploymentConfig the change set was created with; DescribeChangeSet fills in CloudFormation's defaults.
 	DeploymentConfig *types.DeploymentConfig
 
@@ -286,7 +305,7 @@ func (m *CloudFormation) Reset(opts CloudFormationOptions) {
 	m.opts, m.stacks, m.nextID = opts, nil, 0
 	m.overrideChanges, m.hasOverrideChanges, m.overrideStatus = nil, false, nil
 	m.overrideEarlyValidation, m.hasOverrideEarly, m.overrideFailureEvents = nil, false, nil
-	m.driftDetections, m.retained = nil, nil
+	m.driftDetections, m.retained, m.importable = nil, nil, nil
 	m.schemas = nil
 }
 
@@ -936,7 +955,19 @@ func (m *CloudFormation) createChangeSet(r cfnRequest) (any, *cfnError) {
 		return nil, err
 	}
 	var st *FakeStack
-	if csType == "CREATE" {
+	if csType == "IMPORT" && m.stackByName(stackName) == nil {
+		// An import into a stack that doesn't exist creates it, as a CREATE change set does.
+		st = &FakeStack{
+			Name:         stackName,
+			ID:           m.stackARN(r.region, stackName),
+			Status:       "REVIEW_IN_PROGRESS",
+			Template:     &cfntemplate.Object{},
+			Capabilities: r.list("Capabilities"),
+			RoleARN:      r.Get("RoleARN"),
+			CreationTime: time.Now(),
+		}
+		m.stacks = append(m.stacks, st)
+	} else if csType == "CREATE" {
 		switch existing := m.stackByName(stackName); {
 		case existing != nil && existing.Status == "REVIEW_IN_PROGRESS":
 			st = existing
@@ -978,6 +1009,7 @@ func (m *CloudFormation) createChangeSet(r cfnRequest) (any, *cfnError) {
 		CreationTime:    time.Now(),
 
 		RollbackConfiguration: r.rollbackConfiguration(),
+		ResourcesToImport:     r.resourcesToImport(),
 		DeploymentConfig:      r.deploymentConfig(),
 		IncludeNestedStacks:   r.Get("IncludeNestedStacks") == "true",
 	}
@@ -989,6 +1021,90 @@ func (m *CloudFormation) createChangeSet(r cfnRequest) (any, *cfnError) {
 		}
 	})
 	return &cloudformation.CreateChangeSetOutput{Id: aws.String(cs.ID), StackId: aws.String(st.ID)}, nil
+}
+
+// finishImport gives an IMPORT change set its changes, an Import of each resource it imports, and its final status.
+// It fails, as CloudFormation refuses such an import, when the change set has no resources to import, when its template adds a resource it doesn't import, or when a resource it imports isn't in its template with the type it names and a DeletionPolicy, or isn't a resource outside any stack, one added with [CloudFormation.AddImportable] or retained by a stack.
+func (m *CloudFormation) finishImport(st *FakeStack, cs *FakeChangeSet) {
+	fail := func(format string, args ...any) {
+		cs.Status, cs.StatusReason, cs.ExecutionStatus = "FAILED", fmt.Sprintf(format, args...), "UNAVAILABLE"
+	}
+	if len(cs.ResourcesToImport) == 0 {
+		fail("ResourcesToImport must be specified for an IMPORT change set")
+		return
+	}
+	imported := map[string]types.ResourceToImport{}
+	for _, r := range cs.ResourcesToImport {
+		imported[aws.ToString(r.LogicalResourceId)] = r
+	}
+	resources, current := templateResources(cs.Template), templateResources(st.Template)
+	for _, id := range resources.Keys() {
+		if _, ok := current.Get(id); !ok {
+			if _, ok := imported[id]; !ok {
+				fail("Resource %s is not imported; an import can't create new resources", id)
+				return
+			}
+		}
+	}
+	cs.Changes = nil
+	for _, r := range cs.ResourcesToImport {
+		id, typ := aws.ToString(r.LogicalResourceId), aws.ToString(r.ResourceType)
+		def, ok := field(resources, id).(*cfntemplate.Object)
+		_, held := current.Get(id)
+		switch {
+		case !ok:
+			fail("Resource %s to import is not in the template", id)
+			return
+		case held:
+			fail("Resource %s to import is already in the stack", id)
+			return
+		case field(def, "Type") != typ:
+			fail("Resource %s to import is of type %s in the template, not %s", id, field(def, "Type"), typ)
+			return
+		case field(def, "DeletionPolicy") == nil:
+			fail("Resource %s to import must have a DeletionPolicy", id)
+			return
+		case !m.isImportable(typ, r.ResourceIdentifier):
+			fail("Resource of type '%s' with identifier '%v' does not exist", typ, r.ResourceIdentifier)
+			return
+		}
+		cs.Changes = append(cs.Changes, types.Change{Type: types.ChangeTypeResource, ResourceChange: &types.ResourceChange{Action: types.ChangeActionImport, LogicalResourceId: aws.String(id), ResourceType: aws.String(typ), PhysicalResourceId: aws.String(firstIdentifier(r.ResourceIdentifier))}})
+	}
+	cs.Status, cs.ExecutionStatus = "CREATE_COMPLETE", "AVAILABLE"
+}
+
+// isImportable reports whether a resource of the type, with the identifier, is outside any stack.
+func (m *CloudFormation) isImportable(resourceType string, identifier map[string]string) bool {
+	for _, r := range m.importable {
+		if r.resourceType == resourceType && maps.Equal(r.identifier, identifier) {
+			return true
+		}
+	}
+	for _, r := range m.retained {
+		if r.Type == resourceType && slices.Contains(slices.Collect(maps.Values(identifier)), r.PhysicalID) {
+			return true
+		}
+	}
+	return false
+}
+
+// taken removes an imported resource from those outside any stack, so that it can't be imported again.
+func (m *CloudFormation) taken(resourceType string, identifier map[string]string) {
+	m.importable = slices.DeleteFunc(m.importable, func(r importable) bool {
+		return r.resourceType == resourceType && maps.Equal(r.identifier, identifier)
+	})
+	m.retained = slices.DeleteFunc(m.retained, func(r RetainedResource) bool {
+		return r.Type == resourceType && slices.Contains(slices.Collect(maps.Values(identifier)), r.PhysicalID)
+	})
+}
+
+// firstIdentifier returns the value of an import's identifier with the first key, which the model takes as the resource's physical ID.
+func firstIdentifier(identifier map[string]string) string {
+	keys := slices.Sorted(maps.Keys(identifier))
+	if len(keys) == 0 {
+		return ""
+	}
+	return identifier[keys[0]]
 }
 
 // finishChangeSet gives a change set its changes and final status: upstream's finalizeCreateChangeSet.
@@ -1012,6 +1128,10 @@ func (m *CloudFormation) finishChangeSet(st *FakeStack, cs *FakeChangeSet) {
 		return // upstream carries on, and the computed status replaces the failure (L.1-D5)
 	}
 
+	if cs.Type == "IMPORT" {
+		m.finishImport(st, cs)
+		return
+	}
 	overridden := m.hasOverrideChanges
 	switch {
 	case overridden:
@@ -1087,17 +1207,32 @@ func (m *CloudFormation) executeChangeSet(r cfnRequest) (any, *cfnError) {
 	}
 	create := exec.Type == "CREATE"
 	inProgress, complete, failed, rollback, rolledBack := "UPDATE_IN_PROGRESS", "UPDATE_COMPLETE", "UPDATE_FAILED", "UPDATE_ROLLBACK_IN_PROGRESS", "UPDATE_ROLLBACK_COMPLETE"
-	if create {
+	switch {
+	case create:
 		inProgress, complete, failed, rollback, rolledBack = "CREATE_IN_PROGRESS", "CREATE_COMPLETE", "CREATE_FAILED", "ROLLBACK_IN_PROGRESS", "ROLLBACK_COMPLETE"
+	case exec.Type == "IMPORT":
+		// The model rolls back a failed import whatever DisableRollback says.
+		inProgress, complete, failed, rollback, rolledBack = "IMPORT_IN_PROGRESS", "IMPORT_COMPLETE", "IMPORT_ROLLBACK_IN_PROGRESS", "IMPORT_ROLLBACK_IN_PROGRESS", "IMPORT_ROLLBACK_COMPLETE"
+		// A copy, so that previous keeps the physical IDs a rollback restores.
+		st.PhysicalIDs = maps.Clone(st.PhysicalIDs)
+		if st.PhysicalIDs == nil {
+			st.PhysicalIDs = map[string]string{}
+		}
+		for _, r := range exec.ResourcesToImport {
+			st.PhysicalIDs[aws.ToString(r.LogicalResourceId)] = firstIdentifier(r.ResourceIdentifier)
+		}
 	}
 	op := m.operationID()
 	st.Status = inProgress
 	st.LastUpdatedTime = new(time.Now())
 	m.addEvent(st, inProgress, "User Initiated", op)
-	disableRollback := r.Get("DisableRollback") == "true"
+	disableRollback := r.Get("DisableRollback") == "true" && exec.Type != "IMPORT"
 	m.after(func() {
 		switch {
 		case !m.shouldFail(exec.Template):
+			for _, r := range exec.ResourcesToImport {
+				m.taken(aws.ToString(r.ResourceType), r.ResourceIdentifier)
+			}
 			m.completeDeployment(st, previous.Template, exec.Template)
 			m.transition(st, complete, "", op)
 		case disableRollback:
@@ -1109,6 +1244,11 @@ func (m *CloudFormation) executeChangeSet(r cfnRequest) (any, *cfnError) {
 			m.transition(st, rollback, "Resource operation failed", op)
 			m.after(func() {
 				if create {
+					m.transition(st, rolledBack, "", op)
+					return
+				}
+				if exec.Type == "IMPORT" {
+					st.Template, st.Parameters, st.Tags, st.Capabilities, st.PhysicalIDs = previous.Template, previous.Parameters, previous.Tags, previous.Capabilities, previous.PhysicalIDs
 					m.transition(st, rolledBack, "", op)
 					return
 				}
@@ -1905,6 +2045,21 @@ func (r cfnRequest) tags(name string) []types.Tag {
 	for i := 1; r.Has(fmt.Sprintf("%s.member.%d.Key", name, i)); i++ {
 		prefix := fmt.Sprintf("%s.member.%d.", name, i)
 		out = append(out, types.Tag{Key: aws.String(r.Get(prefix + "Key")), Value: aws.String(r.Get(prefix + "Value"))})
+	}
+	return out
+}
+
+// resourcesToImport decodes the ResourcesToImport parameter, or nil when it wasn't sent.
+func (r cfnRequest) resourcesToImport() []types.ResourceToImport {
+	var out []types.ResourceToImport
+	for i := 1; r.Has(fmt.Sprintf("ResourcesToImport.member.%d.LogicalResourceId", i)); i++ {
+		p := fmt.Sprintf("ResourcesToImport.member.%d.", i)
+		ids := map[string]string{}
+		for j := 1; r.Has(fmt.Sprintf("%sResourceIdentifier.entry.%d.key", p, j)); j++ {
+			e := fmt.Sprintf("%sResourceIdentifier.entry.%d.", p, j)
+			ids[r.Get(e+"key")] = r.Get(e + "value")
+		}
+		out = append(out, types.ResourceToImport{LogicalResourceId: aws.String(r.Get(p + "LogicalResourceId")), ResourceType: aws.String(r.Get(p + "ResourceType")), ResourceIdentifier: ids})
 	}
 	return out
 }
