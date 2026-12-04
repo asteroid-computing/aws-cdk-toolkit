@@ -461,3 +461,42 @@ type AssetsPayload struct {
 	// Assets are the assets, one entry per asset and destination, in the order the work graph has them.
 	Assets []cloudassembly.AssetEntry
 }
+
+// ResourceImportRequest is the payload of the request to confirm importing a resource with an identifier its template gives (CDK_TOOLKIT_I3100): upstream's ResourceImportRequest.
+type ResourceImportRequest struct {
+	// Resource is the resource to import.
+	Resource ImportCandidate
+}
+
+// ImportCandidate is a resource an import proposes to bring in, and how it identifies it.
+type ImportCandidate struct {
+	// Type is the resource's CloudFormation type.
+	Type string
+
+	// Props are the identifier's properties, with their values from the template.
+	Props map[string]string
+
+	// StringifiedProps is Props as the request's text shows them, such as "BucketName=my-bucket".
+	StringifiedProps string
+}
+
+// ResourceIdentificationRequest is the payload of the request for a property of a resource's identifier, which an import needs to find the resource (CDK_TOOLKIT_I3110): upstream's ResourceIdentificationRequest.
+type ResourceIdentificationRequest struct {
+	// Resource is the resource and the property asked for.
+	Resource ResourceToIdentify
+
+	// ResponseDescription describes the answer the request expects, such as "empty to skip"; empty when the request's default answer is the template's value.
+	ResponseDescription string
+}
+
+// ResourceToIdentify is a resource an import needs a property of its identifier for.
+type ResourceToIdentify struct {
+	// Name is the resource's construct path, or its logical ID when it has none.
+	Name string
+
+	// Type is the resource's CloudFormation type.
+	Type string
+
+	// IDProp is the property asked for.
+	IDProp string
+}

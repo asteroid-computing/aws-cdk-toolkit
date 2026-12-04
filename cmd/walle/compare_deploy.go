@@ -41,6 +41,7 @@ import (
 // Then Toolkit.Deploy publishes as it deploys (K.3-D13, K.7): Lambda code assets, a re-deploy that publishes nothing, the fixture corpus's default-synthesizer stacks, nested stacks, a template too large to pass directly and, with docker on the PATH and its daemon answering, an image asset, as deployAssets says.
 //
 // Then Toolkit.Deploy migrates resources into a stack, as upstream's migrate integration test does, on a stack of its own, walle-compare-migrate-<random>; see migrate.
+// Then Toolkit.Import imports a resource into a stack with a mapping, on stacks of its own, walle-compare-import-<random> and walle-compare-import-src-<random>, which hold standard SSM parameters; see importCheck.
 //
 // Last, the drift action runs on a stack of its own (K.5-D11): the CLI deploys walle-compare-drift-<random>, 150 SSM parameters, more than a page of DescribeStackResourceDrifts holds by default; one is changed outside CloudFormation and one deleted; Toolkit.Drift checks the stack, and reports the counts and how many drift records it read, which shows the page size; and the CLI's cdk drift checks it too, its output printed beside the toolkit's for the record.
 // The toolkit reads every page of records, as upstream has since toolkit-lib 1.44.0 (K.5-D1), so the step fails unless the counts are two drifted and none unchecked.
@@ -273,6 +274,11 @@ func (c *compareDeployCmd) Run(r *repo) (err error) {
 		return err
 	}
 	fmt.Fprintln(os.Stderr, "walle: the deploy action migrates the resources a migrate file names into a new stack")
+
+	if err := c.importCheck(work, hex.EncodeToString(suffix), deploycheck, appCmd, want); err != nil {
+		return err
+	}
+	fmt.Fprintln(os.Stderr, "walle: the import action imports a resource a mapping names into a stack")
 
 	if err := c.drift(work, hex.EncodeToString(suffix), cdk, env, deploycheck, cli); err != nil {
 		return err

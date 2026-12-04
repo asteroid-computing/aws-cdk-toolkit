@@ -5,7 +5,7 @@
 //
 // Run it from the repository root, with credentials for the account to deploy to:
 //
-//	go run ./internal/tools/deploycheck [-profile name] [-region name] [-no-rollback] [-force] [-orphan ids] [-concurrency n] [-outputs-file path] [-method name] [-change-set name] [-migrate-file path] [-since ms] [-for duration] [-v] <command> <assembly dir> [stack] [change set]
+//	go run ./internal/tools/deploycheck [-profile name] [-region name] [-no-rollback] [-force] [-orphan ids] [-concurrency n] [-outputs-file path] [-method name] [-change-set name] [-migrate-file path] [-mapping json] [-since ms] [-for duration] [-v] <command> <assembly dir> [stack] [change set]
 //
 // The commands are:
 //
@@ -26,6 +26,7 @@
 //   - delete-parameter: delete the SSM parameter named in place of the assembly directory, if it exists;
 //   - drift-tamper: change an SSM parameter outside CloudFormation, overwriting the value of the parameter named in place of the assembly directory, and delete the parameter named in place of the stack, so that a drift check finds one modified and one deleted (K.5-D11);
 //   - validate-app: validate every stack of the assembly online with Toolkit.Validate, which takes no stack, and print what came of it as JSON, {"conclusion": ..., "reports": [{"plugin": ..., "violations": [{"rule": ..., "description": ..., "logicalId": ...}]}], "codes": [codes], "error": ...}, exiting with status 1 when the action failed, but not when the report concludes in failure (M.10-D9);
+//   - import-app: import, with Toolkit.Import, the resources the JSON mapping -mapping names into the assembly's only stack, and print what came of it as JSON, {"stack": ..., "mapping": {...}, "skipped": [names], "codes": [codes], "error": ...}, exiting with status 1 when the action failed;
 //   - orphan-app: orphan the resources under the construct path given in place of the stack with Toolkit.Orphan, and print what came of it as JSON, {"stack": ..., "resources": [logical IDs], "mapping": {logical ID: {identifier: value}}, "codes": [codes], "error": ...}, exiting with status 1 when the action failed (M.5-D10);
 //   - bucket: print whether the S3 bucket named in place of the assembly directory exists, from HeadBucket, as JSON, {"exists": true} or false (M.5-D10);
 //   - delete-bucket: delete the empty S3 bucket named in place of the assembly directory;
@@ -71,7 +72,7 @@ import (
 	"github.com/asteroid-computing/aws-cdk-toolkit/toolkit"
 )
 
-const usage = "usage: deploycheck [-profile name] [-region name] [-no-rollback] [-force] [-orphan ids] [-concurrency n] [-outputs-file path] [-method name] [-change-set name] [-migrate-file path] [-since ms] [-for duration] [-v] <prepare|execute|direct|rollback|skip|delete-change-set|status|destroy|destroy-app|deploy-app|rollback-app|toolkit-stack|drift-app|drift-tamper|delete-parameter|validate-app|orphan-app|bucket|delete-bucket|invoke|logs|watch-app> <assembly dir> [stack] [change set]"
+const usage = "usage: deploycheck [-profile name] [-region name] [-no-rollback] [-force] [-orphan ids] [-concurrency n] [-outputs-file path] [-method name] [-change-set name] [-migrate-file path] [-mapping json] [-since ms] [-for duration] [-v] <prepare|execute|direct|rollback|skip|delete-change-set|status|destroy|destroy-app|deploy-app|rollback-app|toolkit-stack|drift-app|drift-tamper|delete-parameter|validate-app|import-app|orphan-app|bucket|delete-bucket|invoke|logs|watch-app> <assembly dir> [stack] [change set]"
 
 func main() {
 	profile := flag.String("profile", "", "AWS profile to use")
@@ -84,6 +85,7 @@ func main() {
 	method := flag.String("method", "change-set", "deploy-app: change-set, direct, execute-change-set or hotswap")
 	changeSet := flag.String("change-set", "", "deploy-app: the name of the change set to create or execute")
 	migrateFile := flag.String("migrate-file", "", "deploy-app: the migrate file whose resources to import into the first stack")
+	mapping := flag.String("mapping", "", "import-app: the resources to import, as JSON, by logical ID")
 	since := flag.Int64("since", 0, "logs: when to read the log groups from, in milliseconds since the epoch; 0 means now")
 	tail := flag.Duration("for", 30*time.Second, "logs: how long to tail the log groups; watch-app: how long each deployment may take")
 	verbose := flag.Bool("v", false, "show debug messages")
@@ -102,6 +104,13 @@ func main() {
 	}
 	if len(args) == 3 && args[0] == "orphan-app" {
 		if err := orphanApp(context.Background(), args[1], args[2], *profile, *region, *verbose); err != nil {
+			fmt.Fprintln(os.Stderr, "deploycheck:", err)
+			os.Exit(1)
+		}
+		return
+	}
+	if len(args) == 2 && args[0] == "import-app" {
+		if err := importApp(context.Background(), args[1], *mapping, *profile, *region, *verbose); err != nil {
 			fmt.Fprintln(os.Stderr, "deploycheck:", err)
 			os.Exit(1)
 		}
@@ -625,6 +634,31 @@ func orphanApp(ctx context.Context, dir, path, profile, region string, verbose b
 		for _, r := range res.Resources {
 			out.Resources = append(out.Resources, r.LogicalID)
 		}
+	}
+	return printJSON(out, err)
+}
+
+// importApp imports the resources mapping names, as JSON, into the only stack of the assembly in dir with Toolkit.Import, and prints what came of it.
+func importApp(ctx context.Context, dir, mapping, profile, region string, verbose bool) error {
+	var m map[string]map[string]string
+	if err := json.Unmarshal([]byte(mapping), &m); err != nil {
+		return fmt.Errorf("-mapping: %w", err)
+	}
+	tk, host, err := appToolkit(profile, region, verbose)
+	if err != nil {
+		return err
+	}
+	res, err := tk.Import(ctx, toolkit.FromAssemblyDirectory(dir, toolkit.AssemblyDirectoryOptions{}), toolkit.ImportOptions{Mapping: m})
+	out := struct {
+		Stack   string                       `json:"stack"`
+		Mapping map[string]map[string]string `json:"mapping"`
+		Skipped []string                     `json:"skipped"`
+		Codes   []string                     `json:"codes"`
+		Error   string                       `json:"error"`
+	}{Mapping: map[string]map[string]string{}, Skipped: []string{}, Codes: host.codes, Error: errorText(err)}
+	if res != nil {
+		out.Stack, out.Mapping = res.StackName, res.Mapping
+		out.Skipped = append(out.Skipped, res.Skipped...)
 	}
 	return printJSON(out, err)
 }

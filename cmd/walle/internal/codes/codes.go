@@ -80,6 +80,8 @@ var payloads = map[string]string{
 	"CloudWatchLogEvent":                 "CloudWatchLogEvent",
 	"WatchSettings":                      "WatchSettings",
 	"FileWatchEvent":                     "FileWatchEvent",
+	"ResourceImportRequest":              "ResourceImportRequest",
+	"ResourceIdentificationRequest":      "ResourceIdentificationRequest",
 }
 
 // Entry is one code in upstream's registry.

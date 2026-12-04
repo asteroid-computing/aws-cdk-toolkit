@@ -6,6 +6,7 @@
 // Package resourceimport reads what a resource import brings into a stack: upstream's api/resource-import, its migrator and its importer.
 //
 // A migration creates a stack by importing the resources the file `cdk migrate` wrote names, before the stack is deployed as usual; [ReadMigrateFile] reads that file, and [StripForImport] gives the template the import submits.
+// An import into a stack, the toolkit's Import action, compares the stack's deployed template with its synthesized one: [Discover] finds what the synthesized template adds, [FromMapping] or [Ask] works out each addition's identifier, and [Plan.TemplateWithAdditions] gives the template the import submits.
 // The toolkit runs the import itself, through internal/deploy's change set steps.
 //
 // It departs from upstream's migrator:

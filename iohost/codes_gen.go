@@ -58,14 +58,14 @@ var ToolkitI2901 = Code[StackDetailsPayload]{ID: "CDK_TOOLKIT_I2901", Level: Lev
 // ToolkitI3100 is CDK_TOOLKIT_I3100: Confirm the import of a specific resource
 //
 // It is a yes/no request, sent at info level, which defaults to yes.
-// Its payload is upstream's ResourceImportRequest, which is not ported yet, so Data is untyped.
-var ToolkitI3100 = ConfirmCode[any]{ID: "CDK_TOOLKIT_I3100", Level: LevelInfo, Description: "Confirm the import of a specific resource"}
+// Its payload is [ResourceImportRequest].
+var ToolkitI3100 = ConfirmCode[ResourceImportRequest]{ID: "CDK_TOOLKIT_I3100", Level: LevelInfo, Description: "Confirm the import of a specific resource"}
 
 // ToolkitI3110 is CDK_TOOLKIT_I3110: Additional information is needed to identify a resource
 //
 // It is a request for a free-text answer, sent at info level.
-// Its payload is upstream's ResourceIdentificationRequest, which is not ported yet, so Data is untyped.
-var ToolkitI3110 = QuestionCode[any]{ID: "CDK_TOOLKIT_I3110", Level: LevelInfo, Description: "Additional information is needed to identify a resource"}
+// Its payload is [ResourceIdentificationRequest].
+var ToolkitI3110 = QuestionCode[ResourceIdentificationRequest]{ID: "CDK_TOOLKIT_I3110", Level: LevelInfo, Description: "Additional information is needed to identify a resource"}
 
 // ToolkitE3900 is CDK_TOOLKIT_E3900: Resource import failed
 //
