@@ -1,5 +1,15 @@
 # Changelog
 
+## [0.4.0](https://github.com/asteroid-computing/aws-cdk-toolkit/compare/v0.3.0...v0.4.0) (2026-12-04)
+
+
+### Features
+
+* **toolkit:** deploy with CloudFormation rollback triggers ([#285](https://github.com/asteroid-computing/aws-cdk-toolkit/issues/285)) ([3abc865](https://github.com/asteroid-computing/aws-cdk-toolkit/commit/3abc8655ab7e22b81cead0af8481b05f47d9e208))
+* **toolkit:** import resources ([#288](https://github.com/asteroid-computing/aws-cdk-toolkit/issues/288)) ([3df1576](https://github.com/asteroid-computing/aws-cdk-toolkit/commit/3df1576ad3164f8a9e9a92c3e61af4eca4a020c4))
+* **toolkit:** migrate resources into a stack when deploying ([#286](https://github.com/asteroid-computing/aws-cdk-toolkit/issues/286)) ([921cd73](https://github.com/asteroid-computing/aws-cdk-toolkit/commit/921cd73b086a8ea5f56e7aca896aae88ead84b69))
+* **toolkit:** show imports in the diff ([#289](https://github.com/asteroid-computing/aws-cdk-toolkit/issues/289)) ([56ba7ec](https://github.com/asteroid-computing/aws-cdk-toolkit/commit/56ba7ecf2d3caf2261d3adb9af001c5ba91d651f))
+
 ## [0.3.0](https://github.com/asteroid-computing/aws-cdk-toolkit/compare/v0.2.0...v0.3.0) (2026-12-03)
 
 
