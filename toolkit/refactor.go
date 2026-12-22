@@ -115,6 +115,9 @@ func (t *Toolkit) Refactor(ctx context.Context, src Source, opts RefactorOptions
 	if err != nil {
 		return nil, err
 	}
+	// From here the messages, those of the AWS access included, go through a Host whose errors are marked, so that a host's error, which stops the action, can be told from an environment's.
+	sv = t.servicesOn(markingHost{t.host}, iohost.ActionRefactor)
+	io := sv.io
 	p, err := sv.aws(ctx)
 	if err != nil {
 		return nil, err
@@ -124,8 +127,6 @@ func (t *Toolkit) Refactor(ctx context.Context, src Source, opts RefactorOptions
 		return nil, err
 	}
 
-	// The environments' messages go through a Host whose errors are marked, so that a host's error, which stops the action, can be told from an environment's.
-	io := sv.io.WithHost(func(h iohost.Host) iohost.Host { return markingHost{h} })
 	r := &refactoring{
 		t: t, a: a.Assembly, opts: opts, io: io,
 		x:      &refactor.Executor{IO: io, Provider: p, Registry: t.newRegistry(io), RoleARN: opts.RoleARN},

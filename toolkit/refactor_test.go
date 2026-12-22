@@ -649,3 +649,46 @@ func TestRefactorLeavesUnchangedStacks(t *testing.T) {
 		t.Errorf("%d change sets, want Moved's alone", n)
 	}
 }
+
+// failingAt is a Host that fails with err on a message whose text contains on, and passes on everything else.
+type failingAt struct {
+	iohost.Host
+	on  string
+	err error
+}
+
+func (h failingAt) Notify(ctx context.Context, msg iohost.Message) error {
+	if strings.Contains(msg.Text, h.on) {
+		return h.err
+	}
+	return h.Host.Notify(ctx, msg)
+}
+
+// A host's error stops the action wherever it comes from, the messages of the AWS access included.
+func TestRefactorHostErrors(t *testing.T) {
+	broken := errors.New("the host is broken")
+	for _, tt := range []struct{ name, on string }{
+		{"an environment's header", usEast1},
+		{"assuming the deploy role", "could not be used to assume"},
+		{"the finishing deployment", "Stack1: deploying..."},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			e := newRefactorEnv(t, "28")
+			e.givenTwoEnvironments()
+			if strings.Contains(tt.on, "assume") {
+				e.f.FailAssumeRole("AccessDenied", "no")
+			}
+			e.tk.host = failingAt{Host: e.tk.host, on: tt.on, err: broken}
+			res, err := e.refactor(t, fixture("multiple-environments"), RefactorOptions{})
+			if !errors.Is(err, broken) {
+				t.Errorf("Refactor() = %v, want the host's error", err)
+			}
+			if len(res.Environments) != 1 {
+				t.Errorf("result = %+v, want us-east-1 alone", res)
+			}
+			if n := len(e.rec.WithCode("CDK_TOOLKIT_E8900")); n != 0 {
+				t.Errorf("%d failures sent to a host that failed, want none", n)
+			}
+		})
+	}
+}
