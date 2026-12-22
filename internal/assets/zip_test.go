@@ -66,7 +66,7 @@ func noDebug(string) error { return nil }
 func zipOf(t *testing.T, dir string) ([]byte, []*zip.File) {
 	t.Helper()
 	out := filepath.Join(t.TempDir(), "out.zip")
-	if err := zipDirectory(t.Context(), dir, out, noDebug); err != nil {
+	if err := zipDirectory(t.Context(), dir, out, zipOptions{debug: noDebug}); err != nil {
 		t.Fatal(err)
 	}
 	b, err := os.ReadFile(out)
@@ -161,6 +161,60 @@ func TestZipFollowsSymlinks(t *testing.T) {
 	}
 }
 
+// zipRejecting zips dir, rejecting external symbolic links, and returns the entries' names, or the error.
+func zipRejecting(t *testing.T, dir string) ([]string, error) {
+	t.Helper()
+	outDir := t.TempDir()
+	out := filepath.Join(outDir, "out.zip")
+	if err := zipDirectory(t.Context(), dir, out, zipOptions{debug: noDebug, rejectExternalSymlinks: true}); err != nil {
+		left, rerr := os.ReadDir(outDir)
+		if rerr != nil || len(left) != 0 {
+			t.Errorf("files left = %v, %v, want none", left, rerr)
+		}
+		return nil, err
+	}
+	r, err := zip.OpenReader(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close()
+	return names(r.File), nil
+}
+
+func TestZipRejectExternalSymlinksAcceptsInternal(t *testing.T) {
+	dir := tree(t, map[string]string{"dir/inner.txt": "inner-content", "..dotted": "x"})
+	symlink(t, "dir", filepath.Join(dir, "dirlink"))
+	symlink(t, "dir/inner.txt", filepath.Join(dir, "filelink"))
+	symlink(t, filepath.Join(dir, "dir"), filepath.Join(dir, "absolute"))
+	want := []string{"..dotted", "absolute/inner.txt", "dir/inner.txt", "dirlink/inner.txt", "filelink"}
+	links := t.TempDir()
+	symlink(t, filepath.Dir(dir), filepath.Join(links, "parentlink"))
+	symlink(t, filepath.Join(links, "parentlink", filepath.Base(dir)), filepath.Join(links, "assetlink"))
+	for _, d := range []string{dir, filepath.Join(links, "parentlink", filepath.Base(dir)), filepath.Join(links, "assetlink")} {
+		if got, err := zipRejecting(t, d); err != nil || !slices.Equal(got, want) {
+			t.Errorf("entries of %s = %q, %v, want %q", d, got, err, want)
+		}
+	}
+	t.Chdir(dir)
+	if got, err := zipRejecting(t, "."); err != nil || !slices.Equal(got, want) {
+		t.Errorf("entries of a relative directory = %q, %v, want %q", got, err, want)
+	}
+}
+
+func TestZipRejectExternalSymlinks(t *testing.T) {
+	for _, tc := range []struct{ target, file string }{{"outside.txt", "link"}, {"outside-dir", "link/f.txt"}} {
+		t.Run(tc.target, func(t *testing.T) {
+			root := tree(t, map[string]string{"src/a.txt": "a", "outside-dir/f.txt": "x", "outside.txt": "x"})
+			dir := filepath.Join(root, "src")
+			symlink(t, "../"+tc.target, filepath.Join(dir, "link"))
+			_, err := zipRejecting(t, dir)
+			if want := "symlink in asset directory " + dir + " points outside it: " + tc.file + " resolves to "; err == nil || !strings.HasPrefix(err.Error(), want) {
+				t.Errorf("error = %v, want %q and the target", err, want)
+			}
+		})
+	}
+}
+
 func TestZipSkipsBrokenSymlinks(t *testing.T) {
 	dir := tree(t, map[string]string{"a.txt": "a"})
 	symlink(t, filepath.Join(dir, "missing"), filepath.Join(dir, "broken"))
@@ -196,7 +250,7 @@ func TestZipSymlinkCycle(t *testing.T) {
 			dir := tree(t, map[string]string{"a.txt": "a", "sub/b.txt": "b"})
 			link(t, dir)
 			outDir := t.TempDir()
-			err := zipDirectory(t.Context(), dir, filepath.Join(outDir, "out.zip"), noDebug)
+			err := zipDirectory(t.Context(), dir, filepath.Join(outDir, "out.zip"), zipOptions{debug: noDebug})
 			if err == nil || !strings.HasPrefix(err.Error(), "symbolic link "+filepath.Join(dir, "sub", "loop")+" makes a cycle") {
 				t.Errorf("error = %v, want the cycle, naming the link", err)
 			}
@@ -228,7 +282,7 @@ func TestZipEmptyDirectory(t *testing.T) {
 func TestZipNotADirectory(t *testing.T) {
 	dir := tree(t, map[string]string{"file": "x"})
 	out := filepath.Join(t.TempDir(), "out.zip")
-	if err := zipDirectory(t.Context(), filepath.Join(dir, "file"), out, noDebug); err == nil {
+	if err := zipDirectory(t.Context(), filepath.Join(dir, "file"), out, zipOptions{debug: noDebug}); err == nil {
 		t.Error("zipping a file succeeded")
 	}
 }
@@ -245,7 +299,7 @@ func TestZipRetriesEPERM(t *testing.T) {
 		return os.Rename(from, to)
 	})
 	var events []string
-	if err := zipDirectory(t.Context(), dir, out, func(m string) error { events = append(events, m); return nil }); err != nil {
+	if err := zipDirectory(t.Context(), dir, out, zipOptions{debug: func(m string) error { events = append(events, m); return nil }}); err != nil {
 		t.Fatal(err)
 	}
 	if len(events) != 1 || !strings.Contains(events[0], "rename") {
@@ -264,7 +318,7 @@ func TestZipGivesUpOnEPERM(t *testing.T) {
 		calls++
 		return &os.LinkError{Op: "rename", Old: from, New: to, Err: eperm()}
 	})
-	if err := zipDirectory(t.Context(), dir, out, noDebug); !isEPERM(err) {
+	if err := zipDirectory(t.Context(), dir, out, zipOptions{debug: noDebug}); !isEPERM(err) {
 		t.Errorf("error = %v, want EPERM", err)
 	}
 	if calls != 6 {
@@ -276,7 +330,7 @@ func TestZipDebugFailureStops(t *testing.T) {
 	dir := tree(t, map[string]string{"a.txt": "a"})
 	withRename(t, func(from, to string) error { return &os.LinkError{Op: "rename", Old: from, New: to, Err: eperm()} })
 	hostErr := errors.New("host is gone")
-	if err := zipDirectory(t.Context(), dir, filepath.Join(t.TempDir(), "out.zip"), func(string) error { return hostErr }); err != hostErr {
+	if err := zipDirectory(t.Context(), dir, filepath.Join(t.TempDir(), "out.zip"), zipOptions{debug: func(string) error { return hostErr }}); err != hostErr {
 		t.Errorf("error = %v, want the host's", err)
 	}
 }
@@ -287,7 +341,7 @@ func TestZipRemovesTempOnFailure(t *testing.T) {
 	outDir := t.TempDir()
 	diskFull := errors.New("disk full")
 	withRename(t, func(string, string) error { return diskFull })
-	if err := zipDirectory(t.Context(), dir, filepath.Join(outDir, "out.zip"), noDebug); err != diskFull {
+	if err := zipDirectory(t.Context(), dir, filepath.Join(outDir, "out.zip"), zipOptions{debug: noDebug}); err != diskFull {
 		t.Errorf("error = %v, want the rename's", err)
 	}
 	if left := tmpFiles(t, outDir); len(left) != 0 {
@@ -298,7 +352,7 @@ func TestZipRemovesTempOnFailure(t *testing.T) {
 func TestZipCancelledRemovesTemp(t *testing.T) {
 	dir := tree(t, map[string]string{"a.txt": "a"})
 	outDir := t.TempDir()
-	err := zipDirectory(cancelled(t), dir, filepath.Join(outDir, "out.zip"), noDebug)
+	err := zipDirectory(cancelled(t), dir, filepath.Join(outDir, "out.zip"), zipOptions{debug: noDebug})
 	if !errors.Is(err, context.Canceled) {
 		t.Errorf("error = %v, want the cancellation", err)
 	}
@@ -315,7 +369,7 @@ func TestZipCancelledWhileRetryingRemovesTemp(t *testing.T) {
 		cancel()
 		return &os.LinkError{Op: "rename", Old: from, New: to, Err: eperm()}
 	})
-	if err := zipDirectory(ctx, dir, filepath.Join(outDir, "out.zip"), noDebug); !errors.Is(err, context.Canceled) {
+	if err := zipDirectory(ctx, dir, filepath.Join(outDir, "out.zip"), zipOptions{debug: noDebug}); !errors.Is(err, context.Canceled) {
 		t.Errorf("error = %v, want the cancellation", err)
 	}
 	if left := tmpFiles(t, outDir); len(left) != 0 {

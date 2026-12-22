@@ -29,18 +29,23 @@ func (c *SecurityGroupChanges) RulesAdded() bool {
 
 // Summarize returns the table of rule changes, as upstream's summarize does, without colour: a header, then a row for each addition, marked "+", and each removal, marked "-", sorted by group and then ingress before egress (see sortRows, J.4-D6).
 func (c *SecurityGroupChanges) Summarize() [][]string {
+	return c.summarize(nil)
+}
+
+// summarize is Summarize, with a last column, "Defined in", that shows the resource that defines each rule as describe gives it from the logical ID, unless describe is nil.
+func (c *SecurityGroupChanges) summarize(describe func(logicalID string) string) [][]string {
 	var rows [][]string
-	add := func(sign, dir string, rules []*SecurityGroupRule) {
+	add := func(sign, dir string, from Changes[*SecurityGroupRule], rules []*SecurityGroupRule) {
 		for _, r := range rules {
-			rows = append(rows, []string{sign, r.GroupID, dir, r.DescribeProtocol(), r.DescribePeer()})
+			rows = append(rows, definedIn([]string{sign, r.GroupID, dir, r.DescribeProtocol(), r.DescribePeer()}, from, r, describe))
 		}
 	}
-	add("+", "In", c.Ingress.Additions)
-	add("+", "Out", c.Egress.Additions)
-	add("-", "In", c.Ingress.Removals)
-	add("-", "Out", c.Egress.Removals)
+	add("+", "In", c.Ingress, c.Ingress.Additions)
+	add("+", "Out", c.Egress, c.Egress.Additions)
+	add("-", "In", c.Ingress, c.Ingress.Removals)
+	add("-", "Out", c.Egress, c.Egress.Removals)
 	sortRows(rows, func(a, b []string) int { return cmp.Compare(directionRank(a[2]), directionRank(b[2])) })
-	return append([][]string{{"", "Group", "Dir", "Protocol", "Peer"}}, rows...)
+	return append([][]string{definedInHeader([]string{"", "Group", "Dir", "Protocol", "Peer"}, describe)}, rows...)
 }
 
 // directionRank ranks ingress before egress, as upstream's comparator does, by looking for "In" in the cell.
@@ -213,7 +218,7 @@ func newSecurityGroupChanges(ingressProps, egressProps []scrutinizedPropertyChan
 		props []scrutinizedPropertyChange
 	}{{&ingress, ingressProps}, {&egress, egressProps}} {
 		for _, p := range c.props {
-			c.dst.add(func(v any, has bool) []*SecurityGroupRule {
+			c.dst.add(p.logicalID, func(v any, has bool) []*SecurityGroupRule {
 				return readInlineRules(v, has, p.logicalID)
 			}, p.old, p.hasOld, p.new, p.hasNew)
 		}
@@ -223,7 +228,7 @@ func newSecurityGroupChanges(ingressProps, egressProps []scrutinizedPropertyChan
 		resources []scrutinizedResourceChange
 	}{{&ingress, ingressResources}, {&egress, egressResources}} {
 		for _, r := range c.resources {
-			c.dst.add(readRuleResource, r.old, r.hasOld, r.new, r.hasNew)
+			c.dst.add(r.logicalID, readRuleResource, r.old, r.hasOld, r.new, r.hasNew)
 		}
 	}
 	return SecurityGroupChanges{Ingress: ingress.changes(), Egress: egress.changes()}

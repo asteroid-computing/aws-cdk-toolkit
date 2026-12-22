@@ -190,7 +190,7 @@ func synthesize(ctx context.Context, io *iohelper.Helper, opts AppOptions, outdi
 	if err := os.Remove(errorFile); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return nil, &cdkerr.Error{Kind: cdkerr.KindToolkit, Msg: "removing " + errorFile, Err: err}
 	}
-	overflowed, cleanup, err := writeContextToEnv(env, fullContext)
+	overflowed, cleanup, err := writeContextToEnv(env, fullContext, envVariableSizeLimit(runtime.GOOS))
 	if err != nil {
 		return nil, err
 	}
@@ -281,26 +281,19 @@ func encodeContext(c map[string]jsontext.Value) []byte {
 	return b.Bytes()
 }
 
-// envSizeLimit is the space the whole environment may take: 32 KiB on Windows, where that is the limit, and 128 KiB elsewhere, the limit of one variable on Linux, treated as a total because that is safe.
-func envSizeLimit() int {
-	if runtime.GOOS == "windows" {
-		return 32760
+// envVariableSizeLimit is the most bytes one environment variable of the app may take, its name, "=" and final NUL included, on the operating system goos.
+// On Windows cmd.exe, which runs the app, ignores a variable longer than 8191 characters (https://learn.microsoft.com/en-us/troubleshoot/windows-client/shell-experience/command-line-string-limitation); elsewhere it is Linux's limit.
+func envVariableSizeLimit(goos string) int {
+	if goos == "windows" {
+		return 8191
 	}
 	return 131072
 }
 
-// writeContextToEnv puts as much of context as fits in CDK_CONTEXT_JSON, and the rest in a temporary file named by CONTEXT_OVERFLOW_LOCATION_ENV: upstream's writeContextToEnv.
+// writeContextToEnv puts as much of context in CDK_CONTEXT_JSON as fits in limit bytes with the variable's name, "=" and final NUL, and the rest in a temporary file named by CONTEXT_OVERFLOW_LOCATION_ENV: upstream's writeContextToEnv.
 // It reports whether anything overflowed, and returns a function that removes the temporary file.
-func writeContextToEnv(env map[string]string, context map[string]jsontext.Value) (bool, func(), error) {
-	used := 0
-	for k, v := range env {
-		used += len(k)
-		if k != envContext {
-			used += len(v)
-		}
-	}
-	space := max(0, envSizeLimit()-used)
-	small, overflow := splitBySize(context, space)
+func writeContextToEnv(env map[string]string, context map[string]jsontext.Value, limit int) (bool, func(), error) {
+	small, overflow := splitBySize(context, max(0, limit-len(envContext+"=\x00")))
 	env[envContext] = string(encodeContext(small))
 	if len(overflow) == 0 {
 		return false, func() {}, nil

@@ -134,14 +134,14 @@ func readSSOInstanceACAConfig(properties any, has bool, logicalID string) []*SSO
 // SummarizeSSOPermissionSets returns the table of permission-set changes, as upstream's summarizeSsoPermissionSets does, without colour.
 // A CustomerManagedPolicyReferences that isn't a list, as an Fn::If around the list makes it, is written as its text (see summaryList, J.4-D10).
 func (c *IAMChanges) SummarizeSSOPermissionSets() [][]string {
-	return summarize([]string{"", "Resource", "InstanceArn", "PermissionSet name", "PermissionsBoundary", "CustomerManagedPolicyReferences"}, c.SSOPermissionSets, func(s *SSOPermissionSet) []string {
+	return summarize([]string{"", "Resource", "InstanceArn", "PermissionSet name", "PermissionsBoundary", "CustomerManagedPolicyReferences"}, c.SSOPermissionSets, nil, func(s *SSOPermissionSet) []string {
 		return []string{s.LogicalID, orEmpty(s.InstanceARN), orEmpty(s.Name), formatPermissionsBoundary(s.PermissionsBoundary), summaryList(s.CustomerManagedPolicyRefs, formatManagedPolicyRef)}
 	})
 }
 
 // SummarizeSSOAssignments returns the table of assignment changes, as upstream's summarizeSsoAssignments does, without colour.
 func (c *IAMChanges) SummarizeSSOAssignments() [][]string {
-	return summarize([]string{"", "Resource", "InstanceArn", "PermissionSetArn", "PrincipalId", "PrincipalType", "TargetId", "TargetType"}, c.SSOAssignments, func(s *SSOAssignment) []string {
+	return summarize([]string{"", "Resource", "InstanceArn", "PermissionSetArn", "PrincipalId", "PrincipalType", "TargetId", "TargetType"}, c.SSOAssignments, nil, func(s *SSOAssignment) []string {
 		return []string{s.LogicalID, orEmpty(s.InstanceARN), orEmpty(s.PermissionSetARN), orEmpty(s.PrincipalID), orEmpty(s.PrincipalType), orEmpty(s.TargetID), orEmpty(s.TargetType)}
 	})
 }
@@ -149,7 +149,7 @@ func (c *IAMChanges) SummarizeSSOAssignments() [][]string {
 // SummarizeSSOInstanceACAConfigs returns the table of access-control-attribute configuration changes, as upstream's summarizeSsoInstanceACAConfigs does, without colour.
 // An AccessControlAttributes that isn't a list, as an Fn::If around the list makes it, is written as its text, and so is an attribute's Value.Source that isn't a list (see summaryList and formatAccessControlAttribute, J.4-D10).
 func (c *IAMChanges) SummarizeSSOInstanceACAConfigs() [][]string {
-	return summarize([]string{"", "Resource", "InstanceArn", "AccessControlAttributes"}, c.SSOInstanceACAConfigs, func(s *SSOInstanceACAConfig) []string {
+	return summarize([]string{"", "Resource", "InstanceArn", "AccessControlAttributes"}, c.SSOInstanceACAConfigs, nil, func(s *SSOInstanceACAConfig) []string {
 		return []string{s.LogicalID, orEmpty(s.InstanceARN), summaryList(s.AccessControlAttributes, formatAccessControlAttribute)}
 	})
 }

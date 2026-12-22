@@ -192,7 +192,11 @@ func (t *Toolkit) destroyStack(ctx context.Context, io *iohelper.Helper, access 
 		}
 		return DestroyedStack{}, err
 	}
-	if err := sio.Notify(ctx, iohost.ToolkitI7900.Msg(fmt.Sprintf("\n✅  %s: %sed", s.DisplayName, action), s)); err != nil {
+	outcome := action + "ed"
+	if res.StackARN == "" {
+		outcome = "not deployed, nothing to destroy"
+	}
+	if err := sio.Notify(ctx, iohost.ToolkitI7900.Msg(fmt.Sprintf("\n✅  %s: %s", s.DisplayName, outcome), s)); err != nil {
 		return DestroyedStack{}, err
 	}
 	if opts.Express {

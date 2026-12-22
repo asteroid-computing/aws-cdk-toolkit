@@ -6,6 +6,7 @@
 package awsauth
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"regexp"
@@ -13,14 +14,18 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
+	"github.com/asteroid-computing/aws-cdk-toolkit/cdkerr"
 	"github.com/asteroid-computing/aws-cdk-toolkit/internal/awsfake"
 	"github.com/asteroid-computing/aws-cdk-toolkit/iohost"
 	"github.com/asteroid-computing/aws-cdk-toolkit/toolkittest"
 	"github.com/aws/aws-sdk-go-v2/aws"
+	"github.com/aws/aws-sdk-go-v2/aws/retry"
 	"github.com/aws/aws-sdk-go-v2/service/cloudformation"
 	"github.com/aws/aws-sdk-go-v2/service/ssm"
+	"github.com/aws/aws-sdk-go-v2/service/sts"
 	"github.com/aws/smithy-go"
 	"github.com/aws/smithy-go/logging"
 	"github.com/aws/smithy-go/middleware"
@@ -69,7 +74,7 @@ func TestRetryQuota(t *testing.T) {
 		{"a 5xx", &smithyhttp.ResponseError{Response: &smithyhttp.Response{Response: &http.Response{StatusCode: http.StatusServiceUnavailable}}, Err: errors.New("service unavailable")}, 50},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			r := newRetryer(7, cappedBackoff{base: time.Second, cap: 15 * time.Second})
+			r := newRetryer("", 7, cappedBackoff{base: time.Second, cap: 15 * time.Second})
 			for i := range tc.retries {
 				if _, err := r.GetRetryToken(t.Context(), tc.err); err != nil {
 					t.Fatalf("retry %d refused: %v", i+1, err)
@@ -81,7 +86,7 @@ func TestRetryQuota(t *testing.T) {
 		})
 	}
 	t.Run("a retry that succeeds refunds its cost", func(t *testing.T) {
-		r := newRetryer(7, cappedBackoff{base: time.Second, cap: 15 * time.Second})
+		r := newRetryer("", 7, cappedBackoff{base: time.Second, cap: 15 * time.Second})
 		throttled := &smithy.GenericAPIError{Code: "Throttling"}
 		for range 200 {
 			release, err := r.GetRetryToken(t.Context(), throttled)
@@ -161,6 +166,8 @@ func TestRetryers(t *testing.T) {
 	cfg, _ := baseConfig(t, Options{Config: &aws.Config{Region: "eu-west-1"}})
 	var cfnOpts cloudformation.Options
 	CloudFormationOptions(&cfnOpts)
+	var stsOpts sts.Options
+	stsOptions(&stsOpts)
 	throttled := errors.New("throttled")
 	for _, tc := range []struct {
 		name     string
@@ -170,7 +177,7 @@ func TestRetryers(t *testing.T) {
 	}{
 		{"default", cfg.Retryer(), 7, []time.Duration{300 * time.Millisecond, 600 * time.Millisecond, 7500 * time.Millisecond}, []time.Duration{600 * time.Millisecond, 1200 * time.Millisecond, 15 * time.Second}},
 		{"CloudFormation", cfnOpts.Retryer, 7, []time.Duration{time.Second, 2 * time.Second, 7500 * time.Millisecond}, []time.Duration{2 * time.Second, 4 * time.Second, 15 * time.Second}},
-		{"STS", stsRetryer(), 3, []time.Duration{200 * time.Millisecond, 400 * time.Millisecond}, []time.Duration{200 * time.Millisecond, 400 * time.Millisecond}},
+		{"STS", stsOpts.Retryer, 3, []time.Duration{100 * time.Millisecond, 200 * time.Millisecond}, []time.Duration{200 * time.Millisecond, 400 * time.Millisecond}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if got := tc.retryer.MaxAttempts(); got != tc.attempts {
@@ -186,7 +193,7 @@ func TestRetryers(t *testing.T) {
 					if err != nil {
 						t.Fatal(err)
 					}
-					if d < tc.min[i] || d > tc.max[i] || (tc.min[i] != tc.max[i] && d == tc.max[i]) {
+					if d < tc.min[i] || d >= tc.max[i] {
 						t.Fatalf("RetryDelay(%d) = %v, want in [%v, %v)", attempt, d, tc.min[i], tc.max[i])
 					}
 				}
@@ -198,10 +205,142 @@ func TestRetryers(t *testing.T) {
 func TestMaxAttemptsSettingIgnored(t *testing.T) {
 	isolate(t, "[default]\nregion = eu-west-1\nmax_attempts = 2\n", "")
 	t.Setenv("AWS_MAX_ATTEMPTS", "2")
+	t.Setenv("AWS_RETRY_MODE", "adaptive")
 	cfg, _ := baseConfig(t, Options{})
-	if cfg.RetryMaxAttempts != 0 || cfg.Retryer().MaxAttempts() != 7 {
-		t.Errorf("RetryMaxAttempts = %d, MaxAttempts() = %d, want 0 and 7", cfg.RetryMaxAttempts, cfg.Retryer().MaxAttempts())
+	if cfg.RetryMaxAttempts != 0 || cfg.RetryMode != "" || cfg.Retryer().MaxAttempts() != 7 {
+		t.Errorf("RetryMaxAttempts = %d, RetryMode = %q, MaxAttempts() = %d, want 0, none and 7", cfg.RetryMaxAttempts, cfg.RetryMode, cfg.Retryer().MaxAttempts())
 	}
+}
+
+// clientRetryers returns the retryers of the clients the toolkit makes from cfg, by service.
+func clientRetryers(cfg aws.Config) map[string]aws.Retryer {
+	return map[string]aws.Retryer{
+		"SSM":            ssm.NewFromConfig(cfg).Options().Retryer,
+		"CloudFormation": cloudformation.NewFromConfig(cfg, CloudFormationOptions).Options().Retryer,
+		"STS":            sts.NewFromConfig(cfg, stsOptions).Options().Retryer,
+	}
+}
+
+func TestRetrySettings(t *testing.T) {
+	t.Run("the caller's attempts beat each client's own", func(t *testing.T) {
+		cfg, _ := baseConfig(t, Options{Config: &aws.Config{Region: "eu-west-1", RetryMaxAttempts: 9}, Retry: Retry{MaxAttempts: 2}})
+		for service, r := range clientRetryers(cfg) {
+			if got := r.MaxAttempts(); got != 2 {
+				t.Errorf("%s MaxAttempts() = %d, want 2", service, got)
+			}
+		}
+	})
+	t.Run("adaptive mode keeps each client's attempts and backoff", func(t *testing.T) {
+		cfg, _ := baseConfig(t, Options{Config: &aws.Config{Region: "eu-west-1"}, Retry: Retry{Mode: aws.RetryModeAdaptive}})
+		want := map[string]struct {
+			attempts int
+			base     time.Duration
+		}{"SSM": {7, 300 * time.Millisecond}, "CloudFormation": {7, time.Second}, "STS": {3, 100 * time.Millisecond}}
+		for service, r := range clientRetryers(cfg) {
+			// The STS client wraps its retryer, to retry one more error.
+			if _, ok := r.(*retry.AdaptiveMode); (!ok && service != "STS") || r.MaxAttempts() != want[service].attempts {
+				t.Errorf("%s retryer = %T with %d attempts, want an adaptive one with %d", service, r, r.MaxAttempts(), want[service].attempts)
+			}
+			if d, err := r.RetryDelay(1, errors.New("throttled")); err != nil || d < want[service].base || d >= 2*want[service].base {
+				t.Errorf("%s RetryDelay(1) = %v, %v, want in [%v, %v)", service, d, err, want[service].base, 2*want[service].base)
+			}
+		}
+		o := sts.Options{RetryMode: aws.RetryModeAdaptive}
+		stsOptions(&o)
+		if _, ok := o.Retryer.(*retry.AdaptiveMode); !ok {
+			t.Errorf("STS retryer = %T, want an adaptive one", o.Retryer)
+		}
+	})
+	t.Run("every client gets its own retryer", func(t *testing.T) {
+		cfg, _ := baseConfig(t, Options{Config: &aws.Config{Region: "eu-west-1"}, Retry: Retry{Mode: aws.RetryModeAdaptive}})
+		first, second := clientRetryers(cfg), clientRetryers(cfg)
+		for service := range first {
+			if first[service] == second[service] {
+				t.Errorf("two %s clients share a retryer", service)
+			}
+		}
+	})
+	t.Run("1 attempt disables retries", func(t *testing.T) {
+		f := awsfake.New(t)
+		fakeCfg := f.ConfigFor("us-east-1")
+		cfg, _ := baseConfig(t, Options{Config: &fakeCfg, Retry: Retry{MaxAttempts: 1}})
+		f.OnError("GetParameter", http.StatusBadRequest, `{"__type":"ThrottlingException","message":"Rate exceeded"}`)
+		if _, err := ssm.NewFromConfig(cfg).GetParameter(t.Context(), &ssm.GetParameterInput{Name: aws.String("foo")}); err == nil {
+			t.Fatal("GetParameter succeeded")
+		}
+		if n := len(f.CallsTo("GetParameter")); n != 1 {
+			t.Errorf("GetParameter was tried %d times, want once", n)
+		}
+	})
+}
+
+func TestRetryValidate(t *testing.T) {
+	for _, r := range []Retry{{}, {MaxAttempts: 1}, {MaxAttempts: 10, Mode: aws.RetryModeStandard}, {Mode: aws.RetryModeAdaptive}} {
+		if err := r.Validate(); err != nil {
+			t.Errorf("%+v: %v, want no error", r, err)
+		}
+	}
+	for _, tc := range []struct {
+		r    Retry
+		want string
+	}{
+		{Retry{MaxAttempts: -1}, "invalid value provided for max attempts: '-1', must be a whole number of at least 1"},
+		{Retry{Mode: "adaptve"}, "invalid value provided for retry mode: 'adaptve', must be one of 'standard' or 'adaptive'"},
+		{Retry{Mode: "legacy"}, "invalid value provided for retry mode: 'legacy', must be one of 'standard' or 'adaptive'"},
+	} {
+		err, ok := errors.AsType[*cdkerr.Error](tc.r.Validate())
+		if !ok || err.Kind != cdkerr.KindToolkit || err.Code != "InvalidRetryConfiguration" || err.Msg != tc.want {
+			t.Errorf("%+v: error = %v, want InvalidRetryConfiguration with %q", tc.r, err, tc.want)
+		}
+	}
+}
+
+// The tests of upstream's middleware.test.ts.
+func TestThrottlingErrorNamesTheCall(t *testing.T) {
+	get := func(t *testing.T, status int, body string) (rec *toolkittest.Recorder, err error) {
+		t.Helper()
+		client, f, rec := fakeSSM(t)
+		f.OnError("GetParameter", status, body)
+		synctest.Test(t, func(t *testing.T) {
+			_, err = client.GetParameter(t.Context(), &ssm.GetParameterInput{Name: aws.String("foo")})
+		})
+		return rec, err
+	}
+	t.Run("names the API call in a throttling error, with the attempts of all retries", func(t *testing.T) {
+		rec, err := get(t, http.StatusBadRequest, `{"__type":"ThrottlingException","message":"Rate exceeded"}`)
+		apiErr, ok := errors.AsType[smithy.APIError](err)
+		if !ok || apiErr.ErrorCode() != "ThrottlingException" || !regexp.MustCompile(`^Rate exceeded \(SSM\.GetParameter, 7 attempts, \d+ms retry\)$`).MatchString(apiErr.ErrorMessage()) {
+			t.Fatalf("error = %v, want one whose message names the call", err)
+		}
+		if _, ok := errors.AsType[*retry.MaxAttemptsError](err); !ok {
+			t.Errorf("error = %v, want the SDK's errors kept", err)
+		}
+		if strings.Count(err.Error(), "GetParameter") != 1 {
+			t.Errorf("error = %q, want the SDK's text, which names the call once", err)
+		}
+		if got := strings.Join(traces(t, rec), "\n"); !strings.Contains(got, apiErr.ErrorMessage()) {
+			t.Errorf("traces = %q, want the message", got)
+		}
+	})
+	t.Run("leaves other errors unchanged", func(t *testing.T) {
+		_, err := get(t, http.StatusBadRequest, `{"__type":"ValidationException","message":"No updates are to be performed."}`)
+		if apiErr, ok := errors.AsType[smithy.APIError](err); !ok || apiErr.ErrorMessage() != "No updates are to be performed." {
+			t.Errorf("error = %v, want its message unchanged", err)
+		}
+	})
+	t.Run("leaves throttling errors from resolving credentials unchanged", func(t *testing.T) {
+		f := awsfake.New(t)
+		fakeCfg := f.ConfigFor("us-east-1")
+		throttled := &smithy.OperationError{ServiceID: "STS", OperationName: "AssumeRole", Err: &smithy.GenericAPIError{Code: "Throttling", Message: "Rate exceeded"}}
+		fakeCfg.Credentials = aws.CredentialsProviderFunc(func(context.Context) (aws.Credentials, error) { return aws.Credentials{}, throttled })
+		cfg, _ := baseConfig(t, Options{Config: &fakeCfg})
+		synctest.Test(t, func(t *testing.T) {
+			_, err := ssm.NewFromConfig(cfg).GetParameter(t.Context(), &ssm.GetParameterInput{Name: aws.String("foo")})
+			if apiErr, ok := errors.AsType[smithy.APIError](err); !ok || apiErr.ErrorMessage() != "Rate exceeded" {
+				t.Errorf("error = %v, want the credentials' message unchanged", err)
+			}
+		})
+	})
 }
 
 // fakeSSM returns an SSM client that talks to the fake through the toolkit's client settings, and the recorder of the traces it sends.
@@ -333,7 +472,7 @@ func TestCallMessage(t *testing.T) {
 			if tc.name == "service ID with spaces" {
 				service, op = "Route 53", "GetHostedZone"
 			}
-			m := callMessage(service, op, tc.attempts, 30*time.Millisecond, tc.err)
+			m := callMessage(callName(service, op), tc.attempts, 30*time.Millisecond, tc.err)
 			if m.Text != tc.want || m.Code != "CDK_SDK_I0100" || m.Level != iohost.LevelTrace {
 				t.Errorf("message = %+v, want a trace %q", m, tc.want)
 			}

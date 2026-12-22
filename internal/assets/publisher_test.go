@@ -429,6 +429,64 @@ func TestZipUpload(t *testing.T) {
 	}
 }
 
+// From upstream's zipping.test.ts.
+func TestZipSymlinks(t *testing.T) {
+	const reject = cloudassembly.FileAssetSymlinksFollowInternalRejectExternal
+	for _, tc := range []struct {
+		name     string
+		symlinks cloudassembly.FileAssetSymlinks
+		external bool
+		want     string
+	}{
+		{"accepts symlinks inside the directory", reject, false, ""},
+		{"rejects symlinks pointing outside the directory", reject, true, "points outside it"},
+		{"FOLLOW_ALL follows external symlinks", cloudassembly.FileAssetSymlinksFollowAll, true, ""},
+		{"defaults to following external symlinks", "", true, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := newEnv(t)
+			e.s3OK()
+			e.file(t, "some_dir/some_file", "FILE_CONTENTS")
+			target := "some_file"
+			if tc.external {
+				target = tree(t, map[string]string{"other_file": "OUTSIDE"})
+			}
+			symlink(t, target, filepath.Join(e.dir, "some_dir", "link"))
+			en := e.entry("theAsset", cloudassembly.FileSource{Path: "some_dir", Packaging: cloudassembly.FileAssetPackagingZipDirectory, Symlinks: tc.symlinks}, dest())
+			err := e.p.Publish(t.Context(), en, PublishOptions{AllowCrossAccount: true})
+			if tc.want == "" {
+				if err != nil || len(e.f.CallsTo("PutObject")) != 1 {
+					t.Errorf("Publish() = %v, %d PutObject calls, want an upload", err, len(e.f.CallsTo("PutObject")))
+				}
+				return
+			}
+			wantPublishError(t, err, tc.want)
+			if n := len(e.f.CallsTo("PutObject")); n != 0 {
+				t.Errorf("%d PutObject calls, want none", n)
+			}
+		})
+	}
+}
+
+// Building, publishing and checking an asset that says how to treat symbolic links, but isn't zipped, all fail.
+func TestSymlinksRejectedForNonZipPackaging(t *testing.T) {
+	e := newEnv(t)
+	e.s3OK()
+	e.file(t, "some_dir/some_file", "FILE_CONTENTS")
+	en := e.entry("theAsset", cloudassembly.FileSource{Path: "some_dir/some_file", Packaging: cloudassembly.FileAssetPackagingFile, Symlinks: cloudassembly.FileAssetSymlinksFollowAll}, dest())
+	const want = "File manifest entry theAsset:theDestination: symlinks can only be specified if packaging is set to ZIP_DIRECTORY"
+	wantPublishError(t, e.p.Publish(t.Context(), en, PublishOptions{AllowCrossAccount: true}), want)
+	if err := e.p.Build(t.Context(), en); err == nil || !strings.Contains(err.Error(), want) {
+		t.Errorf("Build() = %v, want %q", err, want)
+	}
+	if ok, err := e.p.IsPublished(t.Context(), en, true); ok || err == nil || !strings.Contains(err.Error(), want) {
+		t.Errorf("IsPublished() = %v, %v, want %q", ok, err, want)
+	}
+	if calls := e.f.Calls(); len(calls) != 0 {
+		t.Errorf("AWS calls = %v, want none", calls)
+	}
+}
+
 // TestRerunSkipsUpload is "re-runs skip the upload" at unit level: once the key is there, publishing again uploads nothing.
 func TestRerunSkipsUpload(t *testing.T) {
 	e := newEnv(t)

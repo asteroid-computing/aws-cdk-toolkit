@@ -25,6 +25,15 @@ import (
 // dosEpoch is 1980-01-01 as a DOS date, the date every entry gets, as upstream's zip gives every entry 1980-01-01 00:00 in local time, which is the same DOS date and time on every machine.
 const dosEpoch = 1<<5 | 1
 
+// zipOptions are the options for [zipDirectory].
+type zipOptions struct {
+	// debug receives the errors of renames that are retried.
+	debug func(string) error
+
+	// rejectExternalSymlinks fails the zip when a symbolic link leads outside the directory.
+	rejectExternalSymlinks bool
+}
+
 // zipDirectory zips the files under dir into out, deterministically, as upstream's zipDirectory does (H.2-D3): written to a temporary file beside out, then renamed into place, so that an interrupted zip never leaves a partial out.
 //
 // Each regular file is an entry, symbolic links followed, with its name relative to dir, its mode from os.Stat of the file, deflated, and dated 1980-01-01 00:00 with no extended timestamp; directories have no entries, so an empty directory gives the 22-byte empty zip.
@@ -32,12 +41,11 @@ const dosEpoch = 1<<5 | 1
 //
 // ctx is checked before each file (G.10).
 // A zip that fails, whatever the reason, removes its temporary file, which fixes an upstream defect (H.2-D3, #63): upstream's leaves it beside the target, where only cancellation removed it here.
-// debug receives the errors of renames that are retried.
-func zipDirectory(ctx context.Context, dir, out string, debug func(string) error) error {
+func zipDirectory(ctx context.Context, dir, out string, opts zipOptions) error {
 	tmp := out + "." + strconv.FormatUint(rand.Uint64(), 36) + "._tmp"
-	err := writeZip(ctx, dir, tmp)
+	err := writeZip(ctx, dir, tmp, opts.rejectExternalSymlinks)
 	if err == nil {
-		err = moveIntoPlace(ctx, tmp, out, debug)
+		err = moveIntoPlace(ctx, tmp, out, opts.debug)
 	}
 	if err != nil {
 		os.Remove(tmp)
@@ -47,14 +55,20 @@ func zipDirectory(ctx context.Context, dir, out string, debug func(string) error
 
 // ZipDirectory zips dir into out as a directory asset is zipped, for tools such as `./walle compare assets` that compare the toolkit's zips with the CLI's.
 func ZipDirectory(ctx context.Context, dir, out string) error {
-	return zipDirectory(ctx, dir, out, func(string) error { return nil })
+	return zipDirectory(ctx, dir, out, zipOptions{debug: func(string) error { return nil }})
 }
 
-// writeZip writes the zip of dir's files to file.
-func writeZip(ctx context.Context, dir, file string) error {
+// writeZip writes the zip of dir's files to file, failing, when rejectExternalSymlinks is set, if a symbolic link leads outside dir.
+func writeZip(ctx context.Context, dir, file string, rejectExternalSymlinks bool) error {
 	names, err := zipEntries(dir)
 	if err != nil {
 		return err
+	}
+	var realDir string
+	if rejectExternalSymlinks && len(names) > 0 {
+		if realDir, err = followLinks(dir); err != nil {
+			return err
+		}
 	}
 	f, err := os.Create(file)
 	if err != nil {
@@ -66,7 +80,18 @@ func writeZip(ctx context.Context, dir, file string) error {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		if err := addFile(w, filepath.Join(dir, filepath.FromSlash(name)), name); err != nil {
+		full := filepath.Join(dir, filepath.FromSlash(name))
+		if rejectExternalSymlinks {
+			// Names are always under dir, even those reached through a link, so real paths are compared.
+			target, err := followLinks(full)
+			if err != nil {
+				return err
+			}
+			if rel, err := filepath.Rel(realDir, target); err != nil || !filepath.IsLocal(rel) {
+				return fmt.Errorf("symlink in asset directory %s points outside it: %s resolves to %s", dir, name, target)
+			}
+		}
+		if err := addFile(w, full, name); err != nil {
 			return err
 		}
 	}
@@ -74,6 +99,15 @@ func writeZip(ctx context.Context, dir, file string) error {
 		return err
 	}
 	return f.Close()
+}
+
+// followLinks returns the absolute path that p leads to, with every symbolic link followed.
+func followLinks(p string) (string, error) {
+	abs, err := filepath.Abs(p)
+	if err != nil {
+		return "", err
+	}
+	return filepath.EvalSymlinks(abs)
 }
 
 // addFile adds the file at full to w as name.

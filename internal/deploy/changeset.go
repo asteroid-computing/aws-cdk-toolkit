@@ -703,7 +703,12 @@ func (t Target) updateTerminationProtection(ctx context.Context) error {
 	if _, err := t.CFN.UpdateTerminationProtection(ctx, &cloudformation.UpdateTerminationProtectionInput{StackName: aws.String(name), EnableTerminationProtection: aws.Bool(t.TerminationProtection)}); err != nil {
 		return err
 	}
-	return t.IO.Debugf(ctx, "Termination protection updated to %t for stack %s", t.TerminationProtection, name)
+	state := "disabled"
+	if t.TerminationProtection {
+		state = "enabled"
+	}
+	// The host is told, rather than a debug log, because this can be the only change the deployment makes.
+	return t.IO.Infof(ctx, "%s: termination protection %s", name, state)
 }
 
 // jsBool writes an optional boolean as util.format writes it.

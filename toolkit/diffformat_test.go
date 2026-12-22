@@ -192,17 +192,17 @@ func TestFormatSecurityDiffUpstream(t *testing.T) {
 		out := securityDiff(t, &diffFormatter{root: node(t, "test-stack", `{}`, roleTemplate)})
 		want := "Stack test-stack\n" +
 			"IAM Statement Changes\n" +
-			"┌───┬─────────────┬────────┬────────────────┬──────────────────────────────┬───────────┐\n" +
-			"│   │ Resource    │ Effect │ Action         │ Principal                    │ Condition │\n" +
-			"├───┼─────────────┼────────┼────────────────┼──────────────────────────────┼───────────┤\n" +
-			"│ + │ ${Role.Arn} │ Allow  │ sts:AssumeRole │ Service:lambda.amazonaws.com │           │\n" +
-			"└───┴─────────────┴────────┴────────────────┴──────────────────────────────┴───────────┘\n" +
+			"┌───┬─────────────┬────────┬────────────────┬──────────────────────────────┬───────────┬────────────┐\n" +
+			"│   │ Resource    │ Effect │ Action         │ Principal                    │ Condition │ Defined in │\n" +
+			"├───┼─────────────┼────────┼────────────────┼──────────────────────────────┼───────────┼────────────┤\n" +
+			"│ + │ ${Role.Arn} │ Allow  │ sts:AssumeRole │ Service:lambda.amazonaws.com │           │ Role       │\n" +
+			"└───┴─────────────┴────────┴────────────────┴──────────────────────────────┴───────────┴────────────┘\n" +
 			"IAM Policy Changes\n" +
-			"┌───┬──────────┬──────────────────────────────────────────────────────────────────┐\n" +
-			"│   │ Resource │ Managed Policy ARN                                               │\n" +
-			"├───┼──────────┼──────────────────────────────────────────────────────────────────┤\n" +
-			"│ + │ ${Role}  │ arn:aws:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole │\n" +
-			"└───┴──────────┴──────────────────────────────────────────────────────────────────┘\n" +
+			"┌───┬──────────┬──────────────────────────────────────────────────────────────────┬────────────┐\n" +
+			"│   │ Resource │ Managed Policy ARN                                               │ Defined in │\n" +
+			"├───┼──────────┼──────────────────────────────────────────────────────────────────┼────────────┤\n" +
+			"│ + │ ${Role}  │ arn:aws:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole │ Role       │\n" +
+			"└───┴──────────┴──────────────────────────────────────────────────────────────────┴────────────┘\n" +
 			"(NOTE: There may be security-related changes not in this list. See https://github.com/aws/aws-cdk/issues/1299)"
 		if out.permissionChange != cfndiff.PermissionChangeBroadening || strings.TrimSpace(out.text) != want {
 			t.Errorf("permission change %s, text:\n%s\nwant broadening, text:\n%s", out.permissionChange, out.text, want)
@@ -271,7 +271,7 @@ func TestDuplicateLogicalIDsInNestedStacksUpstream(t *testing.T) {
 			s.Metadata.Set(p, []cloudassembly.MetadataEntry{{Type: cloudassembly.MetadataTypeLogicalID, Data: jsontext.Value(`"` + shared + `"`)}})
 		}
 		out := stackDiff(t, &diffFormatter{root: &diffNode{name: "TestStack", old: &cfntemplate.Object{}, new: root, paths: logicalIDPaths(s, root)}}, diffFormatOptions{})
-		if !strings.Contains(out.text, "AWS::S3::Bucket TestBucket "+shared) || strings.Contains(out.text, "TestNestedStack/TestBucket") {
+		if !strings.Contains(out.text, "AWS::S3::Bucket TestStack/TestBucket "+shared) || strings.Contains(out.text, "TestNestedStack/TestBucket") {
 			t.Errorf("text:\n%s\nwant the parent resource's path", out.text)
 		}
 	})

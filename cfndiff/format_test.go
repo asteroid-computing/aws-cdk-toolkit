@@ -72,13 +72,12 @@ func runFormatCase(t *testing.T, dir string) string {
 // fixedGoldens are the golden cases whose text isn't upstream's rendering because they show an upstream defect this package fixes, with the decision each pins.
 // Every other case differs from upstream's rendering only by the departures the package documentation lists (J.5-D3, J.5-D4, J.5-D5, J.5-D8).
 var fixedGoldens = map[string]string{
-	"d6-null-leaf":           "J.5-D6: null is written null, where upstream writes undefined",
-	"d6-null-to-object":      "J.5-D6: null against an object is compared as JSON, where upstream's render fails",
-	"d6-walks-keys":          "J.5-D6: booleans show their values and an object against a list is compared as JSON, where upstream shows no values and walks the list's indexes",
-	"d7-paths-from-metadata": "J.5-D7: a resource's aws:cdk:path is shown, where upstream shows none",
-	"sso-conditional-list":   "J.4-D10: a list cell that isn't a list is written as its text, where upstream's printing fails",
-	"security-tables-color":  "J.5-D9: rows are coloured after sorting, where upstream puts every removal first",
-	"color":                  "J.5-D9: rows are coloured after sorting, where upstream puts every removal first",
+	"d6-null-leaf":          "J.5-D6: null is written null, where upstream writes undefined",
+	"d6-null-to-object":     "J.5-D6: null against an object is compared as JSON, where upstream's render fails",
+	"d6-walks-keys":         "J.5-D6: booleans show their values and an object against a list is compared as JSON, where upstream shows no values and walks the list's indexes",
+	"sso-conditional-list":  "J.4-D10: a list cell that isn't a list is written as its text, where upstream's printing fails",
+	"security-tables-color": "J.5-D9: rows are coloured after sorting, where upstream puts every removal first",
+	"color":                 "J.5-D9: rows are coloured after sorting, where upstream puts every removal first",
 }
 
 // TestFormatGolden writes each case in testdata/format and compares the text with the case's want.golden (EJ-6).
@@ -319,7 +318,7 @@ func TestFormatValue(t *testing.T) {
 	}
 }
 
-// J.5-D7: the paths shown are the caller's, and, for each resource the caller gives none for, changed or not, the aws:cdk:path in its old metadata, then its new; upstream reads none from the metadata, so shows such a resource by its logical ID alone.
+// J.5-D7: the paths shown are the caller's, and, for each resource the caller gives none for, changed or not, the aws:cdk:path in its old metadata, then its new; upstream reads the changed resources' alone.
 func TestConstructPaths(t *testing.T) {
 	queue := func(path string) string {
 		return `{"Type": "AWS::SQS::Queue", "Metadata": {"aws:cdk:path": "` + path + `"}}`
@@ -344,16 +343,141 @@ func TestConstructPaths(t *testing.T) {
 	if err := Format(&b, d, FormatOptions{}); err != nil {
 		t.Fatal(err)
 	}
-	if want := "[+] AWS::SQS::Queue Added Added\n"; !strings.Contains(b.String(), want) {
+	if want := "[+] AWS::SQS::Queue Stack/Added Added\n"; !strings.Contains(b.String(), want) {
 		t.Errorf("Format wrote %q, want the line %q", b.String(), want)
 	}
 	b.Reset()
 	if err := Format(&b, d, FormatOptions{Paths: map[string]string{"Added": "Stack/Given/Resource"}}); err != nil {
 		t.Fatal(err)
 	}
-	if want := "[+] AWS::SQS::Queue Given Added\n"; !strings.Contains(b.String(), want) {
+	if want := "[+] AWS::SQS::Queue Stack/Given Added\n"; !strings.Contains(b.String(), want) {
 		t.Errorf("Format with Paths wrote %q, want the line %q", b.String(), want)
 	}
+}
+
+// The tests of upstream's format-resource-reference.test.ts.
+
+func TestReferencePath(t *testing.T) {
+	for in, want := range map[string]string{
+		"/MyStack/MyBucket/Resource": "MyStack/MyBucket",
+		"/MyStack/MyTopic/Default":   "MyStack/MyTopic",
+		"MyStack/MyBucket/Resource":  "MyStack/MyBucket",
+		"/MyStack/Resource":          "MyStack/Resource",
+		"/MyStack/MyBucket/Policy":   "MyStack/MyBucket/Policy",
+		"/MyStack/Resource/Default":  "MyStack/Resource",
+		"Single":                     "Single",
+		"":                           "",
+	} {
+		if got := referencePath(in); got != want {
+			t.Errorf("referencePath(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+func TestResourceLines(t *testing.T) {
+	bucket, queue, topic := `{"Type": "AWS::S3::Bucket"}`, `{"Type": "AWS::SQS::Queue"}`, `{"Type": "AWS::SNS::Topic"}`
+	got := formatText(t, `{}`, templateOf("Bucket", bucket, "Queue", queue, "Topic", topic, "Direct", bucket, "None", bucket), FormatOptions{Paths: map[string]string{
+		"Bucket": "/MyStack/MyBucket/Resource",
+		"Queue":  "MyStack/MyConstruct/Queue/Default",
+		"Topic":  "MyStack/MyTopic",
+		"Direct": "MyStack/Resource",
+	}})
+	for _, want := range []string{
+		"[+] AWS::S3::Bucket MyStack/MyBucket Bucket\n",
+		"[+] AWS::SQS::Queue MyStack/MyConstruct/Queue Queue\n",
+		"[+] AWS::SNS::Topic MyStack/MyTopic Topic\n",
+		"[+] AWS::S3::Bucket MyStack/Resource Direct\n",
+		"[+] AWS::S3::Bucket None\n",
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("Format wrote %q, want the line %q", got, want)
+		}
+	}
+}
+
+// securityRows returns the cells of the rows FormatSecurity writes, without the table's headers.
+func securityRows(t *testing.T, old, new string, opts FormatOptions) [][]string {
+	t.Helper()
+	var b strings.Builder
+	if err := FormatSecurity(&b, fullDiff(t, old, new), opts); err != nil {
+		t.Fatal(err)
+	}
+	var rows [][]string
+	for line := range strings.Lines(b.String()) {
+		cells := strings.Split(strings.TrimSpace(line), "│")
+		if len(cells) < 3 {
+			continue
+		}
+		cells = cells[1 : len(cells)-1]
+		for i := range cells {
+			cells[i] = strings.TrimSpace(cells[i])
+		}
+		if cells[0] == "+" || cells[0] == "-" {
+			rows = append(rows, cells)
+		} else if cells[1] != "" && cells[len(cells)-1] != "Defined in" {
+			t.Errorf("header = %q, want Defined in last", cells)
+		}
+	}
+	return rows
+}
+
+func TestSecurityTablesShowSources(t *testing.T) {
+	document := func(action string) string {
+		return `{"Version": "2012-10-17", "Statement": [{"Effect": "Allow", "Action": "` + action + `", "Resource": "*", "Principal": {"AWS": "arn:aws:iam::123456789012:root"}}]}`
+	}
+	role := func(action, managed string) string {
+		return cfnResource("AWS::IAM::Role", `{"AssumeRolePolicyDocument": `+document("sts:AssumeRole")+`, "Policies": [{"PolicyName": "Inline", "PolicyDocument": `+document(action)+`}], "ManagedPolicyArns": [`+managed+`]}`)
+	}
+	sources := func(rows [][]string) []string {
+		var out []string
+		for _, r := range rows {
+			out = append(out, r[0]+r[len(r)-1])
+		}
+		slices.Sort(out)
+		return out
+	}
+	t.Run("show the construct path of the resource that defines each change", func(t *testing.T) {
+		group := cfnResource("AWS::EC2::SecurityGroup", `{"SecurityGroupIngress": [{"IpProtocol": "tcp", "FromPort": 22, "ToPort": 22, "CidrIp": "0.0.0.0/0"}]}`)
+		opts := FormatOptions{Paths: map[string]string{"Role": "/MyStack/MyFunction/ServiceRole/Resource", "Group": "MyStack/MyGroup/Resource"}}
+		rows := securityRows(t, templateOf("Role", role("s3:GetObject", "")), templateOf("Role", role("s3:*", `"arn:aws:iam::aws:policy/ReadOnlyAccess"`), "Group", group), opts)
+		want := []string{"+MyStack/MyFunction/ServiceRole", "+MyStack/MyFunction/ServiceRole", "+MyStack/MyGroup", "-MyStack/MyFunction/ServiceRole"}
+		if got := sources(rows); !slices.Equal(got, want) {
+			t.Errorf("sources = %q, want %q", got, want)
+		}
+	})
+	t.Run("show the logical ID without a construct path", func(t *testing.T) {
+		rows := securityRows(t, templateOf("Role", role("s3:GetObject", "")), templateOf("Role", role("s3:*", "")), FormatOptions{})
+		if got, want := sources(rows), []string{"+Role", "-Role"}; !slices.Equal(got, want) {
+			t.Errorf("sources = %q, want %q", got, want)
+		}
+	})
+	withPath := func(typ, properties, path string) string {
+		return `{"Type": "` + typ + `", "Properties": ` + properties + `, "Metadata": {"aws:cdk:path": "` + path + `"}}`
+	}
+	for name, resource := range map[string][2]string{
+		"an IAM policy":                 {"AWS::IAM::Policy", `{"PolicyName": "p", "Roles": ["r"], "PolicyDocument": ` + document("s3:*") + `}`},
+		"a bucket policy":               {"AWS::S3::BucketPolicy", `{"Bucket": "b", "PolicyDocument": ` + document("s3:GetObject") + `}`},
+		"a Lambda permission":           {"AWS::Lambda::Permission", `{"FunctionName": "f", "Action": "lambda:InvokeFunction", "Principal": "s3.amazonaws.com"}`},
+		"a security group ingress rule": {"AWS::EC2::SecurityGroupIngress", `{"GroupId": "sg-1", "IpProtocol": "tcp", "FromPort": 22, "ToPort": 22, "CidrIp": "0.0.0.0/0"}`},
+		"a security group egress rule":  {"AWS::EC2::SecurityGroupEgress", `{"GroupId": "sg-1", "IpProtocol": "tcp", "FromPort": 22, "ToPort": 22, "CidrIp": "0.0.0.0/0"}`},
+	} {
+		t.Run(name+" that is added or removed", func(t *testing.T) {
+			with := templateOf("Thing", withPath(resource[0], resource[1], "MyStack/MyConstruct/Thing/Resource"))
+			if got, want := sources(securityRows(t, templateOf(), with, FormatOptions{})), []string{"+MyStack/MyConstruct/Thing"}; !slices.Equal(got, want) {
+				t.Errorf("added: sources = %q, want %q", got, want)
+			}
+			if got, want := sources(securityRows(t, with, templateOf(), FormatOptions{})), []string{"-MyStack/MyConstruct/Thing"}; !slices.Equal(got, want) {
+				t.Errorf("removed: sources = %q, want %q", got, want)
+			}
+		})
+	}
+	t.Run("the same statement defined by two resources", func(t *testing.T) {
+		policy := `{"Bucket": "b", "PolicyDocument": ` + document("s3:GetObject") + `}`
+		rows := securityRows(t, templateOf(), templateOf("A", withPath("AWS::S3::BucketPolicy", policy, "MyStack/A/Resource"), "B", withPath("AWS::S3::BucketPolicy", policy, "MyStack/B/Resource")), FormatOptions{})
+		if got, want := sources(rows), []string{"+MyStack/A", "+MyStack/B"}; !slices.Equal(got, want) {
+			t.Errorf("sources = %q, want %q", got, want)
+		}
+	})
 }
 
 // J.5-D9: with colour, the rows are coloured by their mark and kept in the order J.4 sorted them on their plain text, so additions and removals interleave as they do without colour.

@@ -6,18 +6,23 @@
 package gc
 
 import (
+	"context"
 	"fmt"
+	"maps"
 	"math"
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/s3/types"
 
 	"github.com/asteroid-computing/aws-cdk-toolkit/internal/awsfake"
+	"github.com/asteroid-computing/aws-cdk-toolkit/internal/iohelper"
 	"github.com/asteroid-computing/aws-cdk-toolkit/iohost"
 )
 
@@ -46,6 +51,7 @@ func TestS3TagsIsolatedObjects(t *testing.T) {
 	for _, c := range e.f.CallsTo("PutObjectTagging") {
 		tagged = append(tagged, c.Params.Get("Key"))
 	}
+	slices.Sort(tagged)
 	if !slices.Equal(tagged, []string{"asset1", "asset3"}) {
 		t.Errorf("PutObjectTagging keys = %q, want asset1 and asset3", tagged)
 	}
@@ -267,7 +273,8 @@ func TestS3ObjectsInUseByKeyPrefix(t *testing.T) {
 	for _, c := range e.f.CallsTo("DeleteObjectTagging") {
 		untagged = append(untagged, c.Params.Get("Key"))
 	}
-	if want := []string{"cafe.zip", "cafe.json", "beef.tar.gz", "cafe", "caf.zip", "be.e.f", ".zip", "fine.zip"}; !slices.Equal(untagged, want) {
+	slices.Sort(untagged)
+	if want := []string{".zip", "be.e.f", "beef.tar.gz", "caf.zip", "cafe", "cafe.json", "cafe.zip", "fine.zip"}; !slices.Equal(untagged, want) {
 		t.Errorf("untagged = %q, want %q", untagged, want)
 	}
 	e.wantDebug(t, "1 isolated assets", "8 not isolated assets", "1 deletable assets", "0 taggable assets", "8 assets to untag")
@@ -297,13 +304,14 @@ func TestS3TagAndUntagKeepOtherTags(t *testing.T) {
 	if err := e.collect(t, Options{Action: ActionTag, Type: TypeS3, RollbackBufferDays: 1}); err != nil {
 		t.Fatal(err)
 	}
-	var ops []string
+	ops := map[string][]string{}
 	for _, c := range e.f.Calls() {
 		if c.Op == "PutObjectTagging" || c.Op == "DeleteObjectTagging" {
-			ops = append(ops, c.Op+" "+c.Params.Get("Key"))
+			ops[c.Params.Get("Key")] = append(ops[c.Params.Get("Key")], c.Op)
 		}
 	}
-	if want := []string{"PutObjectTagging unused.zip", "DeleteObjectTagging inuse1.zip", "PutObjectTagging inuse1.zip", "DeleteObjectTagging inuse2.zip", "PutObjectTagging inuse2.zip"}; !slices.Equal(ops, want) {
+	untag := []string{"DeleteObjectTagging", "PutObjectTagging"}
+	if want := map[string][]string{"unused.zip": {"PutObjectTagging"}, "inuse1.zip": untag, "inuse2.zip": untag}; !maps.EqualFunc(ops, want, slices.Equal) {
 		t.Errorf("tagging calls = %q, want %q", ops, want)
 	}
 	for key, want := range map[string][]awsfake.S3Tag{
@@ -314,6 +322,64 @@ func TestS3TagAndUntagKeepOtherTags(t *testing.T) {
 		if got := e.bucket.tags(key); !slices.Equal(got, want) {
 			t.Errorf("%s tags = %v, want %v", key, got, want)
 		}
+	}
+}
+
+// Tags are read, added and removed for 50 objects at once, and no more.
+func TestS3TagCallsRunConcurrently(t *testing.T) {
+	e := newEnv(t)
+	for i := range 120 {
+		tagged := []awsfake.S3Tag{{Key: s3IsolatedTag, Value: "5"}}
+		e.bucket.add(&fakeObject{key: fmt.Sprintf("unused%d.zip", i), modified: new(daysAgo(10))})
+		e.bucket.add(&fakeObject{key: fmt.Sprintf("inuse.%d.zip", i), modified: new(daysAgo(10)), tags: tagged})
+	}
+	e.stack("Assets", "CREATE_COMPLETE", "abcde", "inuse")
+	var mu sync.Mutex
+	inFlight, most := map[string]int{}, map[string]int{}
+	track := func(op string, handle func(awsfake.Call) awsfake.Response) {
+		e.f.Handle(op, func(c awsfake.Call) awsfake.Response {
+			mu.Lock()
+			inFlight[op]++
+			most[op] = max(most[op], inFlight[op])
+			mu.Unlock()
+			// The bubble's clock moves only once every call that can start has.
+			time.Sleep(time.Millisecond)
+			mu.Lock()
+			inFlight[op]--
+			mu.Unlock()
+			return handle(c)
+		})
+	}
+	track("GetObjectTagging", e.bucket.getTagging)
+	track("PutObjectTagging", e.bucket.putTagging)
+	track("DeleteObjectTagging", e.bucket.deleteTagging)
+	if err := e.collect(t, Options{Action: ActionTag, Type: TypeS3, RollbackBufferDays: 1}); err != nil {
+		t.Fatal(err)
+	}
+	if want := map[string]int{"GetObjectTagging": 50, "PutObjectTagging": 50, "DeleteObjectTagging": 50}; !maps.Equal(most, want) {
+		t.Errorf("most calls at once = %v, want %v", most, want)
+	}
+	if n := e.calls("PutObjectTagging"); n != 240 {
+		t.Errorf("PutObjectTagging calls = %d, want one for each of the 240 objects", n)
+	}
+}
+
+// Cancelling while an object is untagged still puts back its other tags, which its tag set was deleted with.
+func TestS3UntagPutsTagsBackWhenCancelled(t *testing.T) {
+	e := newEnv(t)
+	e.stack("Assets", "CREATE_COMPLETE", "abcde", "inuse")
+	e.bucket.add(&fakeObject{key: "inuse.zip", modified: new(daysAgo(10)), tags: []awsfake.S3Tag{{Key: "owner", Value: "me"}, {Key: s3IsolatedTag, Value: "5"}}})
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		e.f.Handle("DeleteObjectTagging", func(c awsfake.Call) awsfake.Response {
+			cancel()
+			return e.bucket.deleteTagging(c)
+		})
+		_ = Collect(ctx, iohelper.New(e.rec, iohost.ActionGC), envOf(), e.f.ConfigFor(region), Options{Action: ActionTag, Type: TypeS3, RollbackBufferDays: 1})
+	})
+	if got, want := e.bucket.tags("inuse.zip"), []awsfake.S3Tag{{Key: "owner", Value: "me"}}; !slices.Equal(got, want) {
+		t.Errorf("tags = %v, want %v", got, want)
 	}
 }
 

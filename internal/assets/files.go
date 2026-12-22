@@ -21,6 +21,14 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/s3"
 )
 
+// validateFile fails when a's source says how to treat symbolic links but isn't zipped: upstream's validateFileManifestEntry.
+func validateFile(a *cloudassembly.FileAssetEntry) error {
+	if a.Source.Symlinks != "" && a.Source.Packaging != cloudassembly.FileAssetPackagingZipDirectory {
+		return textError(fmt.Sprintf("File manifest entry %s: symlinks can only be specified if packaging is set to ZIP_DIRECTORY", a.ID))
+	}
+	return nil
+}
+
 // resolveFile returns a's destination with its placeholders resolved with e's environment, as upstream's replaceAwsPlaceholders does (H.1-D3).
 func (p *Publisher) resolveFile(ctx context.Context, e Entry, a *cloudassembly.FileAssetEntry) (cloudassembly.FileDestination, string, error) {
 	dest, err := a.Destination.Resolve(ctx, p.access.Placeholders(e.Env))
@@ -41,6 +49,9 @@ func (p *Publisher) connect(ctx context.Context, e Entry, dest cloudassembly.Fil
 
 // fileIsPublished is the file handler's isPublished.
 func (p *Publisher) fileIsPublished(ctx context.Context, e Entry, a *cloudassembly.FileAssetEntry, allowCrossAccount bool) (bool, error) {
+	if err := validateFile(a); err != nil {
+		return false, err
+	}
 	dest, url, err := p.resolveFile(ctx, e, a)
 	if err != nil {
 		return false, err
@@ -113,6 +124,9 @@ func (p *Publisher) notify(ctx context.Context, e Entry, t iohost.AssetEventType
 
 // publishFile is the file handler's publish.
 func (p *Publisher) publishFile(ctx context.Context, e Entry, a *cloudassembly.FileAssetEntry, opts PublishOptions) error {
+	if err := validateFile(a); err != nil {
+		return err
+	}
 	dest, url, err := p.resolveFile(ctx, e, a)
 	if err != nil {
 		return err
@@ -289,7 +303,7 @@ func (p *Publisher) packageFile(ctx context.Context, e Entry, a *cloudassembly.F
 		return packaged{}, err
 	}
 	debug := func(m string) error { return p.notify(ctx, e, iohost.AssetEventDebug, m) }
-	return pkg, zipDirectory(ctx, full, zipped, debug)
+	return pkg, zipDirectory(ctx, full, zipped, zipOptions{debug: debug, rejectExternalSymlinks: src.Symlinks == cloudassembly.FileAssetSymlinksFollowInternalRejectExternal})
 }
 
 // pathExists reports whether path exists, failing on any error but its absence, as upstream's does.

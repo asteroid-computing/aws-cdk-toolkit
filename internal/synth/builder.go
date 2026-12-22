@@ -49,7 +49,7 @@ type BuilderOptions struct {
 // FromBuilder calls opts.Build to synthesize an app in process, under a write lock on its output directory, and loads the result under a read lock: one round of upstream's fromAssemblyBuilder.
 //
 // Unlike upstream, it never sets the process's environment variables, which other goroutines share: the build receives the output directory, context and environment variables as arguments, and must pass them to the app itself.
-// A temporary output directory is always removed when the assembly is closed; upstream means to, but its check runs after the directory is marked kept, so it never does.
+// A temporary output directory is always removed when the assembly is closed, where upstream's caller can ask to keep it; here a caller that wants to keep the directory names one.
 //
 // A [cdkerr.Error] from the build is returned as it is; any other error is wrapped in one of Kind [cdkerr.KindAssembly] and Code "AssemblyError".
 // A build that returns successfully once ctx is done fails too, as upstream's fails once the abort signal has fired: the build runs in process, so it can't be stopped, and must watch ctx itself.

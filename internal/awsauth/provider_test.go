@@ -8,6 +8,7 @@ package awsauth
 import (
 	"context"
 	"errors"
+	"net/http"
 	"os/user"
 	"strings"
 	"sync"
@@ -349,6 +350,18 @@ func TestAssumeRoleErrorIsUseful(t *testing.T) {
 	wantAuthError(t, err, "AssumeRoleFailed", "(re)-bootstrap the environment")
 	wantAuthError(t, err, "AssumeRoleFailed", "No such role: doesnotexist.role.arn")
 	wantAuthError(t, err, "AssumeRoleFailed", "using current credentials (which are for account 00000)")
+}
+
+// The client that assumes roles keeps the SDK's three attempts, whatever the caller's retry settings, as upstream's does.
+func TestAssumeRoleIgnoresRetrySettings(t *testing.T) {
+	f := assumeRoleFake(t, "00000")
+	f.OnError("AssumeRole", http.StatusInternalServerError, `<ErrorResponse><Error><Code>InternalFailure</Code><Message>try again</Message></Error></ErrorResponse>`)
+	p, _ := newProvider(t, Options{Retry: Retry{MaxAttempts: 1}})
+	_, _, err := p.ForEnvironment(t.Context(), cloudassembly.MakeEnvironment("88888", "eu-west-1"), ForReading, &Role{ARN: "arn:aws:role"})
+	wantAuthError(t, err, "AssumeRoleFailed", "try again")
+	if n := len(f.CallsTo("AssumeRole")); n != 3 {
+		t.Errorf("AssumeRole was tried %d times, want 3", n)
+	}
 }
 
 func TestSessionNameSanitized(t *testing.T) {

@@ -502,6 +502,9 @@ func TestDeployStackTerminationProtection(t *testing.T) {
 		e.mustDeploy(t, options{stack: stack})
 		e.wantParam(t, "UpdateTerminationProtection", "StackName", "termination-protection")
 		e.wantParam(t, "UpdateTerminationProtection", "EnableTerminationProtection", "true")
+		if !e.hasMessage(iohost.LevelInfo, "termination-protection: termination protection enabled") {
+			t.Errorf("messages = %+v, want termination protection reported enabled", e.rec.Messages())
+		}
 	})
 	run(t, "updateTerminationProtection not called when termination protection is undefined", func(t *testing.T, e *env) {
 		e.mustDeploy(t, options{})
@@ -512,6 +515,30 @@ func TestDeployStackTerminationProtection(t *testing.T) {
 		e.mustDeploy(t, options{})
 		e.wantParam(t, "UpdateTerminationProtection", "StackName", "withouterrors")
 		e.wantParam(t, "UpdateTerminationProtection", "EnableTerminationProtection", "false")
+	})
+	for name, deploy := range map[string]func(*env, *testing.T, options) *Deployed{"change-set": (*env).mustDeploy, "direct": (*env).mustDirect} {
+		run(t, "termination protection change is reported when it is the only change (method="+name+")", func(t *testing.T, e *env) {
+			e.givenStackExists(func(s *awsfake.StackSetup) { s.TerminationProtection = true })
+			e.givenTemplateIs(defaultTargetTemplate)
+			d := deploy(e, t, options{})
+			e.wantParam(t, "UpdateTerminationProtection", "StackName", "withouterrors")
+			e.wantParam(t, "UpdateTerminationProtection", "EnableTerminationProtection", "false")
+			if !d.NoOp {
+				t.Errorf("result = %+v, want a no-op", d)
+			}
+			if !e.hasMessage(iohost.LevelInfo, "withouterrors: termination protection disabled") {
+				t.Errorf("messages = %+v, want termination protection reported disabled", e.rec.Messages())
+			}
+		})
+	}
+	run(t, "termination protection is not reported when it does not change", func(t *testing.T, e *env) {
+		e.givenStackExists(nil)
+		e.givenTemplateIs(defaultTargetTemplate)
+		e.mustDeploy(t, options{force: true})
+		e.wantCalls(t, "UpdateTerminationProtection", 0)
+		if e.hasMessage(iohost.LevelInfo, "termination protection") {
+			t.Errorf("messages = %+v, want nothing about termination protection", e.rec.Messages())
+		}
 	})
 }
 

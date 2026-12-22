@@ -1339,6 +1339,23 @@ func TestDescribeEvents(t *testing.T) {
 			wantAPIError(t, err, "ValidationError", "only supports")
 		})
 	})
+	t.Run("returns a stack's operation events by the operation's ID", func(t *testing.T) {
+		run(t, func(t *testing.T, m *awsfake.CloudFormation, cfn *cloudformation.Client) {
+			m.CreateStackSync(awsfake.StackSetup{Name: "S"})
+			m.EditStack("S", func(st *awsfake.FakeStack) {
+				st.OperationEvents = []types.OperationEvent{{EventId: aws.String("e1"), OperationId: aws.String("op-1")}, {EventId: aws.String("e2"), OperationId: aws.String("op-2")}}
+			})
+			out, err := cfn.DescribeEvents(t.Context(), &cloudformation.DescribeEventsInput{StackName: aws.String("S"), OperationId: aws.String("op-2"), Filters: &types.EventFilter{FailedEvents: aws.Bool(true)}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(out.OperationEvents) != 1 || aws.ToString(out.OperationEvents[0].EventId) != "e2" {
+				t.Errorf("events = %v, want e2", out.OperationEvents)
+			}
+			_, err = cfn.DescribeEvents(t.Context(), &cloudformation.DescribeEventsInput{StackName: aws.String("Missing"), OperationId: aws.String("op-2"), Filters: &types.EventFilter{FailedEvents: aws.Bool(true)}})
+			wantAPIError(t, err, "ValidationError", "does not exist")
+		})
+	})
 
 	// Upstream's override sets the failure, then lets the computed status replace it (L.1-D5).
 	t.Run("a failure-events override keeps the change set FAILED", func(t *testing.T) {

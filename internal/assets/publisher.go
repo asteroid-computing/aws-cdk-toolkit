@@ -73,7 +73,7 @@ type PublishOptions struct {
 }
 
 // Build builds e's asset, sending a start message and then a success or failure message, as upstream's buildEntry does.
-// Building a file asset does nothing: packaging happens when it is published, as upstream's does.
+// Building a file asset only checks its source: packaging happens when it is published, as upstream's does.
 // Building a container image logs in to the destination's registry and makes the local image, which every destination's publish tags and pushes, whether or not a destination has the image already (H.3-D4).
 //
 // A failure is a [cdkerr.KindToolkit] error with Code "AssetBuildFailed", which wraps this entry's error only, where upstream's carries every failure the manifest's publisher has had (Epic H's EH-5).
@@ -85,6 +85,7 @@ func (p *Publisher) Build(ctx context.Context, e Entry) error {
 	var err error
 	switch a := e.Asset.(type) {
 	case *cloudassembly.FileAssetEntry:
+		err = validateFile(a)
 	case *cloudassembly.DockerImageAssetEntry:
 		err = p.buildImage(ctx, e, a)
 	}
@@ -131,7 +132,7 @@ func (p *Publisher) Publish(ctx context.Context, e Entry, opts PublishOptions) e
 // IsPublished reports whether e's destination has its asset already, as upstream's isEntryPublished does; the work graph's pruning calls it before a run (I.2).
 // allowCrossAccount is [AllowCrossAccount]'s answer for the stack's environment.
 //
-// A failure to check counts as not published, after a debug message, as upstream's does; only a failure to send a message is returned, and, for a file asset, a failure to resolve the destination's placeholders.
+// A failure to check counts as not published, after a debug message, as upstream's does; only a failure to send a message is returned, and, for a file asset, an invalid source or a failure to resolve the destination's placeholders.
 func (p *Publisher) IsPublished(ctx context.Context, e Entry, allowCrossAccount bool) (bool, error) {
 	var ok bool
 	var err error

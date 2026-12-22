@@ -42,6 +42,18 @@ const (
 	FileAssetPackagingZipDirectory FileAssetPackaging = "zip"
 )
 
+// FileAssetSymlinks is how the symbolic links in a zipped directory are handled.
+type FileAssetSymlinks string
+
+// The ways to handle symbolic links.
+const (
+	// FileAssetSymlinksFollowAll follows every link, since a file in S3 can't be one.
+	FileAssetSymlinksFollowAll FileAssetSymlinks = "FOLLOW_ALL"
+
+	// FileAssetSymlinksFollowInternalRejectExternal follows the links that lead inside the directory, and fails on one that leads outside it.
+	FileAssetSymlinksFollowInternalRejectExternal FileAssetSymlinks = "FOLLOW_INTERNAL_REJECT_EXTERNAL"
+)
+
 // FileSource is the source of a file asset: a path, or a command that produces it.
 type FileSource struct {
 	// Executable is a command whose standard output is the path of the file to publish.
@@ -52,6 +64,9 @@ type FileSource struct {
 
 	// Packaging is how to package Path; upstream publishes the file as it is when it is empty.
 	Packaging FileAssetPackaging `json:"packaging,omitzero"`
+
+	// Symlinks is how to handle the symbolic links in Path, which only a [FileAssetPackagingZipDirectory] source may set; empty means [FileAssetSymlinksFollowAll].
+	Symlinks FileAssetSymlinks `json:"symlinks,omitzero"`
 }
 
 // AWSDestination is the account and role a destination is reached with, common to every kind of destination.

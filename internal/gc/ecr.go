@@ -243,7 +243,7 @@ func countImages(ctx context.Context, client ECR, repo string) (int, error) {
 
 // repoBatches calls fn with the repository's tagged images in batches of at least [batchSize], listing a page at a time until a batch is full or the listing ends: upstream's readRepoInBatches.
 // A page's images are described, and their manifests read, by digest; an image is left out unless it has a digest and was pushed before the created buffer's cutoff, and one with no time is taken as pushed at start, so it never is.
-// Images with no tag are never listed.
+// Images with no tag are left out, and a page of them alone makes no further call.
 func repoBatches(ctx context.Context, client ECR, repo string, start int64, createdBufferDays float64, fn func([]*imageAsset) error) error {
 	limit, valid := cutoff(start, createdBufferDays)
 	var token *string
@@ -254,14 +254,15 @@ func repoBatches(ctx context.Context, client ECR, repo string, start int64, crea
 			if err != nil {
 				return err
 			}
-			if len(out.ImageIds) == 0 {
+			ids := taggedDigests(out.ImageIds)
+			if len(ids) == 0 {
+				// ECR refuses a request that names no image, so a page without a tagged one is skipped.
 				// An empty page follows its next token, which fixes an upstream defect (M.3-D14, #95): upstream stops the batch without taking the page's token, so the next batch asks for the same page again, until the context ends.
 				if token = out.NextToken; aws.ToString(token) == "" {
 					break
 				}
 				continue
 			}
-			ids := taggedDigests(out.ImageIds)
 			described, err := client.DescribeImages(ctx, &ecr.DescribeImagesInput{RepositoryName: aws.String(repo), ImageIds: ids})
 			if err != nil {
 				return err
@@ -302,9 +303,8 @@ func repoBatches(ctx context.Context, client ECR, repo string, start int64, crea
 }
 
 // taggedDigests returns the distinct digests of the image IDs that have both a digest and a tag, in the order first seen: upstream's imageMap.
-// The result is never nil, so that a page of untagged images describes no image, rather than every image in the repository, as DescribeImages without image IDs would.
 func taggedDigests(ids []types.ImageIdentifier) []types.ImageIdentifier {
-	out := []types.ImageIdentifier{}
+	var out []types.ImageIdentifier
 	seen := map[string]bool{}
 	for _, id := range ids {
 		digest := aws.ToString(id.ImageDigest)

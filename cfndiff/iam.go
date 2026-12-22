@@ -74,7 +74,12 @@ func broadens(s *Statement, added bool) bool {
 
 // SummarizeStatements returns the table of statement changes, as upstream's summarizeStatements does, without colour: a header, then a row for each addition, marked "+", and each removal, marked "-", sorted by resource (see sortRows, J.4-D6).
 func (c *IAMChanges) SummarizeStatements() [][]string {
-	return summarize([]string{"", "Resource", "Effect", "Action", "Principal", "Condition"}, c.Statements, func(s *Statement) []string {
+	return c.summarizeStatements(nil)
+}
+
+// summarizeStatements is SummarizeStatements, with a last column, "Defined in", that shows the resource that defines each statement as describe gives it from the logical ID, unless describe is nil.
+func (c *IAMChanges) summarizeStatements(describe func(logicalID string) string) [][]string {
+	return summarize([]string{"", "Resource", "Effect", "Action", "Principal", "Condition"}, c.Statements, describe, func(s *Statement) []string {
 		r := s.Render()
 		return []string{r.Resource, r.Effect, r.Action, r.Principal, r.Condition}
 	})
@@ -82,22 +87,47 @@ func (c *IAMChanges) SummarizeStatements() [][]string {
 
 // SummarizeManagedPolicies returns the table of managed-policy attachment changes, as upstream's summarizeManagedPolicies does, without colour.
 func (c *IAMChanges) SummarizeManagedPolicies() [][]string {
-	return summarize([]string{"", "Resource", "Managed Policy ARN"}, c.ManagedPolicies, func(a *ManagedPolicyAttachment) []string {
+	return c.summarizeManagedPolicies(nil)
+}
+
+// summarizeManagedPolicies is SummarizeManagedPolicies, with the column summarizeStatements describes unless describe is nil.
+func (c *IAMChanges) summarizeManagedPolicies(describe func(logicalID string) string) [][]string {
+	return summarize([]string{"", "Resource", "Managed Policy ARN"}, c.ManagedPolicies, describe, func(a *ManagedPolicyAttachment) []string {
 		return []string{a.IdentityARN, a.ManagedPolicyARN}
 	})
 }
 
-// summarize builds a summary table: the header, then a row for each addition and each removal, marked "+" or "-", sorted by their second cell.
-func summarize[T any](header []string, c Changes[T], cells func(T) []string) [][]string {
+// summarize builds a summary table: the header, then a row for each addition and each removal, marked "+" or "-", sorted by their second cell, each with what definedIn adds.
+func summarize[T any](header []string, c Changes[T], describe func(logicalID string) string, cells func(T) []string) [][]string {
 	var rows [][]string
 	for _, a := range c.Additions {
-		rows = append(rows, append([]string{"+"}, cells(a)...))
+		rows = append(rows, definedIn(append([]string{"+"}, cells(a)...), c, a, describe))
 	}
 	for _, r := range c.Removals {
-		rows = append(rows, append([]string{"-"}, cells(r)...))
+		rows = append(rows, definedIn(append([]string{"-"}, cells(r)...), c, r, describe))
 	}
 	sortRows(rows, nil)
-	return append([][]string{header}, rows...)
+	return append([][]string{definedInHeader(header, describe)}, rows...)
+}
+
+// definedIn returns row with a last cell that shows, as describe gives it, the resource that defines x, empty when that isn't known, or row as it is when describe is nil.
+func definedIn[T any](row []string, c Changes[T], x T, describe func(logicalID string) string) []string {
+	if describe == nil {
+		return row
+	}
+	id := c.sources[x]
+	if id == "" {
+		return append(row, "")
+	}
+	return append(row, describe(id))
+}
+
+// definedInHeader returns header with the title of definedIn's column, unless describe is nil.
+func definedInHeader(header []string, describe func(logicalID string) string) []string {
+	if describe == nil {
+		return header
+	}
+	return append(header, "Defined in")
 }
 
 // ManagedPolicyAttachment is a managed policy attached to an identity: upstream's ManagedPolicyAttachment.
@@ -145,32 +175,32 @@ func newIAMChanges(props []scrutinizedPropertyChange, resources []scrutinizedRes
 		id := p.logicalID
 		switch p.scrutiny {
 		case spec.PropertyInlineIdentityPolicies:
-			statements.add(func(v any, has bool) []*Statement { return readIdentityPolicies(v, has, id) }, p.old, p.hasOld, p.new, p.hasNew)
+			statements.add(id, func(v any, has bool) []*Statement { return readIdentityPolicies(v, has, id) }, p.old, p.hasOld, p.new, p.hasNew)
 		case spec.PropertyInlineResourcePolicy:
 			read := func(v any, has bool) []*Statement { return readResourceStatements(v, has, id) }
 			if p.resourceType == "AWS::SSO::PermissionSet" {
 				read = func(v any, has bool) []*Statement { return readPermissionSetInlinePolicy(v, has, id) }
 			}
-			statements.add(read, p.old, p.hasOld, p.new, p.hasNew)
+			statements.add(id, read, p.old, p.hasOld, p.new, p.hasNew)
 		case spec.PropertyManagedPolicies:
-			managed.add(func(v any, has bool) []*ManagedPolicyAttachment { return readManagedPolicies(v, has, id) }, p.old, p.hasOld, p.new, p.hasNew)
+			managed.add(id, func(v any, has bool) []*ManagedPolicyAttachment { return readManagedPolicies(v, has, id) }, p.old, p.hasOld, p.new, p.hasNew)
 		}
 	}
 	for _, r := range resources {
 		id := r.logicalID
 		switch r.scrutiny {
 		case spec.ResourceIdentityPolicyResource:
-			statements.add(readIdentityPolicyResource, r.old, r.hasOld, r.new, r.hasNew)
+			statements.add(id, readIdentityPolicyResource, r.old, r.hasOld, r.new, r.hasNew)
 		case spec.ResourceResourcePolicyResource:
-			statements.add(readResourcePolicyResource, r.old, r.hasOld, r.new, r.hasNew)
+			statements.add(id, readResourcePolicyResource, r.old, r.hasOld, r.new, r.hasNew)
 		case spec.ResourceLambdaPermission:
-			statements.add(readLambdaStatements, r.old, r.hasOld, r.new, r.hasNew)
+			statements.add(id, readLambdaStatements, r.old, r.hasOld, r.new, r.hasNew)
 		case spec.ResourceSsoPermissionSet:
-			sets.add(func(v any, has bool) []*SSOPermissionSet { return readSSOPermissionSet(v, has, id) }, r.old, r.hasOld, r.new, r.hasNew)
+			sets.add(id, func(v any, has bool) []*SSOPermissionSet { return readSSOPermissionSet(v, has, id) }, r.old, r.hasOld, r.new, r.hasNew)
 		case spec.ResourceSsoAssignmentResource:
-			assigns.add(func(v any, has bool) []*SSOAssignment { return readSSOAssignment(v, has, id) }, r.old, r.hasOld, r.new, r.hasNew)
+			assigns.add(id, func(v any, has bool) []*SSOAssignment { return readSSOAssignment(v, has, id) }, r.old, r.hasOld, r.new, r.hasNew)
 		case spec.ResourceSsoInstanceACAConfigResource:
-			acas.add(func(v any, has bool) []*SSOInstanceACAConfig { return readSSOInstanceACAConfig(v, has, id) }, r.old, r.hasOld, r.new, r.hasNew)
+			acas.add(id, func(v any, has bool) []*SSOInstanceACAConfig { return readSSOInstanceACAConfig(v, has, id) }, r.old, r.hasOld, r.new, r.hasNew)
 		}
 	}
 	return IAMChanges{
