@@ -14,9 +14,11 @@ import (
 	"github.com/asteroid-computing/aws-cdk-toolkit/internal/cfntemplate"
 )
 
-// Context is the detection of moves and renames between the deployed stacks and the local ones of one environment: upstream's RefactoringContext, without its execution.
+// Context is the detection of moves and renames between the deployed stacks and the local ones of one environment: upstream's RefactoringContext, whose execution is [Executor]'s.
 type Context struct {
 	env       cloudassembly.Environment
+	deployed  []*Stack
+	local     []*Stack
 	mappings  []Mapping
 	ambiguous []move
 }
@@ -26,17 +28,18 @@ type move struct {
 	before, after []Location
 }
 
-// NewContext detects the moves and renames in env from the deployed stacks to the local ones.
+// NewContext detects the moves and renames in env, a resolved environment, from the deployed stacks to the local ones, which are all env's.
 //
+// Each of overrides settles a move that would be ambiguous, when its source and destination are both among the move's; any other has no effect.
 // Unless ignoreModifications is set, a resource may only move or be renamed: when a resource is added, removed or changed, NewContext fails with a [cdkerr.KindToolkit] error with Code "RefactorResourceMismatch", whose message lists the resources only deployed, only local, and different in the two.
-func NewContext(env cloudassembly.Environment, deployed, local []*Stack, ignoreModifications bool) (*Context, error) {
+func NewContext(env cloudassembly.Environment, deployed, local []*Stack, overrides []Mapping, ignoreModifications bool) (*Context, error) {
 	hashes := propertyHashes{}
 	moves, err := resourceMoves(deployed, local, false, ignoreModifications, hashes)
 	if err != nil {
 		return nil, err
 	}
-	nonAmbiguous, ambiguous := partitionByAmbiguity(structuralOverrides(deployed, local, hashes), moves)
-	return &Context{env: env, mappings: resourceMappings(nonAmbiguous), ambiguous: ambiguous}, nil
+	nonAmbiguous, ambiguous := partitionByAmbiguity(slices.Concat(overrides, structuralOverrides(deployed, local, hashes)), moves)
+	return &Context{env: env, deployed: deployed, local: local, mappings: resourceMappings(nonAmbiguous), ambiguous: ambiguous}, nil
 }
 
 // Env returns the environment the context is for.

@@ -3,9 +3,8 @@
 //
 // Portions derived from the AWS CDK (github.com/aws/aws-cdk-cli), Copyright Amazon.com, Inc. or its affiliates, licensed under the Apache License 2.0, and modified; see NOTICE.
 
-// Package refactor detects resources moved or renamed between the deployed stacks and the synthesized ones, as upstream's api/refactoring does: the read-only half of its refactor engine, which diff's moves use (J.8-D1, #78).
-//
-// The refactor action (M.4, #96) builds its execution on top: the stack definitions, the StackRefactor calls and their waits, and the overrides.
+// Package refactor detects resources moved or renamed between the deployed stacks and the synthesized ones, and moves them with CloudFormation's stack refactors, as upstream's api/refactoring does.
+// The diff uses the detection for its moves, and the refactor action all of it.
 //
 // # Detection
 //
@@ -35,9 +34,32 @@
 //
 // [Group] reads the deployed stacks with the base credentials of each environment, through [awsauth.Provider.ForEnvironment] with no role, as upstream does, so detection in an account the base credentials aren't for fails with IncorrectDefaultCredentials, unless a credential plugin gives that account's (J.8-D5).
 // Any failure fails the whole detection.
+//
+// # Execution
+//
+// An [Executor] turns an environment's detected moves into a stack refactor.
+// [Executor.StackDefinitions] gives the templates the stacks will have, uploading those too large to send, and [Executor.Execute] creates the refactor, executes it, and waits for it and for its stacks, through the role that deploys the environment's stacks.
+// It departs from upstream in these places:
+//
+//   - the deploy role is found for environment-agnostic stacks too, since the stacks of a [Context] are those whose resolved environment is its own, where upstream compares the environments of the manifest, finds no role, and uses the base credentials;
+//   - a template's size is measured in bytes, as CloudFormation measures it, where upstream measures UTF-16 code units, so that a template with enough text outside ASCII is sent as a body and rejected;
+//   - the waits poll every 6 seconds, as upstream's do, for as long as the context allows, where upstream's stop after 600 seconds while CloudFormation carries on;
+//   - every status that CloudFormation doesn't move on from ends the wait, ROLLBACK_FAILED and OBSOLETE included, where upstream's go on waiting for those until their limit;
+//   - a call that fails while waiting ends the wait, where upstream's goes on polling for most errors until its limit;
+//   - a failed execution's message names its execution status, where upstream's names the creation's.
 package refactor
 
 import (
+	"cmp"
+	"maps"
+	"slices"
+	"strings"
+
+	"github.com/aws/aws-sdk-go-v2/aws"
+	"github.com/aws/aws-sdk-go-v2/service/cloudformation/types"
+
+	"github.com/asteroid-computing/aws-cdk-toolkit/cdkerr"
+	"github.com/asteroid-computing/aws-cdk-toolkit/cfndiff"
 	"github.com/asteroid-computing/aws-cdk-toolkit/cloudassembly"
 	"github.com/asteroid-computing/aws-cdk-toolkit/internal/cfntemplate"
 )
@@ -54,6 +76,9 @@ type Stack struct {
 
 	// ID is a deployed stack's ARN, and empty for a local one.
 	ID string
+
+	// AssumeRoleARN is a local stack's deploy role, as the manifest gives it, its placeholders not replaced; it is empty for a stack without one, and for a deployed stack.
+	AssumeRoleARN string
 }
 
 // Location is a resource in a stack: upstream's ResourceLocation.
@@ -77,7 +102,66 @@ func (l Location) Path() string {
 	return l.String()
 }
 
+// Type returns the resource's type, or "Unknown" when its template gives none: upstream's getType.
+func (l Location) Type() string {
+	res, _ := member(section(l.Stack.Template, "Resources"), l.LogicalID)
+	t, _ := member(res, "Type")
+	s, _ := t.(string)
+	return cmp.Or(s, "Unknown")
+}
+
+func (l Location) cloudFormation() *types.ResourceLocation {
+	return &types.ResourceLocation{StackName: aws.String(l.Stack.Name), LogicalResourceId: aws.String(l.LogicalID)}
+}
+
 // Mapping is a resource's move, from its deployed location to its local one: upstream's ResourceMapping.
 type Mapping struct {
 	Source, Destination Location
+}
+
+// Typed returns the mapping as the resource's type and its construct paths: upstream's toTypedMapping.
+func (m Mapping) Typed() cfndiff.TypedMapping {
+	return cfndiff.TypedMapping{Type: m.Source.Type(), SourcePath: m.Source.Path(), DestinationPath: m.Destination.Path()}
+}
+
+// Overrides returns the mappings that resources, from each source to its destination, names, a source among the deployed stacks and a destination among the local ones, in the order of the sources' names.
+// A location is "<stack name>.<logical ID>" or a construct path.
+//
+// It fails with a [cdkerr.KindToolkit] error with Code "ResourceLocationNotFound" for a location that names no resource, as upstream's getResourceLocation does.
+func Overrides(resources map[string]string, deployed, local []*Stack) ([]Mapping, error) {
+	var out []Mapping
+	for _, source := range slices.Sorted(maps.Keys(resources)) {
+		src, err := findLocation(source, deployed)
+		if err != nil {
+			return nil, err
+		}
+		dst, err := findLocation(resources[source], local)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, Mapping{Source: src, Destination: dst})
+	}
+	return out, nil
+}
+
+// findLocation returns the first resource of stacks that location names, by its stack's name and its logical ID, or by its construct path.
+func findLocation(location string, stacks []*Stack) (Location, error) {
+	// Upstream splits the location at every dot and keeps the first two parts.
+	parts := strings.Split(location, ".")
+	for _, s := range stacks {
+		resources := section(s.Template, "Resources")
+		if len(parts) > 1 && s.Name == parts[0] {
+			if r, ok := resources.Get(parts[1]); ok && r != nil {
+				return Location{Stack: s, LogicalID: parts[1]}, nil
+			}
+		}
+		for _, id := range resources.Keys() {
+			r, _ := resources.Get(id)
+			md, _ := member(r, "Metadata")
+			if p, ok := member(md, "aws:cdk:path"); ok && p == location {
+				return Location{Stack: s, LogicalID: id}, nil
+			}
+		}
+	}
+	return Location{}, &cdkerr.Error{Kind: cdkerr.KindToolkit, Code: "ResourceLocationNotFound", Msg: "Cannot find resource in location " + location}
 }

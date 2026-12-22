@@ -84,6 +84,7 @@
 //   - [Toolkit.Destroy] deletes stacks, each after the stacks that depend on it.
 //   - [Toolkit.PublishAssets] publishes the stacks' assets without deploying the stacks.
 //   - [Toolkit.Orphan] detaches resources from their stack without deleting them.
+//   - [Toolkit.Refactor] moves resources that moved between stacks, or were renamed, in the app, without replacing them.
 //   - [Toolkit.Import] brings existing resources into a stack, in place of resources its template adds.
 //
 // To work on an app as it changes:
@@ -405,6 +406,37 @@
 //   - a step's error is "orphan step <n>: " and its cause, which errors.As finds, such as the deployment's error and its diagnosis (M.5-D9);
 //   - cancelling the context stops the action between steps, and once step 3 has finished the result is returned beside the error, where upstream can't be cancelled (M.5-D9);
 //   - an attribute named by anything but a string, such as Fn::GetAtt's dynamic form, isn't resolved.
+//
+// # Refactor
+//
+// [Toolkit.Refactor] moves the resources that moved to another stack or were renamed in the app between the deployed stacks, with CloudFormation's stack refactors, so that they aren't replaced, as cdk refactor does, a feature upstream marks unstable.
+// It goes through the app's environments one at a time: it shows the moves it finds, as CDK_TOOLKIT_I8900, asks CDK_TOOLKIT_I8910 to make them, makes them, and deploys the stacks it changed.
+// [DiffOptions.IncludeMoves] shows the same moves in a diff, but leaves out the resources that changed besides, where a refactor fails for them: deploy such changes first, or after.
+//
+//   - [RefactorOptions.DryRun] stops once the moves are shown, before anything is uploaded or asked.
+//   - Resources that are the same can't be told apart when more than one of them moved; [RefactorOptions.Overrides] says where each went, and without them the environment is left as it is, its ambiguous moves in the result and in CDK_TOOLKIT_I8900.
+//   - A resource that moves out of a stack the app no longer has is found when [RefactorOptions.AdditionalStackNames] names the stack.
+//   - Every stack must be deployed already, since the bootstrap stack's deploy role can't read all that CloudFormation needs to create one, and the bootstrap stack must have version 28 or later, whose deploy role may refactor.
+//
+// CloudFormation refuses a refactor that would leave a stack without resources, or that moves a resource of a type it doesn't support, and the environment's error gives its reason.
+//
+// It fixes these upstream defects:
+//
+//   - only the stacks an environment's refactor changed are deployed after it, where upstream deploys every stack of the app, those of environments not yet refactored included;
+//   - they are deployed from the cloud assembly the refactor was found in, where upstream synthesizes the app again while it still holds the output directory's lock, which fails for an app with a fixed one, such as cdk.out, once its resources have moved;
+//   - the environments' errors are returned, joined, each naming its environment, and a declined confirmation is one of them, where upstream only sends messages and succeeds;
+//   - the stacks' templates are built, and uploaded when they are large, only once the refactor is to be made, where upstream's dry run uploads them, and fails for them in an environment that isn't bootstrapped;
+//   - an environment-agnostic stack's deploy role is used, where upstream uses the base credentials;
+//   - the waits last as long as the context allows and end at every status CloudFormation doesn't move on from, where upstream's stop after 10 minutes, and a failed execution's message names its execution status, where upstream's names the creation's;
+//   - a template's size is measured in bytes, as CloudFormation measures it.
+//
+// It departs from upstream where Go idiom differs, or where another action's rule applies:
+//
+//   - the result says what was found and done in each environment, where upstream's returns nothing;
+//   - it runs for every caller, where upstream refuses it unless the toolkit enables the unstable feature refactor, since this toolkit has no list of unstable features;
+//   - CDK_TOOLKIT_I8910 is asked whatever standard output is, and defaults to yes, where upstream asks it only when standard output is a terminal, since the library reads nothing of the process's and the host decides who answers;
+//   - the overrides are data, checked before synthesis as the CDK CLI checks its override file;
+//   - its messages carry no colour.
 //
 // # Diff
 //

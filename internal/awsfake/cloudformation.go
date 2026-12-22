@@ -76,6 +76,11 @@ import (
 //   - DescribeStackDriftDetectionStatus: the detection by its ID, ValidationError for an unknown one; its stack drift status and drifted count once it is complete.
 //   - DescribeStackResourceDrifts: the stack must exist; the records the stack's last completed detection found, none before one, filtered by StackResourceDriftStatusFilters, a page of MaxResults, or of the page size, at a time.
 //     The member is always sent, empty when there are no records, as CloudFormation's is; a response without it needs [Server.On].
+//   - CreateStackRefactor: ValidationError without stack definitions; CREATE_IN_PROGRESS and UNAVAILABLE, then, after the delay, CREATE_COMPLETE and AVAILABLE, or CREATE_FAILED with a reason, as CloudFormation refuses a refactor: when a stack doesn't exist or has an operation in progress, a mapping's source doesn't exist or a mapping's stack has no definition, a stack would have no resources, or a template adds or removes a resource the mappings don't move, or changes one's type.
+//     A template URL, which the model can't read, stands for the stack's template with the mappings applied.
+//   - ExecuteStackRefactor: ValidationError unless the refactor is AVAILABLE; EXECUTE_IN_PROGRESS, and its stacks UPDATE_IN_PROGRESS; after the delay, EXECUTE_COMPLETE, the stacks with their new templates and the moved resources with the physical IDs they had; after a further delay the stacks are UPDATE_COMPLETE, since CloudFormation's settle after the refactor does.
+//     With [CloudFormation.FailNextStackRefactorExecution], it ends in the status given instead, and the stacks UPDATE_ROLLBACK_COMPLETE with what they had.
+//   - DescribeStackRefactor: the refactor by its ID, StackRefactorNotFoundException for an unknown one.
 //
 // A parameter sent with UsePreviousValue, to UpdateStack or CreateChangeSet, takes the stack's value before it is compared or applied, as CloudFormation resolves it (G.2-D6).
 // A template's parameter that an operation sending parameters leaves out takes its default, and the stack records it, as DescribeStacks shows CloudFormation's; and parameters compare by key, whatever their order (G.6).
@@ -109,6 +114,9 @@ type CloudFormation struct {
 	driftDetections []*driftDetection
 	retained        []RetainedResource
 	importable      []importable
+
+	stackRefactors      []*stackRefactor
+	nextRefactorFailure *stackRefactorExecution
 
 	schemas map[string]string // the registry schemas DescribeType answers with, by type name; see hotswap.go
 }
@@ -282,6 +290,7 @@ var cloudFormationOps = []string{
 	"ContinueUpdateRollback", "RollbackStack", "UpdateTerminationProtection",
 	"DetectStackDrift", "DescribeStackDriftDetectionStatus", "DescribeStackResourceDrifts",
 	"ListStackResources",
+	"CreateStackRefactor", "ExecuteStackRefactor", "DescribeStackRefactor",
 	"DescribeType", "ListExports",
 }
 
@@ -309,6 +318,7 @@ func (m *CloudFormation) Reset(opts CloudFormationOptions) {
 	m.overrideChanges, m.hasOverrideChanges, m.overrideStatus = nil, false, nil
 	m.overrideEarlyValidation, m.hasOverrideEarly, m.overrideFailureEvents = nil, false, nil
 	m.driftDetections, m.retained, m.importable = nil, nil, nil
+	m.stackRefactors, m.nextRefactorFailure = nil, nil
 	m.schemas = nil
 }
 
@@ -362,6 +372,12 @@ func (m *CloudFormation) Serve(c Call) Response {
 		result, err = m.describeStackResourceDrifts(req)
 	case "ListStackResources":
 		result, err = m.listStackResources(req)
+	case "CreateStackRefactor":
+		result, err = m.createStackRefactor(req)
+	case "ExecuteStackRefactor":
+		result, err = m.executeStackRefactor(req)
+	case "DescribeStackRefactor":
+		result, err = m.describeStackRefactor(req)
 	case "DescribeType", "ListExports":
 		result, err = m.serveHotswap(c.Op, req)
 	default:
