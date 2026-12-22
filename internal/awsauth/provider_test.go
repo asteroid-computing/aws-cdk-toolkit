@@ -13,6 +13,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 
 	"github.com/asteroid-computing/aws-cdk-toolkit/cdkerr"
 	"github.com/asteroid-computing/aws-cdk-toolkit/cloudassembly"
@@ -362,6 +363,22 @@ func TestAssumeRoleIgnoresRetrySettings(t *testing.T) {
 	if n := len(f.CallsTo("AssumeRole")); n != 3 {
 		t.Errorf("AssumeRole was tried %d times, want 3", n)
 	}
+}
+
+// A throttled AssumeRole call is named in its error, and not the call it gets credentials for; upstream's error says only "Rate exceeded".
+func TestThrottledAssumeRoleNamesItself(t *testing.T) {
+	f := assumeRoleFake(t, "00000")
+	f.OnError("AssumeRole", http.StatusBadRequest, `<ErrorResponse><Error><Code>Throttling</Code><Message>Rate exceeded</Message></Error></ErrorResponse>`)
+	f.RegisterUser("00000", "AKIDEXAMPLE", "")
+	cfg := f.ConfigFor("eu-west-1")
+	p, _ := newProvider(t, Options{Config: &cfg})
+	synctest.Test(t, func(t *testing.T) {
+		_, _, err := p.ForEnvironment(t.Context(), cloudassembly.MakeEnvironment("88888", "eu-west-1"), ForReading, &Role{ARN: "arn:aws:role"})
+		apiErr, ok := errors.AsType[smithy.APIError](err)
+		if !ok || !strings.HasPrefix(apiErr.ErrorMessage(), "Rate exceeded (STS.AssumeRole, 3 attempts, ") {
+			t.Errorf("error = %v, want the throttled AssumeRole call named", err)
+		}
+	})
 }
 
 func TestSessionNameSanitized(t *testing.T) {
