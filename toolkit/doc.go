@@ -428,7 +428,8 @@
 //   - the stacks' templates are built, and uploaded when they are large, only once the refactor is to be made, where upstream's dry run uploads them, and fails for them in an environment that isn't bootstrapped;
 //   - an environment-agnostic stack's deploy role is used, where upstream uses the base credentials;
 //   - the waits last as long as the context allows and end at every status CloudFormation doesn't move on from, where upstream's stop after 10 minutes, and a failed execution's message names its execution status, where upstream's names the creation's;
-//   - a template's size is measured in bytes, as CloudFormation measures it.
+//   - a template's size is measured in bytes, as CloudFormation measures it;
+//   - the selected stacks' validation findings are checked before anything else, where upstream checks them only in the deployment that finishes the refactor, which refuses a stack with an error once its resources have moved.
 //
 // It departs from upstream where Go idiom differs, or where another action's rule applies:
 //

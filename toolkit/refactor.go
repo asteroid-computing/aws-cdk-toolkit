@@ -21,6 +21,7 @@ import (
 	"github.com/asteroid-computing/aws-cdk-toolkit/internal/cfntemplate"
 	"github.com/asteroid-computing/aws-cdk-toolkit/internal/iohelper"
 	"github.com/asteroid-computing/aws-cdk-toolkit/internal/refactor"
+	"github.com/asteroid-computing/aws-cdk-toolkit/internal/validation"
 	"github.com/asteroid-computing/aws-cdk-toolkit/iohost"
 )
 
@@ -80,7 +81,8 @@ type RefactoredEnvironment struct {
 
 // Refactor produces the cloud assembly from src, finds the resources of the selected stacks that moved to another stack or were renamed since they were deployed, and moves them with CloudFormation's stack refactors, so that they keep their data where a deployment would replace them: upstream's refactor.
 //
-// The selected stacks are grouped by the environment each resolves to, and each environment is refactored in turn, once the deployed stacks of them all have been read with their base credentials.
+// The selected stacks' validation findings are checked first, for a dry run too, as [Toolkit.Deploy] checks them, and the deployment that finishes an environment's refactor sends those of its stacks again.
+// The selected stacks are then grouped by the environment each resolves to, and each environment is refactored in turn, once the deployed stacks of them all have been read with their base credentials.
 // An environment's deployed stacks are those with a selected stack's name, or one of opts.AdditionalStackNames.
 // Its refactor is sent as CDK_TOOLKIT_I8900, the moves found and those that are ambiguous, and stops there for a dry run, or when there is an ambiguous move or none at all.
 // CDK_TOOLKIT_I8910 then asks to go on, unless opts.Force is set; it defaults to yes, so that a host that doesn't answer requests refactors without asking.
@@ -109,6 +111,9 @@ func (t *Toolkit) Refactor(ctx context.Context, src Source, opts RefactorOptions
 	defer a.Close()
 	selection, err := selectStacks(a.Assembly, opts.Stacks)
 	if err != nil {
+		return nil, err
+	}
+	if err := validation.Check(ctx, sv.io, a.Assembly, selection.Stacks, t.failAt); err != nil {
 		return nil, err
 	}
 	local, err := localStacks(selection.Stacks)

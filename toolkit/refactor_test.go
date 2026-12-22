@@ -570,6 +570,25 @@ func TestRefactorFinishes(t *testing.T) {
 	}
 }
 
+// A stack with an error among its validation findings, whose finishing deployment would be refused, is refused before any AWS call.
+func TestRefactorValidationFindings(t *testing.T) {
+	for _, dryRun := range []bool{false, true} {
+		t.Run(fmt.Sprintf("DryRun %t", dryRun), func(t *testing.T) {
+			e := newRefactorEnv(t, "28")
+			res, err := e.refactor(t, fixture("stack-with-validation-report"), RefactorOptions{DryRun: dryRun})
+			if ce, _ := errors.AsType[*cdkerr.Error](err); res != nil || ce == nil || ce.SynthesisCode != "AnnotationErrors" {
+				t.Errorf("Refactor() = %+v, %v, want AnnotationErrors", res, err)
+			}
+			if n := len(e.f.Calls()); n != 0 {
+				t.Errorf("%d AWS calls, want none", n)
+			}
+			if msgs := e.rec.WithCode("CDK_TOOLKIT_E9600"); len(msgs) != 1 || msgs[0].Action != iohost.ActionRefactor {
+				t.Errorf("CDK_TOOLKIT_E9600 messages = %+v, want one of the refactor's", msgs)
+			}
+		})
+	}
+}
+
 // Each environment's refactor is finished before the next begins, and only its own stacks are deployed.
 func TestRefactorFinishesEachEnvironment(t *testing.T) {
 	e := newRefactorEnv(t, "28")

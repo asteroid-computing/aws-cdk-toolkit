@@ -19,3 +19,5 @@ paths:
   Because upstream's waits stop at 600 seconds while CloudFormation carries on, and its message prints the creation's status ([#96](https://github.com/asteroid-computing/aws-cdk-toolkit/issues/96), [#303](https://github.com/asteroid-computing/aws-cdk-toolkit/pull/303)).
 - **A template's size is measured in bytes, as the deployment measures it, and refactor's messages carry no colour.**
   Because upstream measures UTF-16 code units, so a template with enough text outside ASCII is passed inline and rejected, and a host, not the library, decides how its messages look ([#96](https://github.com/asteroid-computing/aws-cdk-toolkit/issues/96), [#303](https://github.com/asteroid-computing/aws-cdk-toolkit/pull/303)).
+- **The selected stacks' validation findings are checked before the first environment, for a dry run too.**
+  Because upstream first checks them in the finishing deployment, so a stack with an error annotation has its resources moved and is then refused its deployment ([#96](https://github.com/asteroid-computing/aws-cdk-toolkit/issues/96), [#303](https://github.com/asteroid-computing/aws-cdk-toolkit/pull/303)).
