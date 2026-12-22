@@ -154,7 +154,7 @@ func TestGenerateTypesMappedPayloads(t *testing.T) {
 		"var AssemblyI0150 = Code[any]{",
 		"// Its payload is [PublishAssetEvent].\nvar AssetsE5279 = Code[PublishAssetEvent]{",
 		"// Its payload is [WatchSettings].\nvar ToolkitI5310 = Code[WatchSettings]{",
-		"var ToolkitI8900 = Code[any]{",
+		"// Its payload is [RefactorResult].\nvar ToolkitI8900 = Code[RefactorResult]{",
 	} {
 		if !strings.Contains(src, want) {
 			t.Errorf("generated source does not contain %q", want)

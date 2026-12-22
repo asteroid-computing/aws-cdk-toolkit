@@ -311,13 +311,9 @@ func rootNode(s *cloudassembly.Stack, old *cfntemplate.Object) (*diffNode, error
 
 // detectMoves returns the moves of stacks between their deployed stacks and their synthesized ones, by the environment each stack resolves to: upstream's mappingsByEnvironment, with modifications ignored.
 func detectMoves(ctx context.Context, p *awsauth.Provider, stacks []*cloudassembly.Stack) ([]refactor.EnvMappings, error) {
-	local := make([]*refactor.Stack, len(stacks))
-	for i, s := range stacks {
-		template, err := cfntemplate.ReadTemplateFile(s.TemplatePath())
-		if err != nil {
-			return nil, err
-		}
-		local[i] = &refactor.Stack{Env: s.Environment, Name: s.StackName, Template: template}
+	local, err := localStacks(stacks)
+	if err != nil {
+		return nil, err
 	}
 	return refactor.MappingsByEnvironment(ctx, p, local, true)
 }

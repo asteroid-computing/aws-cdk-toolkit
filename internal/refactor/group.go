@@ -144,7 +144,7 @@ func MappingsByEnvironment(ctx context.Context, p *awsauth.Provider, local []*St
 	}
 	var out []EnvMappings
 	for _, g := range groups {
-		c, err := NewContext(g.Env, g.Deployed, g.Local, ignoreModifications)
+		c, err := NewContext(g.Env, g.Deployed, g.Local, nil, ignoreModifications)
 		if err != nil {
 			return nil, err
 		}

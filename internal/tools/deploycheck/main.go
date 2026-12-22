@@ -28,6 +28,7 @@
 //   - validate-app: validate every stack of the assembly online with Toolkit.Validate, which takes no stack, and print what came of it as JSON, {"conclusion": ..., "reports": [{"plugin": ..., "violations": [{"rule": ..., "description": ..., "logicalId": ...}]}], "codes": [codes], "error": ...}, exiting with status 1 when the action failed, but not when the report concludes in failure (M.10-D9);
 //   - import-app: import, with Toolkit.Import, the resources the JSON mapping -mapping names into the assembly's only stack, and print what came of it as JSON, {"stack": ..., "mapping": {...}, "skipped": [names], "codes": [codes], "error": ...}, exiting with status 1 when the action failed;
 //   - orphan-app: orphan the resources under the construct path given in place of the stack with Toolkit.Orphan, and print what came of it as JSON, {"stack": ..., "resources": [logical IDs], "mapping": {logical ID: {identifier: value}}, "codes": [codes], "error": ...}, exiting with status 1 when the action failed (M.5-D10);
+//   - refactor-app: move the resources that moved between the deployed stacks and those of the assembly with Toolkit.Refactor, and print what came of it as JSON, {"environments": [{"mappings": [{"type": ..., "source": ..., "destination": ...}], "refactored": ...}], "requests": [codes], "codes": [codes], "error": ...}, exiting with status 1 when the action failed;
 //   - bucket: print whether the S3 bucket named in place of the assembly directory exists, from HeadBucket, as JSON, {"exists": true} or false (M.5-D10);
 //   - delete-bucket: delete the empty S3 bucket named in place of the assembly directory;
 //   - invoke: invoke the Lambda function whose logical ID is given in place of the stack, in the deployed stack named in place of the assembly directory, and print what it returned as JSON, {"payload": ...};
@@ -72,7 +73,7 @@ import (
 	"github.com/asteroid-computing/aws-cdk-toolkit/toolkit"
 )
 
-const usage = "usage: deploycheck [-profile name] [-region name] [-no-rollback] [-force] [-orphan ids] [-concurrency n] [-outputs-file path] [-method name] [-change-set name] [-migrate-file path] [-mapping json] [-since ms] [-for duration] [-v] <prepare|execute|direct|rollback|skip|delete-change-set|status|destroy|destroy-app|deploy-app|rollback-app|toolkit-stack|drift-app|drift-tamper|delete-parameter|validate-app|import-app|orphan-app|bucket|delete-bucket|invoke|logs|watch-app> <assembly dir> [stack] [change set]"
+const usage = "usage: deploycheck [-profile name] [-region name] [-no-rollback] [-force] [-orphan ids] [-concurrency n] [-outputs-file path] [-method name] [-change-set name] [-migrate-file path] [-mapping json] [-since ms] [-for duration] [-v] <prepare|execute|direct|rollback|skip|delete-change-set|status|destroy|destroy-app|deploy-app|rollback-app|toolkit-stack|drift-app|drift-tamper|delete-parameter|validate-app|import-app|orphan-app|refactor-app|bucket|delete-bucket|invoke|logs|watch-app> <assembly dir> [stack] [change set]"
 
 func main() {
 	profile := flag.String("profile", "", "AWS profile to use")
@@ -111,6 +112,13 @@ func main() {
 	}
 	if len(args) == 2 && args[0] == "import-app" {
 		if err := importApp(context.Background(), args[1], *mapping, *profile, *region, *verbose); err != nil {
+			fmt.Fprintln(os.Stderr, "deploycheck:", err)
+			os.Exit(1)
+		}
+		return
+	}
+	if len(args) == 2 && args[0] == "refactor-app" {
+		if err := refactorApp(context.Background(), args[1], *profile, *region, *verbose); err != nil {
 			fmt.Fprintln(os.Stderr, "deploycheck:", err)
 			os.Exit(1)
 		}
@@ -633,6 +641,40 @@ func orphanApp(ctx context.Context, dir, path, profile, region string, verbose b
 		out.Stack, out.Mapping = res.StackName, res.ResourceMapping
 		for _, r := range res.Resources {
 			out.Resources = append(out.Resources, r.LogicalID)
+		}
+	}
+	return printJSON(out, err)
+}
+
+// refactorApp moves the resources that moved between the deployed stacks and those of the assembly in dir with Toolkit.Refactor, and prints what came of it.
+func refactorApp(ctx context.Context, dir, profile, region string, verbose bool) error {
+	tk, host, err := appToolkit(profile, region, verbose)
+	if err != nil {
+		return err
+	}
+	res, err := tk.Refactor(ctx, toolkit.FromAssemblyDirectory(dir, toolkit.AssemblyDirectoryOptions{}), toolkit.RefactorOptions{})
+	type mapping struct {
+		Type        string `json:"type"`
+		Source      string `json:"source"`
+		Destination string `json:"destination"`
+	}
+	type environment struct {
+		Mappings   []mapping `json:"mappings"`
+		Refactored bool      `json:"refactored"`
+	}
+	out := struct {
+		Environments []environment `json:"environments"`
+		Requests     []string      `json:"requests"`
+		Codes        []string      `json:"codes"`
+		Error        string        `json:"error"`
+	}{Environments: []environment{}, Requests: host.requests, Codes: host.codes, Error: errorText(err)}
+	if res != nil {
+		for _, e := range res.Environments {
+			env := environment{Mappings: []mapping{}, Refactored: e.Refactored}
+			for _, m := range e.Mappings {
+				env.Mappings = append(env.Mappings, mapping{m.Type, m.SourcePath, m.DestinationPath})
+			}
+			out.Environments = append(out.Environments, env)
 		}
 	}
 	return printJSON(out, err)
