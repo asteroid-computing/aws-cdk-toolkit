@@ -664,20 +664,16 @@ func (h failingAt) Notify(ctx context.Context, msg iohost.Message) error {
 	return h.Host.Notify(ctx, msg)
 }
 
-// A host's error stops the action wherever it comes from, the messages of the AWS access included.
+// A host's error on one of an environment's messages, or of the deployment that finishes it, stops the action.
 func TestRefactorHostErrors(t *testing.T) {
 	broken := errors.New("the host is broken")
 	for _, tt := range []struct{ name, on string }{
 		{"an environment's header", usEast1},
-		{"assuming the deploy role", "could not be used to assume"},
 		{"the finishing deployment", "Stack1: deploying..."},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			e := newRefactorEnv(t, "28")
 			e.givenTwoEnvironments()
-			if strings.Contains(tt.on, "assume") {
-				e.f.FailAssumeRole("AccessDenied", "no")
-			}
 			e.tk.host = failingAt{Host: e.tk.host, on: tt.on, err: broken}
 			res, err := e.refactor(t, fixture("multiple-environments"), RefactorOptions{})
 			if !errors.Is(err, broken) {

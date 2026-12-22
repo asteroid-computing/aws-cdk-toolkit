@@ -92,7 +92,7 @@ type RefactoredEnvironment struct {
 //
 // A failure in one environment is sent as CDK_TOOLKIT_E8900, and the others are still refactored; a declined confirmation is a [cdkerr.KindAborted] error with Code "RefactorAborted", and they are still asked about.
 // The errors are returned joined, each naming its environment, beside the result.
-// A host's error, or a cancelled ctx, stops the action after the environment it happened in.
+// A host's error, or a cancelled ctx, stops the action after the environment it happened in; but a host's error on a message about AWS credentials, such as the warning that a role can't be assumed, is the environment's failure, like any other.
 //
 // Before synthesis, it fails with Code "MissingEnvironmentsArray" for an override without Resources, and with Code "DuplicateDestinationResource" for one that gives two resources the same destination, as the CDK CLI's override file does.
 //
@@ -115,9 +115,6 @@ func (t *Toolkit) Refactor(ctx context.Context, src Source, opts RefactorOptions
 	if err != nil {
 		return nil, err
 	}
-	// From here the messages, those of the AWS access included, go through a Host whose errors are marked, so that a host's error, which stops the action, can be told from an environment's.
-	sv = t.servicesOn(markingHost{t.host}, iohost.ActionRefactor)
-	io := sv.io
 	p, err := sv.aws(ctx)
 	if err != nil {
 		return nil, err
@@ -127,6 +124,9 @@ func (t *Toolkit) Refactor(ctx context.Context, src Source, opts RefactorOptions
 		return nil, err
 	}
 
+	// The environments' messages go through a Host whose errors are marked, so that a host's error, which stops the action, can be told from an environment's.
+	// Those of the AWS access don't, since the toolkit's actions share it.
+	io := sv.io.WithHost(func(h iohost.Host) iohost.Host { return markingHost{h} })
 	r := &refactoring{
 		t: t, a: a.Assembly, opts: opts, io: io,
 		x:      &refactor.Executor{IO: io, Provider: p, Registry: t.newRegistry(io), RoleARN: opts.RoleARN},
