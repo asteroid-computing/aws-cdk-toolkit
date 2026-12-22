@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.4.1](https://github.com/asteroid-computing/aws-cdk-toolkit/compare/v0.4.0...v0.4.1) (2026-12-22)
+
+
+### Bug Fixes
+
+* move the upstream baseline to toolkit-lib 1.48.1 ([#299](https://github.com/asteroid-computing/aws-cdk-toolkit/issues/299)) ([89c2e14](https://github.com/asteroid-computing/aws-cdk-toolkit/commit/89c2e146c04f09e848b32c793ede3849d6153216))
+
 ## [0.4.0](https://github.com/asteroid-computing/aws-cdk-toolkit/compare/v0.3.0...v0.4.0) (2026-12-04)
 
 
