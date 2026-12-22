@@ -7,9 +7,11 @@ package gc
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"maps"
 	"math"
+	"net/http"
 	"slices"
 	"strconv"
 	"strings"
@@ -381,6 +383,41 @@ func TestS3UntagPutsTagsBackWhenCancelled(t *testing.T) {
 	if got, want := e.bucket.tags("inuse.zip"), []awsfake.S3Tag{{Key: "owner", Value: "me"}}; !slices.Equal(got, want) {
 		t.Errorf("tags = %v, want %v", got, want)
 	}
+}
+
+// stallingClient is an HTTP client whose requests the function answers.
+type stallingClient func(*http.Request) (*http.Response, error)
+
+func (f stallingClient) Do(r *http.Request) (*http.Response, error) { return f(r) }
+
+// A connection to S3 that stalls while an object is untagged holds a cancelled collection for [untagGrace] only.
+func TestS3UntagStalledWhenCancelled(t *testing.T) {
+	e := newEnv(t)
+	e.stack("Assets", "CREATE_COMPLETE", "abcde", "inuse")
+	e.bucket.add(&fakeObject{key: "inuse.zip", modified: new(daysAgo(10)), tags: []awsfake.S3Tag{{Key: s3IsolatedTag, Value: "5"}}})
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		var cancelled time.Time
+		cfg := e.f.ConfigFor(region)
+		fake := cfg.HTTPClient
+		cfg.HTTPClient = stallingClient(func(r *http.Request) (*http.Response, error) {
+			if r.Method != http.MethodDelete {
+				return fake.Do(r)
+			}
+			cancelled = time.Now()
+			cancel()
+			<-r.Context().Done()
+			return nil, r.Context().Err()
+		})
+		err := Collect(ctx, iohelper.New(e.rec, iohost.ActionGC), envOf(), cfg, Options{Action: ActionTag, Type: TypeS3, RollbackBufferDays: 1})
+		if !errors.Is(err, context.Canceled) {
+			t.Errorf("Collect() = %v, want the cancellation", err)
+		}
+		if d := time.Since(cancelled); d != untagGrace {
+			t.Errorf("Collect() returned %v after it was cancelled, want %v", d, untagGrace)
+		}
+	})
 }
 
 // The tag set keeps the object's other tags, in order, where upstream's is the isolated tag alone (M.3-D7), and a blank isolated tag is replaced, not repeated, since S3 refuses two tags with one key (M.3-D13).

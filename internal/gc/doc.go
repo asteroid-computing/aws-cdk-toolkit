@@ -43,7 +43,7 @@
 // Where the port differs from upstream, for its own rules:
 //
 //   - stopping the background refresh cancels a refresh in progress and waits for it, so that no goroutine outlives the collection and no call is made after it returns, where upstream's carries on (G.10);
-//   - a cancelled collection stops before its next call, except that an object being untagged gets its other tags back, and its error keeps ctx's error, which upstream's message-only errors would lose (G.10);
+//   - a cancelled collection stops before its next call, except that an object being untagged has 30 seconds to get its other tags back, and its error keeps ctx's error, which upstream's message-only errors would lose (G.10);
 //   - a progress report the host fails is returned when the pass ends, as the port's hosts fail an action, where upstream doesn't wait for it;
 //   - the toolkit stack is looked up once, through [bootstrap.Registry], where upstream looks it up for each of its three outputs.
 //
