@@ -51,6 +51,9 @@ func (d *TemplateDiff) PermissionChange() PermissionChange {
 // Changes are the elements of one kind a diff adds and removes, in the order they were found: upstream's DiffableCollection, once calculated.
 type Changes[T any] struct {
 	Additions, Removals []T
+
+	// sources are the logical IDs of the resources that define the elements, by element; a set of changes built by hand has none.
+	sources map[any]string
 }
 
 // HasChanges reports whether an element was added or removed.
@@ -71,17 +74,27 @@ func (c Changes[T]) HasRemovals() bool {
 // elements gathers the old and new elements of one kind, as upstream's DiffableCollection does before it is calculated.
 type elements[T interface{ Equal(T) bool }] struct {
 	old, new []T
+	sources  map[any]string // the logical ID of the resource each element was read from
 }
 
-// add reads a change's old value, then its new one, adding what read returns for each.
-func (e *elements[T]) add(read func(v any, has bool) []T, old any, hasOld bool, new any, hasNew bool) {
-	e.old = append(e.old, read(old, hasOld)...)
-	e.new = append(e.new, read(new, hasNew)...)
+// add reads the old value, then the new one, of a change to the resource with the logical ID, adding what read returns for each.
+func (e *elements[T]) add(logicalID string, read func(v any, has bool) []T, old any, hasOld bool, new any, hasNew bool) {
+	if e.sources == nil {
+		e.sources = map[any]string{}
+	}
+	from := func(xs []T) []T {
+		for _, x := range xs {
+			e.sources[x] = logicalID
+		}
+		return xs
+	}
+	e.old = append(e.old, from(read(old, hasOld))...)
+	e.new = append(e.new, from(read(new, hasNew))...)
 }
 
 // changes calculates what was added and removed, as upstream's calculateDiff does: the new elements equal to no old one, and the old elements equal to no new one, each in the order gathered, so an element that appears on both sides cancels however many times it appears.
 func (e *elements[T]) changes() Changes[T] {
-	return Changes[T]{Additions: difference(e.new, e.old), Removals: difference(e.old, e.new)}
+	return Changes[T]{Additions: difference(e.new, e.old), Removals: difference(e.old, e.new), sources: e.sources}
 }
 
 func difference[T interface{ Equal(T) bool }](xs, others []T) []T {

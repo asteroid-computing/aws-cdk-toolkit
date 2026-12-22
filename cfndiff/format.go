@@ -20,8 +20,9 @@ import (
 // FormatOptions are the options for [Format] and [FormatSecurity].
 // The zero value is upstream's default: no construct paths, three lines of context, and no colour.
 type FormatOptions struct {
-	// Paths maps logical IDs to construct paths, shown beside the logical ID and in place of it in the security tables.
-	// A path's first component, the stack, is dropped, and so is a final Resource or Default.
+	// Paths maps logical IDs to construct paths, shown beside the logical ID, and in place of it in the security tables.
+	// A path is shown without a final Resource or Default.
+	// The path of a changed resource, and of the resource that defines a security change, starts with the stack, so that it can be copied to select the resource; anywhere else the stack, the path's first component, is dropped.
 	Paths map[string]string
 
 	// ContextLines is the number of unchanged lines shown around a change inside a JSON value; zero means 3.
@@ -58,6 +59,7 @@ func Format(w io.Writer, d *TemplateDiff, opts FormatOptions) error {
 
 // FormatSecurity writes only d's IAM and security-group changes to w, as upstream's formatSecurityChanges does: a table for each kind that changed, IAM statements, IAM policies, IAM Identity Center resources and security-group rules, each under its title, then the note that there may be security-related changes not in the list, and a blank line; nothing when there are none.
 // Each table has a row for each addition, marked "+", and each removal, marked "-", in the order [IAMChanges.SummarizeStatements] and its siblings give, with ${LogicalId} and ${LogicalId.Attribute} written with the construct path in Paths in place of the logical ID.
+// The tables of IAM statements, IAM policies and security-group rules have a last column, "Defined in", with the construct path of the resource that defines the change, or its logical ID when it has no path.
 //
 // It returns the first error from w.
 func FormatSecurity(w io.Writer, d *TemplateDiff, opts FormatOptions) error {
@@ -83,8 +85,7 @@ func newFormatter(w io.Writer, d *TemplateDiff, opts FormatOptions) *formatter {
 // constructPaths returns the construct paths the formatter shows beside logical IDs: the caller's Paths, and, for each resource in d that Paths has no path for, changed or not, the aws:cdk:path in its Metadata, from its old value, then its new one, as upstream's Formatter documents that it does.
 // It doesn't change paths.
 //
-// J.5-D7 fixes an upstream defect (#75): upstream's readConstructPathsFrom iterates the resource collection object's own fields rather than its resources, so it adds nothing, and a resource whose metadata has a path is shown by its logical ID alone unless the caller passes the path.
-// toolkit-lib doesn't notice, because it passes paths it reads from both templates itself, but a host rendering a diff it was given, without the templates, does.
+// Upstream reads only the changed resources' paths, so that a security change that names an unchanged resource shows its logical ID unless the caller passes its path, as toolkit-lib does.
 func constructPaths(paths map[string]string, d *TemplateDiff) map[string]string {
 	r := maps.Clone(paths)
 	if r == nil {
@@ -242,7 +243,7 @@ func (f *formatter) resource(_, id string, r *ResourceDifference) {
 	if r.IsRemoval() {
 		typ = r.OldType
 	}
-	parts := []string{glyph, paint(f.color, typ, cyan), f.logicalID(id), f.impact(r.ChangeImpact()), f.move(r.Move)}
+	parts := []string{glyph, paint(f.color, typ, cyan), f.resourceReference(id), f.impact(r.ChangeImpact()), f.move(r.Move)}
 	f.print(strings.Join(slices.DeleteFunc(parts, func(s string) bool { return s == "" }), " "))
 	if !r.IsUpdate() {
 		return
@@ -419,6 +420,28 @@ func (f *formatter) logicalID(id string) string {
 	return id
 }
 
+// resourceReference writes a resource's logical ID with its construct path, the stack included, before it, when there is one, as upstream's formatResourceReference does.
+func (f *formatter) resourceReference(id string) string {
+	if p := referencePath(f.paths[id]); p != "" {
+		return p + " " + paint(f.color, id, grey)
+	}
+	return id
+}
+
+// describeSource shows the resource that defines a security change: its construct path, the stack included, or else its logical ID.
+func (f *formatter) describeSource(id string) string {
+	return cmp.Or(referencePath(f.paths[id]), id)
+}
+
+// referencePath returns a construct path as the text shows it to select a resource by, as upstream's resourceReferencePath does: from the stack, without a leading slash, and without a final Resource or Default, unless that is directly under the stack.
+func referencePath(p string) string {
+	parts := strings.Split(strings.TrimPrefix(p, "/"), "/")
+	if last := parts[len(parts)-1]; len(parts) > 2 && (last == "Resource" || last == "Default") {
+		parts = parts[:len(parts)-1]
+	}
+	return strings.Join(parts, "/")
+}
+
 // path returns a logical ID's construct path without its first component, the stack, and without a final Resource or Default, as upstream's normalizedLogicalIdPath does, or nothing when it has none.
 func (f *formatter) path(id string) string {
 	p := strings.TrimPrefix(f.paths[id], "/")
@@ -452,11 +475,11 @@ func (f *formatter) securityChanges(d *TemplateDiff) {
 	c := &d.IAM
 	if c.Statements.HasChanges() {
 		f.sectionHeader("IAM Statement Changes")
-		f.table(c.SummarizeStatements())
+		f.table(c.summarizeStatements(f.describeSource))
 	}
 	if c.ManagedPolicies.HasChanges() {
 		f.sectionHeader("IAM Policy Changes")
-		f.table(c.SummarizeManagedPolicies())
+		f.table(c.summarizeManagedPolicies(f.describeSource))
 	}
 	if c.SSOPermissionSets.HasChanges() || c.SSOInstanceACAConfigs.HasChanges() || c.SSOAssignments.HasChanges() {
 		f.sectionHeader("IAM Identity Center Changes")
@@ -472,7 +495,7 @@ func (f *formatter) securityChanges(d *TemplateDiff) {
 	}
 	if d.SecurityGroups.HasChanges() {
 		f.sectionHeader("Security Group Changes")
-		f.table(d.SecurityGroups.Summarize())
+		f.table(d.SecurityGroups.summarize(f.describeSource))
 	}
 	f.print(paint(f.color, "(NOTE: There may be security-related changes not in this list. See https://github.com/aws/aws-cdk/issues/1299)", yellow))
 	f.print("")

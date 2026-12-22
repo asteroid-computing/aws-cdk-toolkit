@@ -104,7 +104,7 @@ type DiffResult struct {
 // Diff produces the cloud assembly from src and diffs each selected stack's new template against its deployed one, or against a file, with its nested stacks': upstream's diff.
 //
 // The diffs are a span, CDK_TOOLKIT_I4000 to CDK_TOOLKIT_I4001, which ends with "✨ Number of stacks with differences: <n>" and the totals and diffs in [iohost.DiffResult].
-// Each stack's diff is CDK_TOOLKIT_I4002, its text the stack's diff and its nested stacks', and a diff that broadens permissions is preceded by a warning and its security diff, at info.
+// Each stack's diff is CDK_TOOLKIT_I4002, its text the stack's diff and its nested stacks', and a diff that broadens permissions is preceded by a warning, CDK_TOOLKIT_W4003, and its security diff, CDK_TOOLKIT_I4004.
 // The text has no colour, as every toolkit message has none; a host renders the payload's diffs with [cfndiff.Format] for colour (J.6-D11).
 // The selected stacks' validation findings aren't checked, and a selection of no stacks gets no message, as upstream's diff has none.
 //
@@ -208,10 +208,10 @@ func diffStack(ctx context.Context, io *iohelper.Helper, s *cloudassembly.Stack,
 	}
 	// Only a change that broadens permissions is warned about.
 	if security.permissionChange == cfndiff.PermissionChangeBroadening {
-		if err := io.Warnf(ctx, "%s", "This deployment will make potentially sensitive changes according to your current security approval level.\nPlease confirm you intend to make the following modifications:\n"); err != nil {
+		if err := io.Notify(ctx, iohost.ToolkitW4003.Msg("This deployment will make potentially sensitive changes according to your current security approval level.\nPlease confirm you intend to make the following modifications:\n", nil)); err != nil {
 			return iohost.StackDiff{}, err
 		}
-		if err := io.Infof(ctx, "%s", security.text); err != nil {
+		if err := io.Notify(ctx, iohost.ToolkitI4004.Msg(security.text, nil)); err != nil {
 			return iohost.StackDiff{}, err
 		}
 	}

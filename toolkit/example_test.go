@@ -120,7 +120,7 @@ func ExampleFromAssemblyBuilder() {
 	}
 
 	builder := func(ctx context.Context, p toolkit.BuilderProps) (string, error) {
-		manifest := `{"version": "55.0.0", "artifacts": {}}`
+		manifest := `{"version": "56.0.0", "artifacts": {}}`
 		return p.Outdir, os.WriteFile(filepath.Join(p.Outdir, "manifest.json"), []byte(manifest), 0o644)
 	}
 	asm, err := tk.Synth(ctx, toolkit.FromAssemblyBuilder(builder, toolkit.AssemblyBuilderOptions{}), toolkit.SynthOptions{})

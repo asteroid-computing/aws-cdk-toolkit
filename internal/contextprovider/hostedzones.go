@@ -17,7 +17,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/route53/types"
 )
 
-// hostedZoneProvider finds the one hosted zone with a domain name: upstream's HostedZoneContextProviderPlugin.
+// hostedZoneProvider finds the one hosted zone with a domain name, whatever its case: upstream's HostedZoneContextProviderPlugin.
 //
 // It differs from upstream in two ways.
 // It reads on while ListHostedZonesByName's next page still starts with the name, where upstream reads one page and misses a zone when more than 100 share the name, such as private zones in many VPCs.
@@ -47,11 +47,13 @@ func (hostedZoneProvider) Value(ctx context.Context, q Query) (any, error) {
 		return nil, err
 	}
 	r53 := route53.NewFromConfig(cfg)
-	fqdn := domainName
+	// DNS names are case-insensitive, and Route 53 returns them in lower case.
+	queryName := strings.ToLower(domainName)
+	fqdn := queryName
 	if !strings.HasSuffix(fqdn, ".") {
 		fqdn += "."
 	}
-	zones, err := zonesByName(ctx, r53, domainName, fqdn)
+	zones, err := zonesByName(ctx, r53, queryName, fqdn)
 	if err != nil {
 		return nil, err
 	}
@@ -80,19 +82,19 @@ func zonesByName(ctx context.Context, r53 *route53.Client, domainName, fqdn stri
 			return nil, err
 		}
 		zones = append(zones, out.HostedZones...)
-		if !out.IsTruncated || deref(out.NextDNSName) != fqdn {
+		if !out.IsTruncated || strings.ToLower(deref(out.NextDNSName)) != fqdn {
 			return zones, nil
 		}
 		in = &route53.ListHostedZonesByNameInput{DNSName: out.NextDNSName, HostedZoneId: out.NextHostedZoneId}
 	}
 }
 
-// filterZones returns the zones named fqdn that are private or public as wanted, and associated with vpcID unless it is empty.
+// filterZones returns the zones named fqdn, which is in lower case, that are private or public as wanted, and associated with vpcID unless it is empty.
 func filterZones(ctx context.Context, q Query, r53 *route53.Client, zones []types.HostedZone, fqdn string, private bool, vpcID string) ([]types.HostedZone, error) {
 	if err := debugJSON(ctx, q, "Found the following zones ", zones); err != nil {
 		return nil, err
 	}
-	candidates := slices.DeleteFunc(slices.Clone(zones), func(z types.HostedZone) bool { return deref(z.Name) != fqdn })
+	candidates := slices.DeleteFunc(slices.Clone(zones), func(z types.HostedZone) bool { return strings.ToLower(deref(z.Name)) != fqdn })
 	if err := debugJSON(ctx, q, "Found the following matched name zones ", candidates); err != nil {
 		return nil, err
 	}

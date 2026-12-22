@@ -7,6 +7,8 @@
 //
 // A [Diagnoser] finds the problem from a deployment's resource errors ([Diagnoser.FromErrors]), from a change set ([Diagnoser.ChangeSet]), or from a stack's current state ([Diagnoser.FromFresh]).
 // A failed change set is diagnosed in upstream's order: one that failed for having no changes is no problem; early validation reads the failed events with DescribeEvents; a nested change set's failure is found among the parent's changes and diagnosed in turn; a failed automatic import has its resources read from the reason; otherwise DescribeEvents, then the change set's failed hooks, then the reason itself.
+// A stack that failed without a failed resource, because CloudFormation refused the operation before provisioning anything, has the failed validations read with DescribeEvents, by the operation's ID.
+// A problem whose message is CloudFormation's for the most resources one stack operation allows has the quota explained in its context.
 // Each problem is traced to the construct that defines it by a [SourceTracer], such as [NewStackTracer].
 //
 // As upstream, diagnosing never fails: an error while diagnosing gives a [Diagnosis] of kind [ErrorDiagnosing], which keeps the error, so that [Diagnosis.Err] wraps it and a cancelled context still satisfies errors.Is (G.9-D1).
@@ -16,7 +18,7 @@
 // The describer and the diagnoser use each other, which is why they share this package: the describer asks the diagnoser whether a change set can be executed, and the diagnoser describes nested change sets, without property values, since it needs only which resources change.
 //
 // Given exploration access, [Options.Exploration], a diagnoser looks into each failed resource, as upstream's resource investigations do: why a failed ECS service's newest stopped task stopped, and its containers' recent logs, and a failed custom resource's Lambda function logs.
-// What they find is added to the problem's context, after its hooks' and before its warnings; a failed investigation is a debug message, and finds nothing.
+// What they find is added to the problem's context, after its hooks' and the quota's, and before its warnings; a failed investigation is a debug message, and finds nothing.
 // The investigations depart from upstream's where upstream's can report the wrong thing or miss it:
 //
 //   - an ECS service's stopped tasks are only its own, those in the group "service:<name>", newest first and at most 3, where upstream takes the first 3 listed, which its fallback to the cluster-wide listing can fill with other services' tasks;

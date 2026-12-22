@@ -70,7 +70,7 @@ import (
 //   - ListStackResources: the stack must exist; the resources it holds, as DeleteStack would delete them, each with its type, its physical ID, if it has one, and CREATE_COMPLETE, a page at a time.
 //   - DescribeStackEvents: newest first, a page at a time; a page's token names the event it starts at, so pages don't shift as events arrive.
 //   - ListChangeSets: the stack's change sets, a page at a time.
-//   - DescribeEvents: only with a change set and Filters.FailedEvents, else ValidationError; the change set's failure events, then its early-validation errors as VALIDATION_ERROR events.
+//   - DescribeEvents: only with Filters.FailedEvents and either a change set, or a stack and an operation's ID, else ValidationError; the change set's failure events, then its early-validation errors as VALIDATION_ERROR events, or the stack's OperationEvents of the operation, a page at a time.
 //   - DetectStackDrift: the stack must exist; it returns a new detection's ID, DETECTION_IN_PROGRESS, and after the delay the detection is DETECTION_COMPLETE, finding the stack's ResourceDrifts, each given the stack's ID and a timestamp when it has none.
 //     The stack's drift status is DRIFTED when a record is MODIFIED or DELETED, else UNKNOWN when one is UNKNOWN, else IN_SYNC, and its drifted count the MODIFIED and DELETED records.
 //   - DescribeStackDriftDetectionStatus: the detection by its ID, ValidationError for an unknown one; its stack drift status and drifted count once it is complete.
@@ -186,6 +186,9 @@ type FakeStack struct {
 
 	// Events are the stack's events, newest first.
 	Events []types.StackEvent
+
+	// OperationEvents are the events DescribeEvents returns by their operation's ID, such as the validation errors of an operation; only a test sets them.
+	OperationEvents []types.OperationEvent
 
 	// ResourceDrifts are the drift records the next drift detection of the stack finds.
 	ResourceDrifts []types.StackResourceDrift
@@ -621,6 +624,7 @@ func (st *FakeStack) copy() FakeStack {
 	c := *st
 	c.ChangeSets = slices.Clone(st.ChangeSets)
 	c.Events = slices.Clone(st.Events)
+	c.OperationEvents = slices.Clone(st.OperationEvents)
 	c.ResourceDrifts = slices.Clone(st.ResourceDrifts)
 	c.detectedDrifts = slices.Clone(st.detectedDrifts)
 	c.PhysicalIDs = maps.Clone(st.PhysicalIDs)
@@ -1510,8 +1514,18 @@ func (m *CloudFormation) listChangeSets(r cfnRequest) (any, *cfnError) {
 
 func (m *CloudFormation) describeEvents(r cfnRequest) (any, *cfnError) {
 	name := r.Get("ChangeSetName")
-	if name == "" || r.Get("Filters.FailedEvents") != "true" {
-		return nil, validationError("FakeCloudFormation: describeEvents only supports ChangeSetName + Filters.FailedEvents=true")
+	operation := r.Get("OperationId")
+	if r.Get("Filters.FailedEvents") != "true" || name == "" && (r.Get("StackName") == "" || operation == "") {
+		return nil, validationError("FakeCloudFormation: describeEvents only supports (ChangeSetName | StackName + OperationId) + Filters.FailedEvents=true")
+	}
+	if name == "" {
+		st, err := m.requireStack(r.Get("StackName"))
+		if err != nil {
+			return nil, err
+		}
+		events := slices.DeleteFunc(slices.Clone(st.OperationEvents), func(e types.OperationEvent) bool { return aws.ToString(e.OperationId) != operation })
+		page, next := pageOf(events, r.Get("NextToken"), m.opts.PageSize)
+		return &cloudformation.DescribeEventsOutput{OperationEvents: page, NextToken: optional(next)}, nil
 	}
 	_, cs, err := m.resolveChangeSet(name, r.Get("StackName"))
 	if err != nil {

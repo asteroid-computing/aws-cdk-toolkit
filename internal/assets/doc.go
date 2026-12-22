@@ -20,7 +20,7 @@
 // A directory is zipped into the manifest directory's .cache/<asset ID>.zip, reused when it is there; a file is uploaded as it is, with the content type mime 2.6.0 gives its name; an executable source runs, never through a shell, and the path it prints is uploaded as a zip.
 // The upload is the port's own, on the S3 client, where upstream's is lib-storage's: one PutObject up to 5 MiB, and a multipart upload beyond, 4 parts at a time, aborted when it fails (H.2-D2).
 //
-// The zip is deterministic within Go, and has the same entries as the CLI's, but not its bytes, whose deflate is zlib's (H.2-D3, ADR 0001): regular files only, symbolic links followed, dotfiles included, each with its mode, deflated, and dated 1980-01-01 00:00 with no extended timestamp, so that an empty directory gives the 22-byte empty zip.
+// The zip is deterministic within Go, and has the same entries as the CLI's, but not its bytes, whose deflate is zlib's (H.2-D3, ADR 0001): regular files only, symbolic links followed, unless the asset's source rejects those that lead outside its directory, dotfiles included, each with its mode, deflated, and dated 1980-01-01 00:00 with no extended timestamp, so that an empty directory gives the 22-byte empty zip.
 // Both tools check and upload the key the asset manifest names, which synthesis hashes from the source, so each finds the other's object published whatever its bytes.
 //
 // Publishing a container image follows upstream's container image handler, once per entry: the destination's repository is found with DescribeRepositories, failing when there is none, which a build, a publish and IsPublished of the entry share, and a publish and IsPublished check its tag with DescribeImages, ImageNotFoundException meaning absent.

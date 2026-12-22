@@ -55,11 +55,11 @@ func TestDeployApprovalUpstream(t *testing.T) {
 		req, p := e.approval(t)
 		const table = `Stack Stack1
 IAM Statement Changes
-┌───┬─────────────┬────────┬────────────────┬───────────┬───────────┐
-│   │ Resource    │ Effect │ Action         │ Principal │ Condition │
-├───┼─────────────┼────────┼────────────────┼───────────┼───────────┤
-│ + │ ${Role.Arn} │ Allow  │ sts:AssumeRole │ AWS:arn   │           │
-└───┴─────────────┴────────┴────────────────┴───────────┴───────────┘
+┌───┬─────────────┬────────┬────────────────┬───────────┬───────────┬─────────────┐
+│   │ Resource    │ Effect │ Action         │ Principal │ Condition │ Defined in  │
+├───┼─────────────┼────────┼────────────────┼───────────┼───────────┼─────────────┤
+│ + │ ${Role.Arn} │ Allow  │ sts:AssumeRole │ AWS:arn   │           │ Stack1/Role │
+└───┴─────────────┴────────┴────────────────┴───────────┴───────────┴─────────────┘
 `
 		if !strings.Contains(req.Text, table) || !strings.Contains(req.Text, "Do you wish to deploy these changes?") || req.Action != iohost.ActionDeploy || req.Level != iohost.LevelInfo {
 			t.Errorf("CDK_TOOLKIT_I5060 = %+v, want the security diff", req)

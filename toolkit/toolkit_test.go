@@ -20,6 +20,7 @@ import (
 	"github.com/asteroid-computing/aws-cdk-toolkit/iohost"
 	"github.com/asteroid-computing/aws-cdk-toolkit/iohost/console"
 	"github.com/asteroid-computing/aws-cdk-toolkit/toolkittest"
+	"github.com/aws/aws-sdk-go-v2/aws"
 )
 
 func TestNewDefaultHost(t *testing.T) {
@@ -33,6 +34,19 @@ func TestNewDefaultHost(t *testing.T) {
 	}
 	if _, ok := h.host.(*console.NonInteractive); !ok {
 		t.Errorf("default host is %T, want *console.NonInteractive", h.host)
+	}
+}
+
+func TestNewRetryOptions(t *testing.T) {
+	for _, r := range []RetryOptions{{}, {MaxAttempts: 1, Mode: aws.RetryModeStandard}, {MaxAttempts: 10, Mode: aws.RetryModeAdaptive}} {
+		if _, err := New(Options{AWS: AWSOptions{Retry: r}}); err != nil {
+			t.Errorf("New with %+v = %v, want no error", r, err)
+		}
+	}
+	for _, r := range []RetryOptions{{MaxAttempts: -1}, {Mode: "adaptve"}} {
+		if _, err := New(Options{AWS: AWSOptions{Retry: r}}); errorCode(err) != "InvalidRetryConfiguration" {
+			t.Errorf("New with %+v = %v, want InvalidRetryConfiguration", r, err)
+		}
 	}
 }
 

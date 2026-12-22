@@ -13,9 +13,10 @@
 // A caller who wants none of it passes its own aws.Config.
 //
 // Every base configuration, a caller's included, gets the toolkit's client settings, as upstream applies them over custom credentials too:
-//   - retries as upstream's: 7 attempts with capped, equal-jitter exponential backoff from 300 ms, or from 1 s for CloudFormation through [CloudFormationOptions];
+//   - retries as upstream's: 7 attempts with capped, equal-jitter exponential backoff from 300 ms, or from 1 s for CloudFormation through [CloudFormationOptions], with the caller's number of attempts and mode, [Options.Retry], when it gives them, and never those of the environment or the shared config;
 //   - the user agent asteroid-computing-aws-cdk-toolkit/<version>, which callers add to per call with awsmiddleware.AddUserAgentKey, as upstream adds to it for deployments;
-//   - a CDK_SDK_I0100 trace of each API call, without its input, and of the SDK's warnings.
+//   - a CDK_SDK_I0100 trace of each API call, without its input, and of the SDK's warnings;
+//   - the name of the call, and how often it was tried, in the message of its throttling error; the AssumeRole call that gets another's credentials names itself too, where upstream's doesn't.
 //
 // Upstream's method tracing, which logs every SDK and provider method with a global indent, is not ported (Epic D's D.3-D4).
 //
@@ -50,8 +51,11 @@ type Options struct {
 	Region string
 
 	// Config, when set, is used instead of the default resolution: upstream's BaseCredentials.custom.
-	// The toolkit's client settings still apply, replacing its Retryer, RetryMaxAttempts and Logger.
+	// The toolkit's client settings still apply, replacing its Retryer, RetryMaxAttempts, RetryMode and Logger.
 	Config *aws.Config
+
+	// Retry are the retry settings; its zero value gives each client its own.
+	Retry Retry
 
 	// HTTPClient is the client every AWS call goes through, for proxies, CA bundles and timeouts; nil means the SDK's default, which honours HTTPS_PROXY, NO_PROXY and AWS_CA_BUNDLE.
 	HTTPClient aws.HTTPClient
@@ -102,7 +106,7 @@ func BaseConfig(ctx context.Context, io *iohelper.Helper, opts Options) (aws.Con
 			return aws.Config{}, err
 		}
 	}
-	configure(&cfg, io)
+	configure(&cfg, io, opts.Retry)
 	return cfg, nil
 }
 

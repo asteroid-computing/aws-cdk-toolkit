@@ -55,8 +55,8 @@ func TestParseSnapshot(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(entries) != 119 {
-		t.Errorf("parsed %d codes, want 119", len(entries))
+	if len(entries) != 121 {
+		t.Errorf("parsed %d codes, want 121", len(entries))
 	}
 
 	makers := map[string]int{}
@@ -74,7 +74,7 @@ func TestParseSnapshot(t *testing.T) {
 			t.Errorf("%d %s entries, want %d", makers[maker], maker, want)
 		}
 	}
-	for cat, want := range map[string]int{"TOOLKIT": 97, "ASSEMBLY": 16, "ASSETS": 4, "SDK": 2} {
+	for cat, want := range map[string]int{"TOOLKIT": 99, "ASSEMBLY": 16, "ASSETS": 4, "SDK": 2} {
 		if cats[cat] != want {
 			t.Errorf("%d %s codes, want %d", cats[cat], cat, want)
 		}

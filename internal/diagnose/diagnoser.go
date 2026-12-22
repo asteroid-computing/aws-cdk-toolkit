@@ -206,10 +206,65 @@ func (d *Diagnoser) fromErrors(ctx context.Context, errs []stackevents.ResourceE
 // viaStackEvents diagnoses a failed deployment from the stack's events, back to its most recent deployment attempt, which takes in a failed creation and the rollback after it.
 func (d *Diagnoser) viaStackEvents(ctx context.Context, stack types.Stack, rollbackEnabled bool) (Diagnosis, error) {
 	poller := stackevents.NewPoller(d.opts.CFN, aws.ToString(stack.StackId), stackevents.MostRecentDeploymentAttempt())
-	if _, err := poller.Poll(ctx); err != nil {
+	events, err := poller.Poll(ctx)
+	if err != nil {
 		return Diagnosis{}, err
 	}
+	if len(poller.Errors().All()) == 0 {
+		errs, err := d.validationErrors(ctx, events)
+		if err != nil {
+			return Diagnosis{}, err
+		}
+		if len(errs) > 0 {
+			problems, err := d.trace(ctx, errs, rollbackEnabled)
+			if err != nil {
+				return Diagnosis{}, err
+			}
+			return problem(cdkerr.ProblemSource{Kind: cdkerr.ProblemSourceDeployment, StackStatus: string(stack.StackStatus), StatusReason: aws.ToString(stack.StackStatusReason)}, problems), nil
+		}
+	}
 	return d.fromErrors(ctx, poller.Errors().All(), stack, ErrorsOptions{RollbackEnabled: rollbackEnabled, Principals: poller.Errors().Principals()})
+}
+
+// validationErrors returns the errors of the first operation among events that failed CloudFormation's validation before it provisioned anything, such as for a resource name that already exists: upstream's fetchOperationValidationErrors.
+// Such an operation has no event for a resource that failed, only its stack's, with the detailed status VALIDATION_FAILED; DescribeEvents has the resources, by the operation's ID.
+// The stack may be a nested one, whose operation is its own, so the event says which stack to ask about and which to trace the errors in.
+// When the events can't be read, it sends a warning and returns none.
+func (d *Diagnoser) validationErrors(ctx context.Context, events []stackevents.ResourceEvent) ([]resourceError, error) {
+	i := slices.IndexFunc(events, func(e stackevents.ResourceEvent) bool {
+		return e.Event.DetailedStatus == types.DetailedStatusValidationFailed && aws.ToString(e.Event.OperationId) != ""
+	})
+	if i < 0 {
+		return nil, nil
+	}
+	failed := events[i]
+	found, err := d.failedEvents(ctx, &cloudformation.DescribeEventsInput{StackName: failed.Event.StackId, OperationId: failed.Event.OperationId})
+	if err != nil {
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		return nil, d.opts.IO.Warnf(ctx, "Could not retrieve additional details about the validation failure (%s). %s", errorMessage(err), d.describeEventsAdvice(ctx))
+	}
+	var errs []resourceError
+	for _, ev := range found {
+		if ev.EventType == types.EventTypeValidationError {
+			errs = append(errs, validationError(ev, aws.ToString(failed.Event.StackId), failed.ParentStackLogicalIDs))
+		}
+	}
+	return errs, nil
+}
+
+// validationError returns the failure that ev, one of DescribeEvents' events, reports of a resource of the stack: upstream's resourceErrorFromEarlyValidationError.
+func validationError(ev types.OperationEvent, stackARN string, parents []string) resourceError {
+	return resourceError{
+		LogicalID:             aws.ToString(ev.LogicalResourceId),
+		PhysicalID:            aws.ToString(ev.PhysicalResourceId),
+		ResourceType:          aws.ToString(ev.ResourceType),
+		Message:               aws.ToString(ev.ValidationStatusReason) + " (at " + aws.ToString(ev.ValidationPath) + ")",
+		ErrorCode:             aws.ToString(ev.ValidationName) + "_" + string(ev.EventType),
+		ParentStackLogicalIDs: parents,
+		StackARN:              stackARN,
+	}
 }
 
 // fromChangeSets diagnoses a stack from its change sets, every page of them: none may be being created, and the first that failed for a reason other than having no changes is diagnosed (G.9-D4).
@@ -276,20 +331,12 @@ func (d *Diagnoser) changeSetProblems(ctx context.Context, cs ChangeSet) (Diagno
 
 // fromChangeSetEvents reports a change set's failure from its failed events, or else from the hooks that failed it, or else from its reason.
 func (d *Diagnoser) fromChangeSetEvents(ctx context.Context, cs ChangeSet, source cdkerr.ProblemSource) (Diagnosis, error) {
-	events, err := d.failedEvents(ctx, cs)
+	events, err := d.failedEvents(ctx, &cloudformation.DescribeEventsInput{StackName: optional(cs.StackName), ChangeSetName: optional(cs.Name)})
 	switch {
 	case err == nil && len(events) > 0:
 		errs := make([]resourceError, len(events))
 		for i, ev := range events {
-			errs[i] = resourceError{
-				LogicalID:             aws.ToString(ev.LogicalResourceId),
-				PhysicalID:            aws.ToString(ev.PhysicalResourceId),
-				ResourceType:          aws.ToString(ev.ResourceType),
-				Message:               aws.ToString(ev.ValidationStatusReason) + " (at " + aws.ToString(ev.ValidationPath) + ")",
-				ErrorCode:             aws.ToString(ev.ValidationName) + "_" + string(ev.EventType),
-				ParentStackLogicalIDs: d.parents,
-				StackARN:              cs.StackID,
-			}
+			errs[i] = validationError(ev, cs.StackID, d.parents)
 		}
 		problems, err := d.trace(ctx, errs, true)
 		if err != nil {
@@ -300,7 +347,7 @@ func (d *Diagnoser) fromChangeSetEvents(ctx context.Context, cs ChangeSet, sourc
 		if ctx.Err() != nil {
 			return Diagnosis{}, ctx.Err()
 		}
-		if err := d.opts.IO.Warnf(ctx, "%s", d.couldNotCheck(ctx, err)); err != nil {
+		if err := d.opts.IO.Warnf(ctx, "Could not retrieve additional details about change set creation errors (%s). %s", errorString(err), d.describeEventsAdvice(ctx)); err != nil {
 			return Diagnosis{}, err
 		}
 	}
@@ -325,14 +372,11 @@ func (d *Diagnoser) fromChangeSetEvents(ctx context.Context, cs ChangeSet, sourc
 	return d.nonSpecific(ctx, cs, source, warnings)
 }
 
-// failedEvents reads a change set's failed events with DescribeEvents, every page of them.
-func (d *Diagnoser) failedEvents(ctx context.Context, cs ChangeSet) ([]types.OperationEvent, error) {
+// failedEvents reads the failed events of the change set or operation in names, with DescribeEvents, every page of them.
+func (d *Diagnoser) failedEvents(ctx context.Context, in *cloudformation.DescribeEventsInput) ([]types.OperationEvent, error) {
+	in.Filters = &types.EventFilter{FailedEvents: aws.Bool(true)}
 	var events []types.OperationEvent
-	pages := cloudformation.NewDescribeEventsPaginator(d.opts.CFN, &cloudformation.DescribeEventsInput{
-		StackName:     optional(cs.StackName),
-		ChangeSetName: optional(cs.Name),
-		Filters:       &types.EventFilter{FailedEvents: aws.Bool(true)},
-	})
+	pages := cloudformation.NewDescribeEventsPaginator(d.opts.CFN, in)
 	for pages.HasMorePages() {
 		page, err := pages.NextPage(ctx)
 		if err != nil {
@@ -343,15 +387,15 @@ func (d *Diagnoser) failedEvents(ctx context.Context, cs ChangeSet) ([]types.Ope
 	return events, nil
 }
 
-// couldNotCheck is the warning when a change set's failed events can't be read.
-func (d *Diagnoser) couldNotCheck(ctx context.Context, err error) string {
+// describeEventsAdvice says what to do when DescribeEvents can't be called, which the bootstrap stack's roles may do from version 30: upstream's describeEventsUnavailableAdvice.
+func (d *Diagnoser) describeEventsAdvice(ctx context.Context) string {
 	version := "unknown"
 	if d.opts.ToolkitVersion != nil {
 		if v, err := d.opts.ToolkitVersion(ctx); err == nil {
 			version = fmt.Sprint(v)
 		}
 	}
-	return fmt.Sprintf("Could not retrieve additional details about change set creation errors (%s). Make sure you have permissions to call the DescribeEvents API, or re-bootstrap your environment by running 'cdk bootstrap' to update the Bootstrap CDK Toolkit stack. Bootstrap toolkit stack version 30 or later is needed; current version: %s.", errorString(err), version)
+	return fmt.Sprintf("Make sure you have permissions to call the DescribeEvents API, or re-bootstrap your environment by running 'cdk bootstrap' to update the Bootstrap CDK Toolkit stack. Bootstrap toolkit stack version 30 or later is needed; current version: %s.", version)
 }
 
 // changeSetHookErrors returns the hooks that failed a change set, every page of them, as stack-level errors; hooks whose failure mode is WARN don't fail a change set, so they are left out.
@@ -451,7 +495,7 @@ func (d *Diagnoser) nestedChangeSet(ctx context.Context, cs ChangeSet) (Diagnosi
 	return d.nonSpecific(ctx, cs, cdkerr.ProblemSource{Kind: cdkerr.ProblemSourceChangeSet, ChangeSetName: cs.Name, ChangeSetStatus: string(cs.Status), StatusReason: cs.StatusReason}, nil)
 }
 
-// trace traces errors to the constructs that define them, and adds their context, in upstream's order: the failed hooks' details, the investigations', then the warnings: upstream's enhanceErrors.
+// trace traces errors to the constructs that define them, and adds their context, in upstream's order: the failed hooks' details, the explanation of a known error, the investigations', then the warnings: upstream's enhanceErrors.
 // The errors are investigated at once; rollbackEnabled says whether the operation rolled back.
 func (d *Diagnoser) trace(ctx context.Context, errs []resourceError, rollbackEnabled bool) ([]cdkerr.ResourceProblem, error) {
 	investigated, err := d.investigateAll(ctx, errs, rollbackEnabled)
@@ -476,6 +520,7 @@ func (d *Diagnoser) trace(ctx context.Context, errs []resourceError, rollbackEna
 		if err != nil {
 			return nil, err
 		}
+		extra = append(extra, explainKnownError(e.Message)...)
 		extra = append(extra, investigated[i]...)
 		if len(e.Warnings) > 0 {
 			extra = append(extra, cdkerr.DiagnosticContext{Source: "Warnings", Messages: e.Warnings})

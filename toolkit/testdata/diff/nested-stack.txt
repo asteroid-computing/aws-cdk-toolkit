@@ -4,10 +4,10 @@ Parameters
 [+] Parameter BootstrapVersion BootstrapVersion: {"Type":"AWS::SSM::Parameter::Value<String>","Default":"/cdk-bootstrap/hnb659fds/version","Description":"Version of the CDK Bootstrap resources in this environment, automatically retrieved from SSM Parameter Store. [cdk:skip]"}
 
 Resources
-[+] AWS::CloudFormation::Stack Nested.NestedStack/Nested.NestedStackResource NestedNestedStackNestedNestedStackResourceDEFDAA4D
+[+] AWS::CloudFormation::Stack Parent/Nested.NestedStack/Nested.NestedStackResource NestedNestedStackNestedNestedStackResourceDEFDAA4D
 
 Stack NestedNestedStackNestedNestedStackResourceDEFDAA4D
 Resources
-[+] AWS::SQS::Queue Nested/Queue Queue4A7E3555
+[+] AWS::SQS::Queue Parent/Nested/Queue Queue4A7E3555
 --- result CDK_TOOLKIT_I4001
 ✨ Number of stacks with differences: 2

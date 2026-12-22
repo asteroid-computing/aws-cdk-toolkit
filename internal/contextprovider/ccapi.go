@@ -22,7 +22,7 @@ import (
 )
 
 // ccAPIProvider finds resources of any type through the Cloud Control API, by identifier or by matching their properties: upstream's CcApiContextProviderPlugin.
-// A resource that lacks a property the query matches on does not match, where upstream fails the whole lookup.
+// A resource that lacks a property the query matches on does not match.
 type ccAPIProvider struct{}
 
 type ccAPIQuery struct {

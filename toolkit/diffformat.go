@@ -192,10 +192,7 @@ func (f *diffFormatter) stackDiff(n *diffNode, environment string, opts diffForm
 	}
 	metadataWasFiltered := wasNonEmpty && active.IsEmpty()
 	out.diffs.Diff = active
-	// The construct paths shown: upstream's recordPaths, kept by node rather than by name.
-	paths := templatePaths(n.old)
-	maps.Copy(paths, templatePaths(n.new))
-	maps.Copy(paths, n.paths)
+	paths := n.shownPaths()
 	out.destructiveChanges = findDestructiveChanges(n.name, active, paths)
 	if !active.IsEmpty() {
 		out.numStacksWithChanges++
@@ -265,8 +262,7 @@ func (f *diffFormatter) securityDiff(n *diffNode, environment string, quiet bool
 	if !quiet || change != cfndiff.PermissionChangeNone {
 		b.WriteString("Stack " + n.name + formatEnvironment(environment) + "\n")
 	}
-	paths := templatePaths(n.new)
-	maps.Copy(paths, n.paths)
+	paths := n.shownPaths()
 	if err := cfndiff.FormatSecurity(&b, diff, cfndiff.FormatOptions{Paths: paths}); err != nil {
 		return securityDiffOutput{}, err
 	}
@@ -303,6 +299,14 @@ func formatEnvironment(environment string) string {
 		return ""
 	}
 	return " (" + environment + ")"
+}
+
+// shownPaths returns the construct paths the stack's diff shows, from its deployed template, so that a removed resource has its path, then its new one, then the cloud assembly: upstream's recordPaths, kept by node rather than by name.
+func (n *diffNode) shownPaths() map[string]string {
+	paths := templatePaths(n.old)
+	maps.Copy(paths, templatePaths(n.new))
+	maps.Copy(paths, n.paths)
+	return paths
 }
 
 // templatePaths returns the construct path in the metadata of each of template's resources that has one: upstream's logicalIdMapFromTemplate.

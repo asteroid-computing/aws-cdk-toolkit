@@ -182,7 +182,7 @@
 // It departs from upstream in these places:
 //
 //   - cdk.json is read each time the source produces, so a source made before the file is written works once it is, and its errors come from producing, where upstream reads it once, when the source is made, and fails there;
-//   - the overrides of asset staging, bundling stacks and debug take effect over cdk.json's "staging", "bundlingStacks" and "debugApp", where upstream's set settings under other names, which nothing reads, so they do nothing;
+//   - the overrides of asset staging, bundling stacks and debug take effect over cdk.json's "staging", "bundlingStacks" and "debugApp", where upstream's of asset staging and debug set settings under other names, which nothing reads, so they do nothing;
 //   - the user's ~/.cdk.json adds its context only when the caller names it as UserFile, as [AppContext] reads it;
 //   - a cdk.json setting of the wrong type, such as an "app" that is not a string, fails with Code "CdkJsonInvalid", where upstream's fails later or passes the value to the app.
 //
@@ -234,7 +234,7 @@
 // The caller supplies what upstream reads from its process, because the library never reads process globals (M.7-D5):
 //
 //   - CLIVersion stands in for the CLI's own version, which upstream's caller supplies too (M.7-D3).
-//     The notices' cli ranges describe releases of the TypeScript CLI, and this module follows the TypeScript CLI 2.1149.0, the release cut from the commit it is ported from; a caller that wants the notices that release would see passes "2.1149.0".
+//     The notices' cli ranges describe releases of the TypeScript CLI, and this module follows the TypeScript CLI 2.1151.0, the newest release at or before the commit it is ported from; a caller that wants the notices that release would see passes "2.1151.0".
 //     Empty matches no range, so no notice about the CLI matches.
 //   - NodeVersion stands in for process.version, the Node that upstream runs in; a Go program has none, though a Go CDK app synthesizes with one through jsii (M.7-D4).
 //     A leading "v", as node --version prints, is removed, as upstream removes it from process.version.
@@ -459,7 +459,6 @@
 //   - each Cloud Control update is waited for until it succeeds, bounded only by the context, and one that fails or is cancelled fails the stack with Code "HotswapFailed", where upstream reports success once the update is accepted, and never reports one that fails (M.1-D6);
 //   - each update's calls carry its own user agent, cdk-hotswap/success-<service>, where upstream adds it to the client every update shares, so that updates running at once carry each other's (M.1-D12);
 //   - every update runs to its end before the stack fails, where upstream fails at the first error while the others carry on unwatched;
-//   - a changed nested stack that isn't CDK-managed, one without aws:asset:path metadata, can't be hotswapped, where upstream fails reading it;
 //   - the HOTSWAP span ends, with the error, when the deployment fails before applying any update, such as on a template expression that can't be evaluated, where upstream leaves it open;
 //   - a Lambda function whose update failed, or an ECS service that is missing, draining or inactive, fails the stack with Code "HotswapWaiterFailed", where upstream's error has no code and its message is the waiter's result as JSON;
 //   - an ECS task definition whose family can't be found, in the template or among the deployed resources, can't be hotswapped, so fall-back mode deploys it through CloudFormation, where upstream fails the stack with a TypeError.

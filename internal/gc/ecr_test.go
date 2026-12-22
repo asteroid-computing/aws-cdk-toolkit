@@ -285,8 +285,11 @@ func TestECRUntaggedImagesNeverTouched(t *testing.T) {
 		t.Fatal(err)
 	}
 	describes := e.f.CallsTo("DescribeImages")
-	if len(describes) != 3 || !strings.Contains(describes[0].Body, `"imageIds":[]`) || !strings.Contains(describes[1].Body, `"imageIds":[{"imageDigest":"multi"}]`) || !strings.Contains(describes[2].Body, `"imageIds":[{"imageDigest":"lonely"}]`) {
-		t.Errorf("DescribeImages calls = %+v", describes)
+	if len(describes) != 2 || !strings.Contains(describes[0].Body, `"imageIds":[{"imageDigest":"multi"}]`) || !strings.Contains(describes[1].Body, `"imageIds":[{"imageDigest":"lonely"}]`) {
+		t.Errorf("DescribeImages calls = %+v, want none for the page of untagged images", describes)
+	}
+	if n := e.calls("BatchGetImage"); n != 2 {
+		t.Errorf("BatchGetImage calls = %d, want 2, none for the page of untagged images", n)
 	}
 	if want := []string{"lonely 0-aws-cdk.isolated-946684800000"}; !slices.Equal(e.putImageTags(t), want) {
 		t.Errorf("PutImage calls = %q, want %q", e.putImageTags(t), want)

@@ -8,10 +8,12 @@ package awsauth
 import (
 	"context"
 	"errors"
+	"net/http"
 	"os/user"
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 
 	"github.com/asteroid-computing/aws-cdk-toolkit/cdkerr"
 	"github.com/asteroid-computing/aws-cdk-toolkit/cloudassembly"
@@ -349,6 +351,34 @@ func TestAssumeRoleErrorIsUseful(t *testing.T) {
 	wantAuthError(t, err, "AssumeRoleFailed", "(re)-bootstrap the environment")
 	wantAuthError(t, err, "AssumeRoleFailed", "No such role: doesnotexist.role.arn")
 	wantAuthError(t, err, "AssumeRoleFailed", "using current credentials (which are for account 00000)")
+}
+
+// The client that assumes roles keeps the SDK's three attempts, whatever the caller's retry settings, as upstream's does.
+func TestAssumeRoleIgnoresRetrySettings(t *testing.T) {
+	f := assumeRoleFake(t, "00000")
+	f.OnError("AssumeRole", http.StatusInternalServerError, `<ErrorResponse><Error><Code>InternalFailure</Code><Message>try again</Message></Error></ErrorResponse>`)
+	p, _ := newProvider(t, Options{Retry: Retry{MaxAttempts: 1}})
+	_, _, err := p.ForEnvironment(t.Context(), cloudassembly.MakeEnvironment("88888", "eu-west-1"), ForReading, &Role{ARN: "arn:aws:role"})
+	wantAuthError(t, err, "AssumeRoleFailed", "try again")
+	if n := len(f.CallsTo("AssumeRole")); n != 3 {
+		t.Errorf("AssumeRole was tried %d times, want 3", n)
+	}
+}
+
+// A throttled AssumeRole call is named in its error, and not the call it gets credentials for; upstream's error says only "Rate exceeded".
+func TestThrottledAssumeRoleNamesItself(t *testing.T) {
+	f := assumeRoleFake(t, "00000")
+	f.OnError("AssumeRole", http.StatusBadRequest, `<ErrorResponse><Error><Code>Throttling</Code><Message>Rate exceeded</Message></Error></ErrorResponse>`)
+	f.RegisterUser("00000", "AKIDEXAMPLE", "")
+	cfg := f.ConfigFor("eu-west-1")
+	p, _ := newProvider(t, Options{Config: &cfg})
+	synctest.Test(t, func(t *testing.T) {
+		_, _, err := p.ForEnvironment(t.Context(), cloudassembly.MakeEnvironment("88888", "eu-west-1"), ForReading, &Role{ARN: "arn:aws:role"})
+		apiErr, ok := errors.AsType[smithy.APIError](err)
+		if !ok || !strings.HasPrefix(apiErr.ErrorMessage(), "Rate exceeded (STS.AssumeRole, 3 attempts, ") {
+			t.Errorf("error = %v, want the throttled AssumeRole call named", err)
+		}
+	})
 }
 
 func TestSessionNameSanitized(t *testing.T) {

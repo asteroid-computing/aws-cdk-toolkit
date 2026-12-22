@@ -8,6 +8,7 @@ package diagnose_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -272,6 +273,167 @@ func TestFromFresh(t *testing.T) {
 			t.Errorf("top-level stack = %q, want MyApp/MyStack", p.Problems[0].TopLevelStackHierarchicalID)
 		}
 	})
+}
+
+const (
+	opCreate   = "op-create-aaaa"
+	opRollback = "op-rollback-bbbb"
+)
+
+func validationFailure(op, logicalID, reason string) types.OperationEvent {
+	return types.OperationEvent{EventId: aws.String("evt-" + logicalID), OperationId: aws.String(op), OperationType: types.OperationTypeCreateStack, EventType: types.EventTypeValidationError, LogicalResourceId: aws.String(logicalID), PhysicalResourceId: aws.String(""), ResourceType: aws.String("AWS::S3::Bucket"), Timestamp: aws.Time(time.Now()), ValidationFailureMode: types.HookFailureModeFail, ValidationName: aws.String("NAME_CONFLICT_VALIDATION"), ValidationStatus: types.ValidationStatusFailed, ValidationStatusReason: aws.String(reason), ValidationPath: aws.String("/Resources/" + logicalID)}
+}
+
+// stackEvent is an event of the operation op, second seconds in, about the resource of the stack name, or about the stack itself when its physical ID is the stack's.
+func stackEvent(name, logicalID, physicalID string, status types.ResourceStatus, op string, second int) types.StackEvent {
+	return types.StackEvent{StackName: aws.String(name), EventId: aws.String(fmt.Sprintf("evt-%s-%d", name, second)), LogicalResourceId: aws.String(logicalID), PhysicalResourceId: aws.String(physicalID), ResourceType: aws.String("AWS::CloudFormation::Stack"), ResourceStatus: status, OperationId: aws.String(op), Timestamp: aws.Time(time.Date(2026, 6, 25, 18, 32, second, 0, time.UTC))}
+}
+
+// validationFailed is the event of a stack whose operation op failed validation.
+func validationFailed(name, id, op string, second int) types.StackEvent {
+	ev := stackEvent(name, name, id, types.ResourceStatusCreateFailed, op, second)
+	ev.ResourceStatusReason = aws.String("Validation failed with 2 error(s). Call DescribeEvents to retrieve the full list of issues with resource and property details, resolve each error, then retry the operation.")
+	ev.DetailedStatus = types.DetailedStatusValidationFailed
+	return ev
+}
+
+// givenValidationFailedStack creates MyStack, whose creation failed validation, then rolled back, with the given operation events.
+func (e *env) givenValidationFailedStack(events ...types.OperationEvent) {
+	id := e.m.CreateStackSync(awsfake.StackSetup{Name: "MyStack", Status: "ROLLBACK_COMPLETE"})
+	e.addEvents("MyStack", validationFailed("MyStack", id, opCreate, 12), stackEvent("MyStack", "MyStack", id, types.ResourceStatusRollbackComplete, opRollback, 16))
+	e.m.EditStack("MyStack", func(st *awsfake.FakeStack) { st.OperationEvents = events })
+}
+
+func (e *env) warnings() []string {
+	var out []string
+	for _, m := range e.rec.Messages() {
+		if m.Level == iohost.LevelWarn {
+			out = append(out, m.Text)
+		}
+	}
+	return out
+}
+
+func TestFromFreshValidationFailure(t *testing.T) {
+	t.Run("reports every validation error of the failed operation, with source tracing", func(t *testing.T) {
+		e := newEnv(t)
+		// An event a page, so that every page has to be read.
+		e.m.Reset(awsfake.CloudFormationOptions{PageSize: 1})
+		other := validationFailure(opCreate, "BucketC", "not a validation error")
+		other.EventType = types.EventTypeStackEvent
+		e.givenValidationFailedStack(
+			validationFailure(opCreate, "BucketA", "a already exists."),
+			other,
+			validationFailure(opCreate, "BucketB", "b already exists."),
+			validationFailure("op-earlier-cccc", "OldBucket", "old already exists."),
+		)
+		e.tracer.trace = &cdkerr.SourceTrace{ConstructPath: "MyStack/Bucket/Resource"}
+		p := wantProblem(t, e.diagnoser().FromFresh(t.Context(), "MyStack"), cdkerr.ProblemSourceDeployment)
+		if p.Source.StackStatus != "ROLLBACK_COMPLETE" {
+			t.Errorf("source = %+v, want the stack's status", p.Source)
+		}
+		var got []string
+		for _, r := range p.Problems {
+			got = append(got, r.LogicalID+": "+r.Message+" "+r.ErrorCode+" "+r.SourceTrace.ConstructPath)
+		}
+		want := []string{
+			"BucketA: a already exists. (at /Resources/BucketA) NAME_CONFLICT_VALIDATION_VALIDATION_ERROR MyStack/Bucket/Resource",
+			"BucketB: b already exists. (at /Resources/BucketB) NAME_CONFLICT_VALIDATION_VALIDATION_ERROR MyStack/Bucket/Resource",
+		}
+		if !slices.Equal(got, want) {
+			t.Errorf("problems = %q, want %q", got, want)
+		}
+	})
+	t.Run("queries and traces against the nested stack when the nested stack failed validation", func(t *testing.T) {
+		const opNested = "op-nested-dddd"
+		e := newEnv(t)
+		root := e.m.CreateStackSync(awsfake.StackSetup{Name: "RootStack", Status: "ROLLBACK_COMPLETE"})
+		nested := e.m.CreateStackSync(awsfake.StackSetup{Name: "NestedChild", Status: "CREATE_FAILED"})
+		e.addEvents("RootStack",
+			stackEvent("RootStack", "RootStack", root, types.ResourceStatusCreateInProgress, opCreate, 10),
+			stackEvent("RootStack", "NestedResource", nested, types.ResourceStatusCreateInProgress, opCreate, 11),
+			stackEvent("RootStack", "NestedResource", nested, types.ResourceStatusCreateFailed, opCreate, 13),
+			stackEvent("RootStack", "RootStack", root, types.ResourceStatusRollbackComplete, opRollback, 16),
+		)
+		// The nested stack failed validation in an operation of its own.
+		e.addEvents("NestedChild", validationFailed("NestedChild", nested, opNested, 12))
+		e.m.EditStack("NestedChild", func(st *awsfake.FakeStack) {
+			st.OperationEvents = []types.OperationEvent{validationFailure(opNested, "NestedBucket", "n already exists.")}
+		})
+		p := wantProblem(t, e.diagnoser().FromFresh(t.Context(), "RootStack"), cdkerr.ProblemSourceDeployment)
+		if len(p.Problems) != 1 || p.Problems[0].LogicalID != "NestedBucket" || p.Problems[0].StackARN != nested || !slices.Equal(p.Problems[0].ParentStackLogicalIDs, []string{"NestedResource"}) {
+			t.Errorf("problems = %+v, want NestedBucket's, in NestedResource", p.Problems)
+		}
+		if want := []traceCall{{nested, []string{"NestedResource"}, "NestedBucket"}}; !reflect.DeepEqual(e.tracer.resourceCalls, want) {
+			t.Errorf("tracer calls = %+v, want %+v", e.tracer.resourceCalls, want)
+		}
+	})
+	t.Run("reports no problem when DescribeEvents has no validation errors for the operation", func(t *testing.T) {
+		e := newEnv(t)
+		e.givenValidationFailedStack()
+		wantNoProblem(t, e.diagnoser().FromFresh(t.Context(), "MyStack"))
+	})
+	t.Run("does not call DescribeEvents when the stack has no VALIDATION_FAILED event", func(t *testing.T) {
+		e := newEnv(t)
+		e.m.CreateStackSync(awsfake.StackSetup{Name: "MyStack", Status: "ROLLBACK_COMPLETE"})
+		wantNoProblem(t, e.diagnoser().FromFresh(t.Context(), "MyStack"))
+		if n := len(e.f.CallsTo("DescribeEvents")); n != 0 {
+			t.Errorf("DescribeEvents calls = %d, want none", n)
+		}
+	})
+	for _, tc := range []struct {
+		name    string
+		version func(context.Context) (int, error)
+		want    string
+	}{
+		{"warns and falls back when DescribeEvents is not permitted", nil, "unknown"},
+		{"the warning shows the current bootstrap version when it can be looked up", func(context.Context) (int, error) { return 29, nil }, "29"},
+		{"the warning says the bootstrap version is unknown when it cannot be looked up", func(context.Context) (int, error) { return 0, errors.New("no toolkit stack") }, "unknown"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := newEnv(t)
+			e.givenValidationFailedStack(validationFailure(opCreate, "BucketA", "a already exists."))
+			e.failWith("DescribeEvents", "AccessDenied", "not authorized to perform: cloudformation:DescribeEvents")
+			wantNoProblem(t, e.diagnoser(func(o *diagnose.Options) { o.ToolkitVersion = tc.version }).FromFresh(t.Context(), "MyStack"))
+			want := "Could not retrieve additional details about the validation failure (not authorized to perform: cloudformation:DescribeEvents). Make sure you have permissions to call the DescribeEvents API, or re-bootstrap your environment by running 'cdk bootstrap' to update the Bootstrap CDK Toolkit stack. Bootstrap toolkit stack version 30 or later is needed; current version: " + tc.want + "."
+			if got := e.warnings(); !slices.Equal(got, []string{want}) {
+				t.Errorf("warnings = %q, want %q", got, want)
+			}
+		})
+	}
+}
+
+func TestResourcesPerOperationQuota(t *testing.T) {
+	for _, tc := range []struct {
+		name, reason string
+		want         bool
+	}{
+		{"explains a nested change set that exceeds the resources per operation quota", "Limit on the number of resources in a single stack operation exceeded", true},
+		{"explains the quota when it is part of a longer status reason", "Embedded stack NestedStack was not successfully updated. Currently in UPDATE_ROLLBACK_IN_PROGRESS with reason: Limit on the number of resources in a single stack operation exceeded", true},
+		{"does not add quota context to other nested change set failures", "Some nested error", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := newEnv(t)
+			e.m.CreateStackSync(awsfake.StackSetup{Name: "ParentStack", Status: "UPDATE_COMPLETE"})
+			e.m.CreateStackSync(awsfake.StackSetup{Name: "NestedStack", Status: "UPDATE_COMPLETE"})
+			nestedID := e.m.CreateChangeSetSync(awsfake.ChangeSetSetup{StackName: "NestedStack", Name: "nested-cs", Status: "FAILED", StatusReason: tc.reason})
+			e.m.CreateChangeSetSync(awsfake.ChangeSetSetup{StackName: "ParentStack", Name: "parent-cs", Status: "FAILED", StatusReason: "Nested change set " + nestedID + " was not successfully created: Currently in FAILED.", Changes: []types.Change{nestedStackChange(nestedID)}})
+			d := e.diagnoser().FromFresh(t.Context(), "ParentStack")
+			extra := wantProblem(t, d, cdkerr.ProblemSourceChangeSet).Problems[0].AdditionalContext
+			if !tc.want {
+				if len(extra) != 0 {
+					t.Errorf("context = %+v, want none", extra)
+				}
+				return
+			}
+			if len(extra) != 1 || extra[0].Source != "CloudFormation quota" || extra[0].LinkLabel != "Quotas" || extra[0].Link != "https://docs.aws.amazon.com/AWSCloudFormation/latest/UserGuide/cloudformation-limits.html" {
+				t.Errorf("context = %+v, want the quota's", extra)
+			}
+			if err := d.Err(); err == nil || !strings.Contains(err.Error(), "Split the change into several smaller deployments") {
+				t.Errorf("Err() = %v, want what to do about the quota", err)
+			}
+		})
+	}
 }
 
 func nestedStackChange(changeSetID string) types.Change {

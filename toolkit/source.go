@@ -132,7 +132,7 @@ type AppSynthOptions struct {
 	// DisableValidation sets CDK_VALIDATION=false, so the app skips its own validation of the stacks.
 	DisableValidation bool
 
-	// BundlingStacks are patterns for the stacks whose assets are bundled; empty means every stack.
+	// BundlingStacks are patterns for the stacks whose assets are bundled; empty means every stack, where upstream's empty list means none.
 	BundlingStacks []string
 }
 

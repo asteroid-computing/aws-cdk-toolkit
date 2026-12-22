@@ -110,6 +110,9 @@ type AWSOptions struct {
 	// HTTPClient is the client every AWS call goes through, for proxies, CA bundles and timeouts; nil means the SDK's default, which honours HTTPS_PROXY, NO_PROXY and AWS_CA_BUNDLE.
 	HTTPClient aws.HTTPClient
 
+	// Retry are the retry settings for AWS calls: upstream's SdkConfig.retry.
+	Retry RetryOptions
+
 	// AccountCacheFile, when set, caches the default account by access key ID, in the CDK CLI's format, so a short-lived process saves an STS call.
 	// The CDK CLI uses ~/.cdk/cache/accounts_partitions.json; the toolkit uses no file unless it is named here.
 	AccountCacheFile string
@@ -118,10 +121,21 @@ type AWSOptions struct {
 	CredentialPlugins []CredentialPlugin
 }
 
+// RetryOptions are the retry settings for AWS calls: upstream's SdkRetrySettings.
+// The waits between attempts can't be set.
+// The toolkit doesn't read the settings of the environment and the shared config, such as AWS_MAX_ATTEMPTS and retry_mode, as upstream's library doesn't, though the CDK CLI does; a caller that wants them passes them here.
+type RetryOptions struct {
+	// MaxAttempts is the number of attempts a call gets, the first included, so that 1 disables retries; 0 means the toolkit's default for the service.
+	MaxAttempts int
+
+	// Mode is aws.RetryModeStandard or aws.RetryModeAdaptive, which also slows a client's calls down once some are throttled; empty means standard.
+	Mode aws.RetryMode
+}
+
 // New returns a toolkit with the given options.
 // It does no I/O.
 //
-// It fails with a [cdkerr.Error] of Kind [cdkerr.KindToolkit] when an option has an unknown value, and with Code "InvalidContextProvider" when a context-provider plugin is nil.
+// It fails with a [cdkerr.Error] of Kind [cdkerr.KindToolkit] when an option has an unknown value, with Code "InvalidRetryConfiguration" for one of AWS.Retry's, and with Code "InvalidContextProvider" when a context-provider plugin is nil.
 func New(opts Options) (*Toolkit, error) {
 	host := opts.Host
 	if host == nil {
@@ -136,6 +150,9 @@ func New(opts Options) (*Toolkit, error) {
 		failAt = validation.FailAtNone
 	default:
 		return nil, &cdkerr.Error{Kind: cdkerr.KindToolkit, Msg: fmt.Sprintf("unknown AssemblyFailureAt %q", opts.AssemblyFailureAt)}
+	}
+	if err := awsauth.Retry(opts.AWS.Retry).Validate(); err != nil {
+		return nil, err
 	}
 	plugins, err := adaptContextPlugins(opts.ContextProviderPlugins)
 	if err != nil {
@@ -183,6 +200,7 @@ func (t *Toolkit) awsProvider(ctx context.Context, io *iohelper.Helper) (*awsaut
 		Region:            t.aws.Region,
 		Config:            t.aws.Config,
 		HTTPClient:        t.aws.HTTPClient,
+		Retry:             awsauth.Retry(t.aws.Retry),
 		AccountCacheFile:  t.aws.AccountCacheFile,
 		CredentialPlugins: adaptPlugins(t.aws.CredentialPlugins),
 	})

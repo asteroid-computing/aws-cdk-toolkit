@@ -311,6 +311,107 @@ func TestFromAppContextOverflow(t *testing.T) {
 	}
 }
 
+// The tests of upstream's writeContextToEnv.
+func TestWriteContextToEnv(t *testing.T) {
+	write := func(t *testing.T, env map[string]string, context map[string]jsontext.Value, limit int) (inline, overflow map[string]string, cleanup func()) {
+		t.Helper()
+		overflowed, cleanup, err := writeContextToEnv(env, context, limit)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if n := len(envContext + "=" + env[envContext] + "\x00"); n > limit {
+			t.Errorf("the context's variable takes %d bytes, want at most %d", n, limit)
+		}
+		if err := json.Unmarshal([]byte(env[envContext]), &inline); err != nil {
+			t.Fatal(err)
+		}
+		file, ok := env[envContextOverflowLocation]
+		if ok != overflowed {
+			t.Errorf("overflowed = %v, with the overflow file %q", overflowed, file)
+		}
+		if ok {
+			b, err := os.ReadFile(file)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := json.Unmarshal(b, &overflow); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return inline, overflow, cleanup
+	}
+	encode := func(s string) jsontext.Value {
+		b, err := json.Marshal(s)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return b
+	}
+	for _, goos := range []string{"linux", "windows"} {
+		limit := envVariableSizeLimit(goos)
+		t.Run("does not subtract unrelated environment variables on "+goos, func(t *testing.T) {
+			env := map[string]string{}
+			for i := range 24 {
+				env[fmt.Sprintf("EXTRA_%d", i)] = strings.Repeat("a", 6_000)
+			}
+			inline, overflow, cleanup := write(t, env, map[string]jsontext.Value{"probe": encode("small")}, limit)
+			defer cleanup()
+			if inline["probe"] != "small" || overflow != nil {
+				t.Errorf("context = %v, overflow %v, want it all inline", inline, overflow)
+			}
+			if len(env["EXTRA_0"]) != 6_000 || len(env["EXTRA_23"]) != 6_000 {
+				t.Error("the other variables changed")
+			}
+		})
+		t.Run("reserves the entry delimiters at the boundary on "+goos, func(t *testing.T) {
+			fits := strings.Repeat("x", limit-len(envContext+"=\x00")-len(`{"value":""}`))
+			env := map[string]string{}
+			inline, overflow, cleanup := write(t, env, map[string]jsontext.Value{"value": encode(fits)}, limit)
+			defer cleanup()
+			if n := len(envContext + "=" + env[envContext] + "\x00"); n != limit || inline["value"] != fits || overflow != nil {
+				t.Errorf("the context's variable takes %d bytes, with %d entries overflowed, want %d and none", n, len(overflow), limit)
+			}
+			inline, overflow, cleanup = write(t, map[string]string{}, map[string]jsontext.Value{"value": encode(fits + "x")}, limit)
+			defer cleanup()
+			if len(inline) != 0 || overflow["value"] != fits+"x" {
+				t.Errorf("%d entries inline, %d overflowed, want one byte more to overflow", len(inline), len(overflow))
+			}
+		})
+		t.Run("preserves Unicode context and cleans up overflow on "+goos, func(t *testing.T) {
+			env := map[string]string{}
+			first, second := strings.Repeat("é😀\"\n", limit/64), strings.Repeat("x", limit)
+			inline, overflow, cleanup := write(t, env, map[string]jsontext.Value{"first": encode(first), "second": encode(second)}, limit)
+			if len(inline) != 1 || inline["first"] != first || len(overflow) != 1 || overflow["second"] != second {
+				t.Errorf("%d entries inline, %d overflowed, want first inline and second overflowed", len(inline), len(overflow))
+			}
+			cleanup()
+			if _, err := os.Stat(filepath.Dir(env[envContextOverflowLocation])); !errors.Is(err, os.ErrNotExist) {
+				t.Errorf("the overflow file was left behind: %v", err)
+			}
+			cleanup()
+		})
+	}
+}
+
+// Small context reaches the app in the environment, however large the other variables are.
+func TestFromAppLargeEnvironment(t *testing.T) {
+	io, _ := newHelper()
+	env := map[string]string{"STANDIN": "ok"}
+	for i := range 24 {
+		env[fmt.Sprintf("EXTRA_%d", i)] = strings.Repeat("a", 6_000)
+	}
+	a, err := FromApp(t.Context(), io, AppOptions{App: standInApp(t), Outdir: filepath.Join(t.TempDir(), "out"), Env: env, ReadContext: func(context.Context) (map[string]jsontext.Value, error) {
+		return map[string]jsontext.Value{"probe": jsontext.Value(`"small"`)}, nil
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer a.Close()
+	if r := readReport(t, a); compact(r.Context["probe"]) != `"small"` || r.OverflowLocation != "" {
+		t.Errorf("context[probe] = %s, with the overflow file %q, want it inline", r.Context["probe"], r.OverflowLocation)
+	}
+}
+
 func TestFromAppFailure(t *testing.T) {
 	work := t.TempDir()
 	outdir := filepath.Join(work, "cdk.out")

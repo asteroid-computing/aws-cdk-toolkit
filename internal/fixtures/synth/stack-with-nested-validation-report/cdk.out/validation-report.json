@@ -1,5 +1,5 @@
 {
-  "version": "54.0.0",
+  "version": "55.0.0",
   "title": "Validation Report",
   "pluginReports": [
     {
@@ -16,7 +16,7 @@
             {
               "constructPath": "myGroup/MyStack/MyBucket/Resource",
               "constructFqn": "aws-cdk-lib.aws_s3.CfnBucket",
-              "libraryVersion": "2.271.0",
+              "libraryVersion": "2.279.0",
               "cloudFormationResource": {
                 "templatePath": "myGroupMyStack40F19C2F.template.json",
                 "logicalId": "MyBucketF68F3FF0",

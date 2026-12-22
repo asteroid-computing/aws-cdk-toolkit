@@ -34,7 +34,7 @@
 // [Collect] reads the toolkit stack's Qualifier, reads every live stack, then refreshes the active set in the background, 5 minutes after the start and then every 5 minutes, or at once after a refresh that took longer; before each batch it waits for a refresh when the last is more than 10 minutes old, and fails with StackRefreshTimeout if none lands within 10 minutes, or with a background refresh's error, StackRefreshFailed, at once, once one has failed.
 // The objects come first, then the images, as opts.Type says.
 // Each pass reports its progress every second, and once more when it ends, in upstream's words, without colour.
-// Every call is made one at a time, as upstream's loops await each call before the next (M.3-D11).
+// The objects' tags are read, added and removed at most 50 objects at a time, and every other call is made one at a time, as upstream's are.
 //
 // Tagging an image puts its manifest again with the new tag; an access-denied error fails the collection, and any other is a debug message, the image tagged on a later run.
 // Untagging an image is BatchDeleteImage naming the isolated tag, which removes that tag; ECR deletes an image whose last tag goes, but an image in use has another tag, unless its isolated tag is itself the only one of its tags a stack names (M.3-D18).
@@ -43,7 +43,7 @@
 // Where the port differs from upstream, for its own rules:
 //
 //   - stopping the background refresh cancels a refresh in progress and waits for it, so that no goroutine outlives the collection and no call is made after it returns, where upstream's carries on (G.10);
-//   - a cancelled collection stops before its next call, and its error keeps ctx's error, which upstream's message-only errors would lose (G.10);
+//   - a cancelled collection stops before its next call, except that an object being untagged has 30 seconds to get its other tags back, and its error keeps ctx's error, which upstream's message-only errors would lose (G.10);
 //   - a progress report the host fails is returned when the pass ends, as the port's hosts fail an action, where upstream doesn't wait for it;
 //   - the toolkit stack is looked up once, through [bootstrap.Registry], where upstream looks it up for each of its three outputs.
 //

@@ -137,7 +137,7 @@ func (p *Provider) currentAccount(ctx context.Context, cfg aws.Config) (Account,
 	if err := p.io.Debugf(ctx, "Looking up default account ID from STS"); err != nil {
 		return Account{}, err
 	}
-	out, err := sts.NewFromConfig(cfg, func(o *sts.Options) { o.Retryer = stsRetryer() }).GetCallerIdentity(ctx, &sts.GetCallerIdentityInput{})
+	out, err := sts.NewFromConfig(cfg, stsOptions).GetCallerIdentity(ctx, &sts.GetCallerIdentityInput{})
 	if err != nil {
 		return Account{}, err
 	}
@@ -275,7 +275,7 @@ func (p *Provider) ForEnvironment(ctx context.Context, env cloudassembly.Environ
 			return aws.Config{}, false, obtainError("IncorrectDefaultCredentials", env.Account, base)
 		}
 		// Expired credentials would otherwise surface only after long retries of the calls that follow.
-		if _, err := sts.NewFromConfig(cfg, func(o *sts.Options) { o.Retryer = stsRetryer() }).GetCallerIdentity(ctx, &sts.GetCallerIdentityInput{}); err != nil {
+		if _, err := sts.NewFromConfig(cfg, stsOptions).GetCallerIdentity(ctx, &sts.GetCallerIdentityInput{}); err != nil {
 			return aws.Config{}, false, &cdkerr.Error{Kind: cdkerr.KindAuthentication, Msg: "validating the AWS credentials", Err: err}
 		}
 		return cfg, false, nil
@@ -321,7 +321,8 @@ func (p *Provider) assumeRole(ctx context.Context, source aws.Config, base baseC
 		return aws.Config{}, err
 	}
 	// Upstream's credential client gets the JavaScript SDK's default retries: three attempts and its retry quota, as here, and its own backoff, whose base is 100 ms, or 500 ms after throttling, where the Go SDK's default backoff, kept here, starts at 50 ms, or 1 s.
-	client := sts.NewFromConfig(source, func(o *sts.Options) { o.Retryer = retry.NewStandard(jsQuota) })
+	// As in upstream, the caller's retry settings aren't for this client.
+	client := sts.NewFromConfig(source, func(o *sts.Options) { o.Retryer, o.RetryMaxAttempts = retry.NewStandard(jsQuota), 0 })
 	creds := aws.NewCredentialsCache(assumeRoleProvider{client: client, input: input}, func(o *aws.CredentialsCacheOptions) {
 		o.ExpiryWindow = 5 * time.Second
 	})

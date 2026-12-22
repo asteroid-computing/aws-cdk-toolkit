@@ -218,6 +218,13 @@ func TestHostedZone(t *testing.T) {
 }
 
 // Unlike upstream, the provider reads on while the next page still starts with the name.
+func TestHostedZoneIgnoresCase(t *testing.T) {
+	f := newAWSFake(t)
+	f.On("ListHostedZonesByName", zones(zoneXML{"foo", "mixed.example.com.", "xyz", nil}))
+	f.wantValue(hostedZoneProvider{}, `{"domainName": "Mixed.Example.COM", "account": "1234", "region": "rgn"}`, `{"Id": "foo", "Name": "mixed.example.com."}`)
+	awsfake.WantParams(t, f.CallsTo("ListHostedZonesByName")[0], map[string]string{"dnsname": "mixed.example.com"})
+}
+
 func TestHostedZonePaging(t *testing.T) {
 	f := newAWSFake(t)
 	other := zoneXML{"other", "example.com.", "a", &yes}

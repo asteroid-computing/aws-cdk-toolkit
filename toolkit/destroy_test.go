@@ -111,6 +111,20 @@ func TestDestroyUpstream(t *testing.T) {
 			t.Errorf("CDK_TOOLKIT_I7900 data = %#v, want the stack", msgs[0].Data)
 		}
 	})
+	t.Run("reports a stack that is not deployed instead of claiming it was destroyed", func(t *testing.T) {
+		e := newDestroyEnv(t)
+		res, err := e.destroy(t, "stack-with-role", DestroyOptions{Stacks: all()})
+		if err != nil {
+			t.Fatal(err)
+		}
+		msgs := e.rec.WithCode(iohost.ToolkitI7900.ID)
+		if len(msgs) != 1 || msgs[0].Action != iohost.ActionDestroy || msgs[0].Level != iohost.LevelResult || !strings.Contains(msgs[0].Text, "Stack1: not deployed, nothing to destroy") {
+			t.Errorf("CDK_TOOLKIT_I7900 messages = %+v, want the stack reported as not deployed", msgs)
+		}
+		if len(res.Stacks) != 1 || res.Stacks[0].StackExisted {
+			t.Errorf("Destroy() = %+v, want a stack that didn't exist", res)
+		}
+	})
 	t.Run("request response before destroying", func(t *testing.T) {
 		e := newDestroyEnv(t)
 		e.given("Stack1")

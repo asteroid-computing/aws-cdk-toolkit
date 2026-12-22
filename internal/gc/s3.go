@@ -10,10 +10,12 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
 	"github.com/aws/aws-sdk-go-v2/service/s3/types"
+	"golang.org/x/sync/errgroup"
 
 	"github.com/asteroid-computing/aws-cdk-toolkit/cdkerr"
 )
@@ -158,10 +160,8 @@ func (c *collector) s3Batches(ctx context.Context, p *printer, bucket string, co
 			if err := c.io.Debugf(ctx, "Filtering out assets that are not old enough to delete"); err != nil {
 				return err
 			}
-			for _, o := range batch {
-				if err := o.readTags(ctx, c.s3, bucket); err != nil {
-					return err
-				}
+			if err := eachObject(ctx, batch, func(o *objectAsset) error { return o.readTags(ctx, c.s3, bucket) }); err != nil {
+				return err
 			}
 			if err := requireTags(isolated, notIsolated); err != nil {
 				return err
@@ -193,7 +193,45 @@ func (c *collector) s3Batches(ctx context.Context, p *printer, bucket string, co
 	})
 }
 
-// tagS3 tags each object as isolated since start, one at a time.
+// maxTagCalls is the most objects whose tags are read or written at once: upstream's P_LIMIT.
+const maxTagCalls = 50
+
+// untagGrace is how long an object being untagged when the collection is cancelled has to get its other tags back.
+// The SDK's requests have no timeout, so without it a stalled connection would hold the collection.
+const untagGrace = 30 * time.Second
+
+// outlive returns a context with ctx's values that is done grace after ctx is, or once the function it returns is called.
+func outlive(ctx context.Context, grace time.Duration) (context.Context, context.CancelFunc) {
+	longer, cancel := context.WithCancel(context.WithoutCancel(ctx))
+	stop := context.AfterFunc(ctx, func() {
+		select {
+		case <-time.After(grace):
+			cancel()
+		case <-longer.Done():
+		}
+	})
+	return longer, func() {
+		stop()
+		cancel()
+	}
+}
+
+// eachObject calls fn with each object, at most [maxTagCalls] at once, and returns the first error, starting no more once there is one or ctx is done, and waiting for those already started.
+func eachObject(ctx context.Context, objects []*objectAsset, fn func(*objectAsset) error) error {
+	g, gctx := errgroup.WithContext(ctx)
+	g.SetLimit(maxTagCalls)
+	for _, o := range objects {
+		g.Go(func() error {
+			if err := gctx.Err(); err != nil {
+				return err
+			}
+			return fn(o)
+		})
+	}
+	return g.Wait()
+}
+
+// tagS3 tags each object as isolated since start.
 // An object that has S3's limit of 10 tags already has no room for the isolated tag: it is left untagged, with a warning, and not counted, so it is never marked or deleted, and the rest of the pass goes on (M.3-D7).
 // Any other error S3 returns fails the pass.
 func (c *collector) tagS3(ctx context.Context, p *printer, bucket string, taggables []*objectAsset, start int64) error {
@@ -205,10 +243,13 @@ func (c *collector) tagS3(ctx context.Context, p *printer, bucket string, taggab
 			}
 			continue
 		}
-		if _, err := c.s3.PutObjectTagging(ctx, &s3.PutObjectTaggingInput{Bucket: aws.String(bucket), Key: aws.String(o.key), Tagging: &types.Tagging{TagSet: isolatedTagSet(o.tags, start)}}); err != nil {
-			return err
-		}
 		tagged = append(tagged, o)
+	}
+	if err := eachObject(ctx, tagged, func(o *objectAsset) error {
+		_, err := c.s3.PutObjectTagging(ctx, &s3.PutObjectTaggingInput{Bucket: aws.String(bucket), Key: aws.String(o.key), Tagging: &types.Tagging{TagSet: isolatedTagSet(o.tags, start)}})
+		return err
+	}); err != nil {
+		return err
 	}
 	p.reportTagged(len(tagged), totalSize(tagged))
 	return c.io.Debugf(ctx, "Tagged %d assets", len(tagged))
@@ -236,17 +277,20 @@ func otherTags(tags []types.Tag) []types.Tag {
 	return rest
 }
 
-// untagS3 removes the isolated tag from each object, one at a time, keeping its other tags: it deletes the tag set and then puts back the rest.
+// untagS3 removes the isolated tag from each object, keeping its other tags: it deletes the tag set and then puts back the rest.
 // Untagging isn't counted in the progress, as upstream treats it as a detail.
 func (c *collector) untagS3(ctx context.Context, bucket string, untaggables []*objectAsset) error {
-	for _, o := range untaggables {
-		rest := otherTags(o.tags)
+	if err := eachObject(ctx, untaggables, func(o *objectAsset) error {
+		// Once an object's tags are deleted they must be put back, even when ctx is done.
+		ctx, cancel := outlive(ctx, untagGrace)
+		defer cancel()
 		if _, err := c.s3.DeleteObjectTagging(ctx, &s3.DeleteObjectTaggingInput{Bucket: aws.String(bucket), Key: aws.String(o.key)}); err != nil {
 			return err
 		}
-		if _, err := c.s3.PutObjectTagging(ctx, &s3.PutObjectTaggingInput{Bucket: aws.String(bucket), Key: aws.String(o.key), Tagging: &types.Tagging{TagSet: rest}}); err != nil {
-			return err
-		}
+		_, err := c.s3.PutObjectTagging(ctx, &s3.PutObjectTaggingInput{Bucket: aws.String(bucket), Key: aws.String(o.key), Tagging: &types.Tagging{TagSet: otherTags(o.tags)}})
+		return err
+	}); err != nil {
+		return err
 	}
 	return c.io.Debugf(ctx, "Untagged %d assets", len(untaggables))
 }

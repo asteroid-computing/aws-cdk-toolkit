@@ -7,6 +7,7 @@ package hotswap
 
 import (
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/asteroid-computing/aws-cdk-toolkit/iohost"
@@ -146,6 +147,26 @@ func TestNestedStacksUpstream(t *testing.T) {
 			"one-machine-stack.nested.template.json": `{"Resources": {"Machine": ` + machineResource(`"new"`) + `}}`,
 		})
 		res, err := e.try(t, mode, root, nil)
+		if mode == iohost.HotswapFallBack {
+			wantResult(t, res, err, true, false)
+			e.wantNoUpdate(t)
+			return
+		}
+		wantResult(t, res, err, false, false)
+		e.wantUpdate(t, update{stateMachine, "root-machine", definition("new-root")})
+	})
+	runModes(t, "changing a nested stack without asset metadata results in a full deployment in CLASSIC mode, but results in a hotswap deployment in HOTSWAP_ONLY mode", func(t *testing.T, e *env, mode iohost.HotswapMode) {
+		template := func(definition, url string) string {
+			return `{"Resources": {"Machine": ` + machineResource(definition) + `, "NestedStack": {"Type": "AWS::CloudFormation::Stack", "Properties": {"TemplateURL": "` + url + `"}}}}`
+		}
+		e.deployed("NestedStackNoMetadataRoot", template(`"current"`, "https://www.amazoff.com"))
+		e.resources("NestedStackNoMetadataRoot", summary("Machine", stateMachine, "root-machine"))
+		res, err := e.try(t, mode, artifact(t, "NestedStackNoMetadataRoot", template(`"new-root"`, "https://www.amazon.com"), nil), nil)
+		if !slices.ContainsFunc(e.rec.Messages(), func(m iohost.Message) bool {
+			return strings.Contains(m.Text, "nested stacks without 'aws:asset:path' metadata cannot be hotswapped")
+		}) {
+			t.Errorf("messages = %+v, want the nested stack's rejection", e.rec.Messages())
+		}
 		if mode == iohost.HotswapFallBack {
 			wantResult(t, res, err, true, false)
 			e.wantNoUpdate(t)

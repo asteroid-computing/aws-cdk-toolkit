@@ -108,6 +108,15 @@ func TestCCAPIListResources(t *testing.T) {
 		t.Errorf("request = %s", calls[len(calls)-1].Body)
 	}
 
+	// A resource that lacks a property, or an object on the way to it, does not match.
+	f.On("ListResources", ccList("",
+		ccDescription{"standalone-db", `{"DBInstanceArn":"standalone"}`},
+		ccDescription{"null-endpoint-db", `{"DBInstanceArn":"null-endpoint","DBClusterIdentifier":"my-cluster","Endpoint":null}`},
+		ccDescription{"no-endpoint-db", `{"DBInstanceArn":"no-endpoint","DBClusterIdentifier":"my-cluster"}`},
+		ccDescription{"cluster-db", `{"DBInstanceArn":"cluster","DBClusterIdentifier":"my-cluster","Endpoint":{"Port":"5432"}}`}))
+	f.wantValue(ccAPIProvider{}, `{"typeName":"AWS::RDS::DBInstance","propertyMatch":{"DBClusterIdentifier":"my-cluster","Endpoint.Port":"5432"},"propertiesToReturn":["DBInstanceArn"]}`,
+		`[{"DBInstanceArn":"cluster","Identifier":"cluster-db"}]`)
+
 	f.OnError("ListResources", http.StatusBadRequest, otherError)
 	_, err := f.value(ccAPIProvider{}, `{"typeName":"AWS::RDS::DBInstance","propertyMatch":{"StorageEncrypted":"true"},"propertiesToReturn":["DBInstanceArn"]}`)
 	wantMessage(t, err, "CloudControlListFailed", `Encountered CC API error while listing AWS::RDS::DBInstance resources matching {"StorageEncrypted":"true"}`)

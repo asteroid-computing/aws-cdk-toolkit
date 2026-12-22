@@ -443,10 +443,13 @@ func propertiesJSON(resource any) (string, bool) {
 }
 
 // nestedChangesOf classifies the changes of the nested stack with the logical ID, whose change in its parent is change: upstream's findNestedHotswappableChanges.
-// A nested stack that isn't deployed can't be hotswapped.
+// A nested stack that isn't deployed, or whose template isn't known, can't be hotswapped.
 func nestedChangesOf(ctx context.Context, logicalID string, change *cfndiff.ResourceDifference, nested map[string]cfnstack.NestedStack, ev *evaluator) ([]operation, []rejection, error) {
-	// A nested stack that isn't CDK-managed, which upstream fails on reading, is here one that isn't deployed.
-	n := nested[logicalID]
+	n, ok := nested[logicalID]
+	if !ok {
+		// Only the templates of nested stacks with 'aws:asset:path' metadata are read, which a CfnStack, or a NestedStack synthesized without asset metadata, doesn't have.
+		return nil, []rejection{{visible: true, change: iohost.NonHotswappableChange{Reason: iohost.ReasonResourceUnsupported, Description: "nested stacks without 'aws:asset:path' metadata cannot be hotswapped", Subject: iohost.RejectionSubject{Type: "Resource", LogicalID: logicalID, ResourceType: "AWS::CloudFormation::Stack", Metadata: ev.metadataFor(logicalID)}}}}, nil
+	}
 	if n.PhysicalName == "" {
 		return nil, []rejection{{change: iohost.NonHotswappableChange{Reason: iohost.ReasonNestedStackCreation, Description: "newly created nested stacks cannot be hotswapped", Subject: iohost.RejectionSubject{Type: "Resource", LogicalID: logicalID, ResourceType: "AWS::CloudFormation::Stack", Metadata: ev.metadataFor(logicalID)}}}}, nil
 	}

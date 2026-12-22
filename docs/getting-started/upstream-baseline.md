@@ -6,16 +6,17 @@ Every behaviour question is settled by reading the code at this commit.
 |                       |                                                                                                                                                   |
 | --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Repository            | [aws/aws-cdk-cli](https://github.com/aws/aws-cdk-cli)                                                                                             |
-| Commit                | [`c3b0413b0202cc73f8e8c5f8dd065230858cafac`](https://github.com/aws/aws-cdk-cli/tree/c3b0413b0202cc73f8e8c5f8dd065230858cafac)                    |
-| Package               | [`@aws-cdk/toolkit-lib`](https://github.com/aws/aws-cdk-cli/tree/c3b0413b0202cc73f8e8c5f8dd065230858cafac/packages/%40aws-cdk/toolkit-lib) 1.46.2 |
-| Cloud assembly schema | v55                                                                                                                                               |
-| Resource spec         | `@aws-cdk/aws-service-spec` 0.1.232                                                                                                               |
+| Commit                | [`dbd9517f4eb60270ec29599bc62c9a41f9c01928`](https://github.com/aws/aws-cdk-cli/tree/dbd9517f4eb60270ec29599bc62c9a41f9c01928)                    |
+| Package               | [`@aws-cdk/toolkit-lib`](https://github.com/aws/aws-cdk-cli/tree/dbd9517f4eb60270ec29599bc62c9a41f9c01928/packages/%40aws-cdk/toolkit-lib) 1.48.1 |
+| Cloud assembly schema | v56                                                                                                                                               |
+| Resource spec         | `@aws-cdk/aws-service-spec` 0.1.241                                                                                                               |
 | Bootstrap template    | v34                                                                                                                                               |
-| IO message codes      | 119                                                                                                                                               |
+| IO message codes      | 121                                                                                                                                               |
 | Owner                 | AJ Beck                                                                                                                                           |
 
-The commit is the one the `@aws-cdk/toolkit-lib@v1.46.2` and `aws-cdk@v2.1149.0` release tags both name, so the package source is exactly the 1.46.2 release.
-The baseline moved here from toolkit-lib 1.46.1 (`fcf5e34`) on 2026-12-01, and to 1.46.1 from 1.42.0 (`00fb6f6`) on 2026-11-17; each move's pull request records what was carried over and what wasn't.
+The commit is the one the `@aws-cdk/toolkit-lib@v1.48.1` release tag names, so the package source is exactly the 1.48.1 release.
+The CDK CLI that `./walle compare` runs, `upstream.CLIVersion` in the same file as the pin, is the newest CLI release at or before that commit, because upstream doesn't release the CLI with every toolkit-lib release: it is 2.1151.0, whose tag `aws-cdk@v2.1151.0` names [`a163dc3`](https://github.com/aws/aws-cdk-cli/tree/a163dc33f820edae797dfe6974ab80154e7bc72c), the commit of toolkit-lib 1.48.0.
+The baseline moved here from toolkit-lib 1.46.2 (`c3b0413`) on 2026-12-22, to 1.46.2 from 1.46.1 (`fcf5e34`) on 2026-12-01, and to 1.46.1 from 1.42.0 (`00fb6f6`) on 2026-11-17; each move's pull request records what was carried over and what wasn't.
 
 The same commit is pinned in code as `upstream.Commit` in [`cmd/walle/internal/upstream`](../../cmd/walle/internal/upstream/upstream.go).
 A change to one must change the other.
@@ -27,7 +28,7 @@ git clone https://github.com/aws/aws-cdk-cli.git
 ```
 
 ```bash
-git -C aws-cdk-cli checkout c3b0413b0202cc73f8e8c5f8dd065230858cafac
+git -C aws-cdk-cli checkout dbd9517f4eb60270ec29599bc62c9a41f9c01928
 ```
 
 ## Fixtures
@@ -84,7 +85,7 @@ Refresh it with:
 
 Moving the baseline is a deliberate change, made in one pull request:
 
-1. Update `Commit` and `ToolkitLibVersion` in `cmd/walle/internal/upstream/upstream.go`, the table above, and the commit in `NOTICE`, copying it to the module roots, as `./walle check` requires ([ADR 0002](adr-0002-licence-and-upstream-attribution.md)).
+1. Update `Commit`, `ToolkitLibVersion` and `CLIVersion`, the newest CLI release at or before the commit, in `cmd/walle/internal/upstream/upstream.go`, the table above, and the commit in `NOTICE`, copying it to the module roots, as `./walle check` requires ([ADR 0002](adr-0002-licence-and-upstream-attribution.md)).
 2. Run `./walle upstream fixtures`, `./walle upstream codes`, `./walle upstream schema`, `./walle upstream spec` and `./walle upstream bootstrap`, and review the fixture, message-code, schema, resource-spec and bootstrap template diffs.
    If the bootstrap template's version changed, update the version the test in `internal/bootstrap` expects.
    If the schema changed, update `cloudassembly`'s types and `SchemaVersion` until its tests pass, and regenerate our own fixtures with `./walle fixtures synth` against an `aws-cdk-go` release that writes the new version.

@@ -1,7 +1,7 @@
 --- result CDK_TOOLKIT_I4002
 Stack Stack1 (aws://123456789012/us-east-1)
 Resources
-[~] AWS::S3::Bucket MyBucket MyBucketF68F3FF0
+[~] AWS::S3::Bucket Stack1/MyBucket MyBucketF68F3FF0
  ├─ [~] Tags
  │   └─ @@ -1,6 +1,6 @@
  │      [ ] [

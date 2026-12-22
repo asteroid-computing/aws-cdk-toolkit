@@ -192,9 +192,12 @@ func TestDiffUpstream(t *testing.T) {
 			Method: &TemplateOnlyDiff{ProcessedTemplate: true},
 		})
 		if !slices.ContainsFunc(e.rec.Messages(), func(m iohost.Message) bool {
-			return m.Action == iohost.ActionDiff && m.Level == iohost.LevelWarn && strings.Contains(m.Text, sensitiveWarning)
+			return m.Action == iohost.ActionDiff && m.Level == iohost.LevelWarn && m.Code == iohost.ToolkitW4003.ID && strings.Contains(m.Text, sensitiveWarning)
 		}) {
 			t.Error("want the warning")
+		}
+		if shown := e.rec.WithCode(iohost.ToolkitI4004.ID); len(shown) != 1 || shown[0].Level != iohost.LevelInfo || !strings.Contains(shown[0].Text, "IAM Statement Changes") {
+			t.Errorf("CDK_TOOLKIT_I4004 messages = %+v, want the security changes", shown)
 		}
 		d := e.stackDiffs(t)
 		if len(d) != 1 || !strings.Contains(d[0].FormattedDiff.Security, "IAM Statement Changes") {

@@ -6,7 +6,7 @@
 //   node internal/watch/testdata/picomatch/oracle.mjs
 //
 // normalizePattern, directoryPrefixGlobs and createIgnoreMatcher are upstream's own code, copied from
-// packages/@aws-cdk/toolkit-lib/lib/util/glob-matcher.ts at aws/aws-cdk-cli commit c3b0413b0202cc73f8e8c5f8dd065230858cafac,
+// packages/@aws-cdk/toolkit-lib/lib/util/glob-matcher.ts at aws/aws-cdk-cli commit dbd9517f4eb60270ec29599bc62c9a41f9c01928,
 // with their types and comments removed and the rootDir option dropped, since the port matches paths relative to the root.
 // That code is Copyright Amazon.com, Inc. or its affiliates, under the Apache License 2.0.
 
