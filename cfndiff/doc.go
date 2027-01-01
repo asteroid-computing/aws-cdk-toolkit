@@ -124,6 +124,7 @@
 //
 // [Format] writes a diff as text, as upstream's formatDifferences does, and [FormatSecurity] only its IAM and security-group tables, as upstream's formatSecurityChanges does; both write to an io.Writer and return its first error, with [FormatOptions] holding the construct paths, the context lines and colour, each zero value upstream's default (J.5-D1).
 // Upstream's Formatter class isn't exported; its steps are unexported here.
+// [FormatEnvironmentHeader], [FormatTypedMappings] and [FormatAmbiguousMappings] write the tables of a refactor's moved and renamed resources, as upstream's mappings.ts does, always without colour.
 // The output is ours, pinned by golden files in testdata/format (EJ-6), but its layout is upstream's: the sections and their order, the glyphs, the trees, the impact words, the move note, the tables and the security note, so the plain text matches upstream's line for line except where the departures below change it (J.5-D2).
 // Agreement with upstream is checked by meaning: each golden case was run through upstream's own renderer, and the differences are the ones listed here.
 //

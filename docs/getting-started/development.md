@@ -289,6 +289,18 @@ A test under `./walle check` fails when the files don't match the baseline, and 
 - The bucket is deleted at the end, and the stack too if it is left, whatever happened; if deleting either fails, walle says so, and it must be deleted by hand.
 - The toolkit's steps run through `internal/tools/deploycheck`'s `deploy-app`, `orphan-app`, `status`, `destroy-app`, `bucket` and `delete-bucket`.
 
+`./walle compare refactor` checks that the toolkit's `Refactor` moves a resource between two stacks without replacing it; it needs credentials for a real account and a region bootstrapped with the default qualifier at version 28 or later, and creates and deletes two stacks and an S3 bucket, but doesn't use the CDK CLI:
+
+```bash
+./walle compare refactor --profile <profile> --region eu-west-2
+```
+
+- It writes two assemblies of the same two stacks, `walle-compare-refactor-from-<random>` and `walle-compare-refactor-to-<random>`, each holding an SNS topic, since CloudFormation allows no empty stack: in one the first stack also holds an empty S3 bucket with a generated name, and in the other the second does, under another logical ID; none of it costs anything at rest.
+- The stacks have the roles aws-cdk-lib's default synthesizer gives them, so the refactor runs through the bootstrap stack's deploy role, found for an environment-agnostic stack.
+- The toolkit deploys the first assembly, and refactors to the second, which must report the bucket's move alone; deploying the second again must then change nothing, and its output must name the bucket the first deployment made.
+- Both stacks are deleted at the end, and the bucket with them, whatever happened; if deleting them fails, walle says so, and they must be deleted by hand.
+- The toolkit's steps run through `internal/tools/deploycheck`'s `toolkit-stack`, `deploy-app`, `refactor-app`, `destroy-app`, `bucket` and `delete-bucket`.
+
 `./walle compare watch` checks that the toolkit's `WatchDeploy` picks up a change to an app and hotswaps it; it needs credentials for a real account, and creates and deletes a stack, but doesn't use the CDK CLI:
 
 ```bash

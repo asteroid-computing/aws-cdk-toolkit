@@ -125,7 +125,7 @@ func TestNewContext(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			c, err := NewContext(env, tt.deployed, tt.local, false)
+			c, err := NewContext(env, tt.deployed, tt.local, nil, false)
 			if tt.wantErr != nil {
 				e, ok := errors.AsType[*cdkerr.Error](err)
 				if !ok || e.Kind != cdkerr.KindToolkit || e.Code != "RefactorResourceMismatch" {
@@ -168,7 +168,7 @@ func TestNewContextMismatchMessage(t *testing.T) {
 		stack(t, "Baz", noBuckets),
 	}
 	local := []*Stack{stack(t, "Foo", `{"Resources":{"Bucket1":{"Type":"AWS::S3::Bucket","Properties":{"Prop":"new"},"Metadata":{"aws:cdk:path":"Foo/Bucket1/Resource"}},"New":{"Type":"AWS::S3::Bucket","Properties":{"Prop":"n"}}}}`)}
-	_, err := NewContext(testEnv, deployed, local, false)
+	_, err := NewContext(testEnv, deployed, local, nil, false)
 	want := `A refactor operation cannot add, remove or update resources. Only resource moves and renames are allowed.
 The following resources are present only in the AWS environment:
   [-] Foo.Also
@@ -190,10 +190,10 @@ If you want to include additional deployed stacks for comparison, re-run the com
 	if e, ok := errors.AsType[*cdkerr.Error](err); !ok || e.Msg != want {
 		t.Errorf("NewContext() error = %v, want message\n%s", err, want)
 	}
-	if _, err := NewContext(testEnv, nil, nil, false); err != nil {
+	if _, err := NewContext(testEnv, nil, nil, nil, false); err != nil {
 		t.Errorf("NewContext() of no stacks = %v", err)
 	}
-	_, err = NewContext(testEnv, nil, local, false)
+	_, err = NewContext(testEnv, nil, local, nil, false)
 	if e, ok := errors.AsType[*cdkerr.Error](err); !ok || !regexp.MustCompile(`Deployed: NONE\n`).MatchString(e.Msg) {
 		t.Errorf("NewContext() of no deployed stacks = %v, want Deployed: NONE", err)
 	}
@@ -207,7 +207,7 @@ func TestNewContextIgnoringModifications(t *testing.T) {
 		stack(t, "Foo", `{"Resources":{"NewName":{"Type":"AWS::S3::Bucket","Properties":{"Prop":"OldBucket"}},"ToBeAdded":{"Type":"AWS::S3::Bucket","Properties":{"Prop":"NewBucket"}},"ToBeUpdated":{"Type":"AWS::S3::Bucket","Properties":{"Prop":"UpdatedBucket"}}}}`),
 		stack(t, "Bar", `{"Resources":{"Twin3":{"Type":"AWS::SQS::Queue","Metadata":{"aws:cdk:path":"Bar/Twin3/Resource"}},"Twin4":{"Type":"AWS::SQS::Queue","Metadata":{"aws:cdk:path":"Bar/Twin4"}}}}`),
 	}
-	c, err := NewContext(testEnv, deployed, local, true)
+	c, err := NewContext(testEnv, deployed, local, nil, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -230,7 +230,7 @@ func TestNewContextMovesWithDependencies(t *testing.T) {
 		stack(t, "Producer", `{"Resources":{"RenamedTopic":{"Type":"AWS::SNS::Topic"},"Sub":{"Type":"AWS::SNS::Subscription","Properties":{"TopicArn":{"Ref":"RenamedTopic"}}}}}`),
 		stack(t, "Consumer", noBuckets),
 	}
-	c, err := NewContext(testEnv, deployed, local, false)
+	c, err := NewContext(testEnv, deployed, local, nil, false)
 	if err != nil {
 		t.Fatal(err)
 	}

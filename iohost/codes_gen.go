@@ -479,8 +479,8 @@ var ToolkitE8900 = Code[ErrorPayload]{ID: "CDK_TOOLKIT_E8900", Level: LevelError
 // ToolkitI8900 is CDK_TOOLKIT_I8900: Refactor result
 //
 // It is sent at result level.
-// Its payload is upstream's RefactorResult, which is not ported yet, so Data is untyped.
-var ToolkitI8900 = Code[any]{ID: "CDK_TOOLKIT_I8900", Level: LevelResult, Description: "Refactor result"}
+// Its payload is [RefactorResult].
+var ToolkitI8900 = Code[RefactorResult]{ID: "CDK_TOOLKIT_I8900", Level: LevelResult, Description: "Refactor result"}
 
 // ToolkitI8910 is CDK_TOOLKIT_I8910: Confirm refactor
 //

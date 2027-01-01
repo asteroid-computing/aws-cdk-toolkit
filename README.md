@@ -18,7 +18,6 @@ These upstream features are not ported yet:
 
 - the docker credentials file: [#65](https://github.com/asteroid-computing/aws-cdk-toolkit/issues/65).
 - garbage collection's deletion: [#95](https://github.com/asteroid-computing/aws-cdk-toolkit/issues/95).
-- refactor: [#96](https://github.com/asteroid-computing/aws-cdk-toolkit/issues/96).
 - leaving expected changes out of the diff's checks (`allowChange`): [#298](https://github.com/asteroid-computing/aws-cdk-toolkit/issues/298).
 
 ## Install

@@ -364,3 +364,29 @@ func ExampleToolkit_Validate() {
 	}
 	fmt.Printf("%+v\n", report)
 }
+
+func ExampleToolkit_Refactor() {
+	ctx := context.Background()
+	tk, err := toolkit.New(toolkit.Options{})
+	if err != nil {
+		log.Fatal(err)
+	}
+
+	// The two buckets that were renamed are the same, so an override says which became which.
+	res, err := tk.Refactor(ctx, toolkit.FromCdkApp("go run .", toolkit.CdkAppOptions{}), toolkit.RefactorOptions{
+		Overrides: []toolkit.MappingGroup{{
+			Account:   "123456789012",
+			Region:    "eu-west-2",
+			Resources: map[string]string{"Media/CatPhotos/Resource": "Media/Cats/Bucket/Resource"},
+		}},
+	})
+	// An environment that failed is named in the error, and the others are in the result.
+	if err != nil {
+		log.Print(err)
+	}
+	if res != nil {
+		for _, env := range res.Environments {
+			fmt.Printf("%s: %d resources moved, refactored: %t\n", env.Environment.Name, len(env.Mappings), env.Refactored)
+		}
+	}
+}

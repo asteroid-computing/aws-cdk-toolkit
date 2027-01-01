@@ -500,3 +500,12 @@ type ResourceToIdentify struct {
 	// IDProp is the property asked for.
 	IDProp string
 }
+
+// RefactorResult is the payload of the message that reports the refactor found in one environment (CDK_TOOLKIT_I8900): upstream's RefactorResult.
+type RefactorResult struct {
+	// TypedMappings are the resources that moved or were renamed.
+	TypedMappings []cfndiff.TypedMapping
+
+	// AmbiguousPaths are the moves that can't be told apart, which keep the refactor from being executed; it is nil when there are none.
+	AmbiguousPaths []cfndiff.AmbiguousMove
+}

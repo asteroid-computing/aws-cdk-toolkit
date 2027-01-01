@@ -82,6 +82,7 @@ var payloads = map[string]string{
 	"FileWatchEvent":                     "FileWatchEvent",
 	"ResourceImportRequest":              "ResourceImportRequest",
 	"ResourceIdentificationRequest":      "ResourceIdentificationRequest",
+	"RefactorResult":                     "RefactorResult",
 }
 
 // Entry is one code in upstream's registry.
